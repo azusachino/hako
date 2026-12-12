@@ -4,8 +4,8 @@ import androidx.annotation.DrawableRes
 import com.azusachino.hako.R
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.inbox.InboxScreen
-import com.azusachino.hako.me.MeScreen
 import com.azusachino.hako.search.SearchScreen
+import com.azusachino.hako.settings.SettingsScreen
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.navigation.NavStack
@@ -15,10 +15,11 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-28: the app's four destinations, in the bottom navigation bar's order. Each is the root of its
- * own back stack — Library is the existing list, Search is a placeholder until slice 15 fills it,
- * Inbox is the pulled entries, and Me holds Accounts and Import. [icon] is the app's own vector
- * drawable: this build carries no `material-icons-core` artifact, which slice 9 owns adding.
+ * AC-28 and AC-46: the app's four destinations, in the bottom navigation bar's order. Each is the
+ * root of its own back stack — Library is the existing list, Search is a placeholder until slice 15
+ * fills it, Inbox is the pulled entries, and Settings holds the six settings sections, with
+ * Accounts and Import one tap further in from Trackers. [icon] is the app's own vector drawable;
+ * the Settings tab keeps the one the tab carried as Me until an icon named for it lands.
  */
 enum class Destination(
   val screen: Screen,
@@ -28,7 +29,7 @@ enum class Destination(
   LIBRARY(HomeScreen, "Library", R.drawable.ic_nav_library),
   SEARCH(SearchScreen, "Search", R.drawable.ic_nav_search),
   INBOX(InboxScreen, "Inbox", R.drawable.ic_nav_inbox),
-  ME(MeScreen, "Me", R.drawable.ic_nav_me);
+  SETTINGS(SettingsScreen, "Settings", R.drawable.ic_nav_me);
 
   companion object {
     /** The destination a root screen belongs to, or `null` for a screen pushed above one. */

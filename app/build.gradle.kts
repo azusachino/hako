@@ -102,6 +102,12 @@ dependencies {
   ksp(libs.room.compiler)
   implementation(libs.sqlite.framework)
   implementation(libs.work.runtime)
+  /**
+   * AC-44 to AC-48: the settings live outside Room, in a Preferences DataStore of their own
+   * (`docs/decisions/0004-settings-appearance-and-backup.md`). Source:
+   * <https://developer.android.com/topic/libraries/architecture/datastore>.
+   */
+  implementation(libs.datastore.preferences)
   implementation(libs.ktor.client.okhttp)
 
   implementation(platform(libs.compose.bom))

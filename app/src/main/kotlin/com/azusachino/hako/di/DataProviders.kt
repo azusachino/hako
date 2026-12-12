@@ -19,6 +19,9 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportSource
+import com.azusachino.hako.settings.PreferencesSettingsStore
+import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.settings.settingsDataStore
 import com.azusachino.hako.sync.HakoWorkerFactory
 import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.sync.WorkManagerSyncScheduler
@@ -63,6 +66,17 @@ object DataProviders {
   @Provides
   fun provideTokenStore(application: Application): TokenStore =
     TokenStore(File(application.filesDir, TokenStore.DIR_NAME))
+
+  /**
+   * AC-44 to AC-48: the app's one settings file, read as a `Flow` by every section and by the
+   * Library. Preferences DataStore refuses a second instance for one file in a process, so the
+   * graph hands out this one. Source:
+   * <https://developer.android.com/topic/libraries/architecture/datastore>.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideSettingsStore(application: Application): SettingsStore =
+    PreferencesSettingsStore(application.settingsDataStore)
 
   @SingleIn(AppScope::class) @Provides fun provideEngine(): HttpClientEngine = OkHttp.create()
 

@@ -63,13 +63,15 @@ class E2eJourneyTest {
     pullTheRemoteChangeAndSeeItFanOut()
   }
 
-  // 1. AC-1's three sign-ins, through the Me tab's Accounts row (AC-28).
+  // 1. AC-1's three sign-ins, through Settings → Trackers → Accounts (AC-46).
   private fun signInToAllThreeTrackers() {
-    compose.onNodeWithText("Me").performClick()
-    awaitText("Import from Bangumi")
+    compose.onNodeWithText("Settings").performClick()
+    awaitText("Trackers")
+    compose.onNodeWithText("Trackers").performClick()
+    awaitText("Accounts")
     compose.onNodeWithText("Accounts").performClick()
     // The accounts rows say this while every tracker is signed out, which is where a fresh run
-    // starts; it is the wait that says the Accounts screen, not the Me row, is showing.
+    // starts; it is the wait that says the Accounts screen, not the Trackers row, is showing.
     awaitText("Not signed in")
     val tokens = listOf("bangumi-token", "anilist-token", "hardcover-token")
     for ((index, token) in tokens.withIndex()) {
