@@ -13,6 +13,7 @@ import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.sync.SyncDriver
+import com.azusachino.hako.data.BackupLibrary
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoMigrations
 import com.azusachino.hako.data.HakoRepository
@@ -21,6 +22,8 @@ import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportSource
 import com.azusachino.hako.settings.PreferencesSettingsStore
 import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.settings.backup.auto.AutoBackupFolders
+import com.azusachino.hako.settings.backup.auto.AutoBackupResultStore
 import com.azusachino.hako.settings.settingsDataStore
 import com.azusachino.hako.sync.HakoWorkerFactory
 import com.azusachino.hako.sync.SyncScheduler
@@ -187,9 +190,15 @@ object DataProviders {
     repository: HakoRepository,
   ): ImportJob = ImportJob(source, trackers, tokenStore, repository)
 
+  /** AC-55: the drain, the pull and the automatic backup, all built from this graph. */
   @Provides
-  fun provideWorkerFactory(repository: HakoRepository): HakoWorkerFactory =
-    HakoWorkerFactory(repository)
+  fun provideWorkerFactory(
+    repository: HakoRepository,
+    library: BackupLibrary,
+    settings: SettingsStore,
+    results: AutoBackupResultStore,
+    folders: AutoBackupFolders,
+  ): HakoWorkerFactory = HakoWorkerFactory(repository, library, settings, results, folders)
 
   /**
    * AC-1 to AC-4: the Accounts screen's sign-in logic. The AniList client id is gitignored

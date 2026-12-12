@@ -3,6 +3,7 @@ package com.azusachino.hako.settings.backup
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,6 +13,12 @@ import com.azusachino.hako.core.backup.BackupCodec
 import com.azusachino.hako.core.backup.BackupDocument
 import com.azusachino.hako.core.backup.BackupRead
 import com.azusachino.hako.data.BackupLibrary
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.settings.backup.auto.AutoBackupFolders
+import com.azusachino.hako.settings.backup.auto.AutoBackupResult
+import com.azusachino.hako.settings.backup.auto.AutoBackupResultStore
+import com.azusachino.hako.settings.backup.auto.AutoBackupScheduling
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -19,6 +26,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -34,6 +42,10 @@ import kotlinx.coroutines.launch
  * - A readable file becomes a [BackupScreen.RestoreConfirmation] naming its item count and its own
  *   date. Only [BackupScreen.Event.ConfirmRestore] reaches [BackupLibrary.restore], which replaces
  *   the library in one Room transaction.
+ * - AC-55's automatic backup: the schedule and the retention are settings writes, `off` cancels the
+ *   periodic request and the other two register it ([AutoBackupScheduling]), and the folder comes
+ *   from `ACTION_OPEN_DOCUMENT_TREE` whose permission is persisted here. Its last run is the
+ *   worker's stored result, read as a `Flow`, so a failure's reason shows on the row as it is.
  *
  * The confirmed document is held in [pending] rather than in the state: it is the one thing the
  * dialog needs across recompositions, and putting a whole backup in the UI state would make every
@@ -43,6 +55,10 @@ import kotlinx.coroutines.launch
 class BackupPresenter(
   @Assisted private val navigator: Navigator,
   private val library: BackupLibrary,
+  private val store: SettingsStore,
+  private val scheduling: AutoBackupScheduling,
+  private val results: AutoBackupResultStore,
+  private val folders: AutoBackupFolders,
 ) : Presenter<BackupScreen.State> {
   @CircuitInject(BackupScreen::class, AppScope::class)
   @AssistedFactory
@@ -63,6 +79,8 @@ class BackupPresenter(
     var confirmation by remember { mutableStateOf<BackupScreen.RestoreConfirmation?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val settings by store.settings.collectAsState(Settings())
+    val lastResult by results.result.collectAsState(AutoBackupResult())
 
     LaunchedEffect(Unit) { itemCount = library.itemCount() }
 
@@ -71,6 +89,13 @@ class BackupPresenter(
       request = request,
       confirmation = confirmation,
       notice = notice,
+      autoBackup =
+        AutoBackupRowState(
+          schedule = settings.autoBackup,
+          keep = settings.autoBackupKeep,
+          folder = settings.autoBackupFolder,
+          result = lastResult,
+        ),
       eventSink = { event ->
         when (event) {
           BackupScreen.Event.CreateBackup ->
@@ -151,6 +176,35 @@ class BackupPresenter(
             confirmation = null
           }
 
+          // AC-55: the schedule is a settings write, and the request follows the stored model
+          // rather than the screen's copy, so `off` cancels and the other two register the periodic
+          // work.
+          is BackupScreen.Event.SetAutoBackup ->
+            scope.launch {
+              store.update { it.copy(autoBackup = event.schedule) }
+              scheduling.apply(store.settings.first())
+            }
+
+          // AC-55: the retention bound is read by the worker at each run, so the write is the whole
+          // change; nothing is deleted before then.
+          is BackupScreen.Event.SetAutoBackupKeep ->
+            scope.launch { store.update { it.copy(autoBackupKeep = event.keep) } }
+
+          BackupScreen.Event.ChooseAutoBackupFolder ->
+            request = BackupScreen.BackupRequest.Folder(folderIntent())
+
+          // AC-55: the picked tree's permission is persisted here; a refusal is answered, not
+          // stored, so no run can be scheduled into a folder this app cannot write.
+          is BackupScreen.Event.FolderPicked -> {
+            request = null
+            val uri = folders.remember(event.uri, event.flags)
+            if (uri == null) {
+              notice = "That folder could not be opened. Nothing changed."
+            } else {
+              scope.launch { store.update { it.copy(autoBackupFolder = uri) } }
+            }
+          }
+
           BackupScreen.Event.NoticeShown -> notice = null
           BackupScreen.Event.Back -> navigator.pop()
         }
@@ -179,5 +233,20 @@ class BackupPresenter(
     Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
       addCategory(Intent.CATEGORY_OPENABLE)
       type = BACKUP_MIME_TYPE
+    }
+
+  /**
+   * AC-55: `ACTION_OPEN_DOCUMENT_TREE`, asking for the two rights a backup needs and for the grant
+   * to persist, so the worker can write into the same folder days later. The flags travel with the
+   * result, and the presenter persists exactly those. Source:
+   * <https://developer.android.com/training/data-storage/shared/documents-files#grant-access-directory>.
+   */
+  private fun folderIntent(): Intent =
+    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+      addFlags(
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+          Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+      )
     }
 }

@@ -44,6 +44,9 @@ import java.time.format.FormatStyle
  * to open the intent the state hands it and to read or write the file the picker answers with,
  * because those two calls are the only part that needs a `ContentResolver`.
  *
+ * AC-55 adds the third trip — `ACTION_OPEN_DOCUMENT_TREE` — which answers with a tree URI and the
+ * flags it granted rather than a file, so the answer travels as itself.
+ *
  * Source: <https://developer.android.com/training/data-storage/shared/documents-files>.
  */
 @CircuitInject(BackupScreen::class, AppScope::class)
@@ -71,6 +74,10 @@ class BackupUi : Ui<BackupScreen.State> {
             )
           request is BackupScreen.BackupRequest.Open ->
             state.eventSink(BackupScreen.Event.Picked(read(context, uri)))
+          // AC-55: the tree the picker returned, with the flags it granted, so the presenter can
+          // persist the permission rather than lose it with this process.
+          request is BackupScreen.BackupRequest.Folder ->
+            state.eventSink(BackupScreen.Event.FolderPicked(uri, result.data?.flags ?: 0))
           // The state dropped the request before the picker answered, so there is no file to name.
           else -> state.eventSink(BackupScreen.Event.PickerDismissed)
         }
@@ -96,6 +103,15 @@ class BackupUi : Ui<BackupScreen.State> {
     ) { innerPadding ->
       Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+          // AC-55: the automatic backup states itself first, because it is the row an owner checks
+          // when a nightly run went wrong.
+          AutoBackupRow(
+            state = state.autoBackup,
+            onSchedule = { state.eventSink(BackupScreen.Event.SetAutoBackup(it)) },
+            onKeep = { state.eventSink(BackupScreen.Event.SetAutoBackupKeep(it)) },
+            onChooseFolder = { state.eventSink(BackupScreen.Event.ChooseAutoBackupFolder) },
+          )
+          HorizontalDivider()
           ListItem(
             headlineContent = { Text("Create backup") },
             supportingContent = {
