@@ -1,8 +1,10 @@
 package com.azusachino.hako.importer
 
+import com.azusachino.hako.add.bestMatch
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
@@ -34,6 +36,11 @@ data class ImportedItem(
   val kind: Kind,
   /** The one AniList candidate offered for confirmation; `null` for a book or no match. */
   val suggestion: Candidate?,
+  /**
+   * AC-36: whether [suggestion] is the best match, which is what makes the row start ticked. An
+   * unmatched row is offered unselected, so the owner can still tick it deliberately.
+   */
+  val matched: Boolean = false,
 )
 
 /** What one run did; [message] explains an early stop in the owner's words. */
@@ -112,12 +119,14 @@ class ImportJob(
             ),
           now = clock(),
         )
+      val suggestion = if (kind == Kind.BOOK) null else suggest(token, kind, entry)
       created +=
         ImportedItem(
           itemId = item.id,
           title = titleOf(entry),
           kind = kind,
-          suggestion = if (kind == Kind.BOOK) null else suggest(token, kind, entry),
+          suggestion = suggestion?.candidate,
+          matched = suggestion?.matched == true,
         )
     }
     onProgress(collected.size, collected.size)
@@ -134,20 +143,49 @@ class ImportJob(
   }
 
   /**
+   * AC-20 and AC-36: the AniList answer the import offers — the best match when there is one, so a
+   * matched row starts ticked, otherwise the first candidate, offered but unselected. `null` when
+   * AniList matched nothing at all.
+   */
+  private data class Suggestion(val candidate: Candidate, val matched: Boolean)
+
+  /**
    * AC-20: the one AniList candidate the owner may confirm. The query is the entry's *original*
    * name, as slice 8 searches a Bangumi pick (AC-6); a rate-limited search waits and continues.
-   * Nothing here links: the link is created only by [confirm].
+   * AC-36: [bestMatch] chooses among the answers, with the entry itself as the pick, so the import
+   * and the add flow pre-select by the same rule. Nothing here links: the link is created only by
+   * [confirm].
    */
-  private suspend fun suggest(token: String, kind: Kind, entry: Collected): Candidate? {
+  private suspend fun suggest(token: String, kind: Kind, entry: Collected): Suggestion? {
     val aniList = trackers[TrackerId.ANILIST] ?: return null
     val aniListToken = tokens.token(TrackerId.ANILIST) ?: return null
     val query = entry.searchName
     if (query.isBlank()) return null
     return when (val found = retrying { aniList.search(aniListToken, kind, query) }) {
       is TrackerResult.Failed -> null
-      is TrackerResult.Ok -> found.value.firstOrNull()
+      is TrackerResult.Ok -> {
+        val best = bestMatch(pickOf(entry), found.value, kind)
+        val offered = best ?: found.value.firstOrNull() ?: return null
+        Suggestion(offered, matched = best != null)
+      }
     }
   }
+
+  /**
+   * The entry as the pick AC-36 compares against: its own names both ways, which is what a picked
+   * Bangumi candidate carries (AC-26).
+   */
+  private fun pickOf(entry: Collected): Candidate =
+    Candidate(
+      remoteId = entry.entry.remoteId,
+      title = titleOf(entry),
+      alternateTitle = entry.name.takeIf { it.isNotBlank() },
+      titles =
+        Titles(
+          original = entry.name.takeIf { it.isNotBlank() },
+          localized = entry.nameCn.takeIf { it.isNotBlank() },
+        ),
+    )
 
   /**
    * AC-20: the owner's confirmed picks, and only those. Each becomes one AniList link, confirmed

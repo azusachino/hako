@@ -18,8 +18,10 @@ import kotlinx.coroutines.launch
 
 /**
  * AC-19 to AC-21: starts one [ImportJob] run when the screen opens, shows its progress, and links
- * only the suggestions the owner leaves selected. Nothing is linked before [confirm], which is why
- * the suggestion rows carry the candidate rather than a link that already exists.
+ * only the suggestions the owner leaves selected. AC-36's pre-selection comes from the job: a
+ * matched row is ticked from the start, an unmatched one is not. Nothing is linked before
+ * [confirm], which is why the suggestion rows carry the candidate rather than a link that already
+ * exists.
  *
  * Source: Circuit's presenter/tests and Metro's assisted injection,
  * <https://slackhq.github.io/circuit/> and <https://zacsweers.github.io/metro/latest/circuit/>.
@@ -52,7 +54,9 @@ class ImportPresenter(
       }
       reading = false
       imported = result.created
-      selected = result.created.filter { it.suggestion != null }.map { it.itemId }.toSet()
+      // AC-36: only what the import matched starts ticked; an unmatched row waits for the owner.
+      selected =
+        result.created.filter { it.matched && it.suggestion != null }.map { it.itemId }.toSet()
       message = result.message
     }
 
@@ -68,6 +72,7 @@ class ImportPresenter(
               itemId = item.itemId,
               title = item.title,
               candidateTitle = candidate.title,
+              coverUrl = candidate.coverUrl,
               selected = item.itemId in selected,
             )
           }

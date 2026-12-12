@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
@@ -436,13 +437,119 @@ class AddPresenterTest {
   }
 
   /**
-   * AC-34: a prefilled pick skips the first search and lands on the counterpart step the add flow
-   * reaches after a pick — the same step, asked of the same tracker, from the search the owner
-   * already ran on the other tab.
+   * AC-36: the AniList answer that shares a name with the Bangumi pick is listed first and
+   * pre-selected with its cover, the others are not, and nothing is linked until Confirm.
+   */
+  @Test
+  fun theBestSuggestionIsPreSelectedFirstAndNothingIsLinkedBeforeConfirm() = runTest {
+    val repository = repository()
+    bangumi.searchResults =
+      mapOf(
+        QUERY to
+          listOf(
+            Candidate(
+              "1001",
+              "葬送的芙莉莲",
+              "Sousou no Frieren",
+              coverUrl = "https://bangumi.test/1001.jpg",
+              titles = Titles(original = "Sousou no Frieren", localized = "葬送的芙莉莲"),
+            ),
+          ),
+      )
+    aniList.searchResults =
+      mapOf(
+        "Sousou no Frieren" to
+          listOf(
+            Candidate("22", "Some Other Show", coverUrl = "https://anilist.test/22.jpg"),
+            Candidate(
+              "21",
+              "Frieren",
+              coverUrl = "https://anilist.test/21.jpg",
+              titles = Titles(romaji = "ＳＯＵＳＯＵ　ＮＯ　ＦＲＩＥＲＥＮ"),
+            ),
+          ),
+      )
+    val navigator = FakeNavigator(AddScreen())
+    AddPresenter(navigator, AddScreen(), setup(repository)).test {
+      val events = awaitItem().eventSink
+      events(AddScreen.Event.ChangeQuery(QUERY))
+      events(AddScreen.Event.Search)
+      awaitState { it.candidates.isNotEmpty() }
+      events(AddScreen.Event.Pick("1001"))
+
+      val suggested = awaitState { it.suggestions.isNotEmpty() }
+
+      assertEquals(listOf("21", "22"), suggested.suggestions.map { it.remoteId })
+      assertTrue(suggested.suggestions.first().selected)
+      assertFalse(suggested.suggestions[1].selected)
+      assertEquals("https://anilist.test/21.jpg", suggested.suggestions.first().coverUrl)
+      assertEquals("Frieren", suggested.suggestions.first().title)
+      assertEquals(
+        listOf("ＳＯＵＳＯＵ　ＮＯ　ＦＲＩＥＲＥＮ"),
+        suggested.suggestions.first().titles,
+      )
+      assertTrue(repository.state().items.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-36: with no name in common nothing is pre-selected, and Confirm still links the tapped row.
+   */
+  @Test
+  fun withoutAMatchNothingIsPreSelected() = runTest {
+    bangumi.searchResults =
+      mapOf(
+        QUERY to
+          listOf(
+            Candidate(
+              "1001",
+              "葬送的芙莉莲",
+              "Sousou no Frieren",
+              titles = Titles(original = "Sousou no Frieren", localized = "葬送的芙莉莲"),
+            ),
+          ),
+      )
+    aniList.searchResults =
+      mapOf(
+        "Sousou no Frieren" to
+          listOf(Candidate("22", "Some Other Show"), Candidate("23", "Another One")),
+      )
+    presenter(setup()).test {
+      val events = awaitItem().eventSink
+      events(AddScreen.Event.ChangeQuery(QUERY))
+      events(AddScreen.Event.Search)
+      awaitState { it.candidates.isNotEmpty() }
+      events(AddScreen.Event.Pick("1001"))
+
+      val suggested = awaitState { it.suggestions.isNotEmpty() }
+
+      assertEquals(listOf("22", "23"), suggested.suggestions.map { it.remoteId })
+      assertTrue(suggested.suggestions.none { it.selected })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-34 and AC-36: a prefilled pick goes through the same pre-selection — its suggestion list
+   * carries covers, and because the Search tab hands over no per-language titles nothing is
+   * pre-selected.
    */
   @Test
   fun aPrefillSkipsTheSearchAndShowsTheCounterpart() = runTest {
-    aniList.searchResults = mapOf("中文标题一" to listOf(Candidate("21", "Title One", "原題一")))
+    aniList.searchResults =
+      mapOf(
+        "中文标题一" to
+          listOf(
+            Candidate(
+              "21",
+              "Title One",
+              "原題一",
+              coverUrl = "https://anilist.test/21.jpg",
+              titles = Titles(romaji = "Title One", original = "原題一"),
+            ),
+          ),
+      )
     val screen =
       AddScreen(prefill = AddScreen.Prefill(TrackerId.BANGUMI, "1001", Kind.ANIME, "中文标题一"))
     AddPresenter(FakeNavigator(screen), screen, setup()).test {
@@ -455,6 +562,8 @@ class AddPresenterTest {
       assertTrue(state.candidates.isEmpty())
       assertEquals(TrackerId.ANILIST, state.counterpart)
       assertEquals("Title One", state.suggestions.single().title)
+      assertEquals("https://anilist.test/21.jpg", state.suggestions.single().coverUrl)
+      assertFalse(state.suggestions.single().selected)
       assertTrue(bangumi.searches.isEmpty())
       assertEquals(listOf(TrackerId.ANILIST to "中文标题一"), aniList.searches)
       cancelAndIgnoreRemainingEvents()

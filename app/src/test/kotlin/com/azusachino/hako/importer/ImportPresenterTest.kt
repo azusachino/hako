@@ -5,6 +5,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -139,7 +141,10 @@ class ImportPresenterTest {
     assertEquals(2, source.collectedReads)
   }
 
-  /** AC-20: the presenter offers one candidate per imported anime or manga and links none yet. */
+  /**
+   * AC-20 and AC-36: the presenter offers one candidate per imported anime or manga, ticks the ones
+   * the import matched and leaves an unmatched row unticked, and links none of them yet.
+   */
   @Test
   fun noAniListLinkExistsBeforeTheOwnerConfirms() = runTest {
     val repository = repository()
@@ -150,7 +155,16 @@ class ImportPresenterTest {
 
       assertEquals(4, reviewing.created)
       assertEquals(3, reviewing.suggestions.size)
-      assertTrue(reviewing.suggestions.all { it.selected })
+      // Frieren and Cowboy Bebop matched by name; the manga's answer shares no name with it.
+      assertEquals(listOf(true, true, false), reviewing.suggestions.map { it.selected })
+      assertEquals(
+        listOf(
+          "https://anilist.test/21.jpg",
+          "https://anilist.test/23.jpg",
+          "https://anilist.test/22.jpg",
+        ),
+        reviewing.suggestions.map { it.coverUrl },
+      )
       assertTrue(
         repository.state().items.none { item ->
           item.links.any { it.tracker == TrackerId.ANILIST }
@@ -158,6 +172,39 @@ class ImportPresenterTest {
       )
       cancelAndIgnoreRemainingEvents()
     }
+  }
+
+  /**
+   * AC-36: the import's suggestion is the best match among AniList's answers, not whatever came
+   * first, and an entry nothing matches keeps its first answer unselected.
+   */
+  @Test
+  fun anImportsSuggestionIsTheBestMatchAmongTheAnswers() = runTest {
+    aniList.searchResults =
+      mapOf(
+        "Cowboy Bebop" to
+          listOf(
+            Candidate("90", "Unrelated Show"),
+            Candidate(
+              "23",
+              "COWBOY　BEBOP",
+              coverUrl = "https://anilist.test/23.jpg",
+              titles = Titles(romaji = "COWBOY BEBOP"),
+            ),
+          ),
+        "Comic Title" to listOf(Candidate("22", "Something Else")),
+      )
+
+    val result = job(repository()).run()
+
+    val bebop = result.created.single { it.title == "星际牛仔" }
+    assertEquals("23", bebop.suggestion?.remoteId)
+    assertTrue(bebop.matched)
+    val comic = result.created.single { it.title == "漫画标题" }
+    assertEquals("22", comic.suggestion?.remoteId)
+    assertFalse(comic.matched)
+    // A book gets no suggestion at all (AC-20).
+    assertNull(result.created.single { it.kind == Kind.BOOK }.suggestion)
   }
 
   /** AC-20: confirming two of the three suggestions creates exactly two AniList links. */
@@ -280,12 +327,39 @@ private class FakeImportSource : ImportSource {
 
     val PLATFORMS: Map<String, String> = mapOf("6001" to "漫画", "6002" to "小说")
 
-    /** AC-20: AniList's answers, one per Bangumi entry's original name. */
+    /**
+     * AC-20 and AC-26: AniList's answers, one per Bangumi entry's original name, matched by the
+     * names both sides report.
+     */
     val SEARCHES: Map<String, List<Candidate>> =
       mapOf(
-        "Sousou no Frieren" to listOf(Candidate("21", "Sousou no Frieren")),
-        "Cowboy Bebop" to listOf(Candidate("23", "Cowboy Bebop")),
-        "Comic Title" to listOf(Candidate("22", "Comic Title")),
+        "Sousou no Frieren" to
+          listOf(
+            Candidate(
+              "21",
+              "Frieren",
+              coverUrl = "https://anilist.test/21.jpg",
+              titles = Titles(romaji = "Sousou no Frieren"),
+            ),
+          ),
+        "Cowboy Bebop" to
+          listOf(
+            Candidate(
+              "23",
+              "Cowboy Bebop",
+              coverUrl = "https://anilist.test/23.jpg",
+              titles = Titles(original = "Cowboy Bebop"),
+            ),
+          ),
+        "Comic Title" to
+          listOf(
+            Candidate(
+              "22",
+              "A Different Comic",
+              coverUrl = "https://anilist.test/22.jpg",
+              titles = Titles(romaji = "Kotonaru Komikku"),
+            ),
+          ),
       )
   }
 }

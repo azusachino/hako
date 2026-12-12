@@ -12,6 +12,7 @@ import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
@@ -48,6 +49,7 @@ class AddPresenter(
     var picked by remember { mutableStateOf<Candidate?>(null) }
     var counterpart by remember { mutableStateOf<TrackerId?>(null) }
     var suggested by remember { mutableStateOf(emptyList<Candidate>()) }
+    var best by remember { mutableStateOf<Candidate?>(null) }
     var links by remember { mutableStateOf(emptyList<Link>()) }
     var message by remember { mutableStateOf<String?>(null) }
     var total by remember { mutableStateOf<Int?>(null) }
@@ -69,6 +71,7 @@ class AddPresenter(
       facts = CandidateFacts()
       counterpart = null
       suggested = emptyList()
+      best = null
       message = null
     }
 
@@ -89,7 +92,8 @@ class AddPresenter(
     /**
      * AC-6 and AC-7: after a pick, read the facts only its detail endpoint knows, then ask the
      * other side of the kind. A book's ISBN wins as the query; otherwise it is the pick's original
-     * name.
+     * name. AC-36: the one candidate [bestMatch] chooses is pre-selected and listed first, so the
+     * owner's confirm tap is the only step left.
      */
     fun suggest(candidate: Candidate) {
       val other = setup.counterpartOf(kind, source)
@@ -105,8 +109,15 @@ class AddPresenter(
         counterpart = other
         query = asked
         when (val answer = setup.search(kind, other, asked)) {
-          is SearchOutcome.Found -> suggested = answer.candidates
+          is SearchOutcome.Found -> {
+            val match = bestMatch(candidate, answer.candidates, kind, known.isbn)
+            best = match
+            suggested =
+              if (match == null) answer.candidates
+              else listOf(match) + answer.candidates.filter { it.remoteId != match.remoteId }
+          }
           is SearchOutcome.Failed -> {
+            best = null
             suggested = emptyList()
             message = answer.message
           }
@@ -206,7 +217,8 @@ class AddPresenter(
       candidates = found.map { it.row(source) },
       picked = picked?.row(source),
       counterpart = counterpart,
-      suggestions = suggested.map { it.row(counterpart ?: source) },
+      suggestions =
+        suggested.map { it.row(counterpart ?: source, selected = it.remoteId == best?.remoteId) },
       links = links.map { it.row(kind) },
       message = message,
       eventSink = sink,
@@ -216,16 +228,24 @@ class AddPresenter(
 
 /**
  * AC-5's row: the Chinese name and, beside it, the original one. `tracker` is which tracker the
- * candidate came from, which is also the tracker that answers a pick's re-search.
+ * candidate came from, which is also the tracker that answers a pick's re-search. [selected] marks
+ * AC-36's pre-selected best match.
  */
-internal fun Candidate.row(tracker: TrackerId): AddScreen.Row =
+internal fun Candidate.row(tracker: TrackerId, selected: Boolean = false): AddScreen.Row =
   AddScreen.Row(
     tracker = tracker,
     remoteId = remoteId,
     title = title,
     alternateTitle = alternateTitle,
     total = total,
+    coverUrl = coverUrl,
+    titles = titles.names(),
+    selected = selected,
   )
+
+/** AC-26's names, each once, in the order the trackers' fields are read. */
+private fun Titles.names(): List<String> =
+  listOfNotNull(original, romaji, english, localized).filter { it.isNotBlank() }.distinct()
 
 /**
  * AC-8: an anime link's episode offset is the one offset the spec makes editable; the progress
