@@ -247,14 +247,18 @@ class TrackersPresenterTest {
     }
   }
 
-  /** AC-46: the sections this slice does not own keep the screen they had. */
+  /**
+   * AC-46: a section nobody has built yet keeps the shared placeholder. Sync and About are their
+   * own screens now (AC-48, AC-56) and are covered where they live, so this checks a section that
+   * this slice leaves exactly as it found it.
+   */
   @Test
   fun theSettingsIndexLeavesTheOtherSectionsAlone() = runTest {
     val navigator = FakeNavigator(SettingsScreen)
     SettingsPresenter(navigator).test {
-      awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.ABOUT))
+      awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.LIBRARY))
 
-      assertEquals(SettingsSectionScreen(SettingsSection.ABOUT), navigator.awaitNextScreen())
+      assertEquals(SettingsSectionScreen(SettingsSection.LIBRARY), navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
