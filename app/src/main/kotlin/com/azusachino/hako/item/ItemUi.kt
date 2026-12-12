@@ -346,7 +346,7 @@ private fun TrackerCard(row: ItemScreen.TrackerRow, kind: Kind) {
         )
       },
       headlineContent = { Text(row.tracker.label()) },
-      supportingContent = { Text(row.progressLine(kind)) },
+      supportingContent = { Text(row.supportingLine(kind)) },
       leadingContent = {
         Icon(imageVector = row.state.icon(), contentDescription = null, tint = tint)
       },
@@ -421,6 +421,16 @@ private fun ItemScreen.State.progressLine(): String {
 /** AC-31: one tracker's own progress, in the same unit the local progress uses. */
 private fun ItemScreen.TrackerRow.progressLine(kind: Kind): String =
   progress?.let { "${kind.unit()} $it" } ?: "No progress read yet"
+
+/**
+ * AC-31: a tracker's own status and progress in one line — `Current · Episode 4`, with the status
+ * label the header's chip uses — and only the progress when the link has confirmed no status yet.
+ */
+private fun ItemScreen.TrackerRow.supportingLine(kind: Kind): String {
+  val progress = progressLine(kind)
+  val statusLabel = status?.label() ?: return progress
+  return "$statusLabel · $progress"
+}
 
 /** AC-12: the colour a sync state is drawn in, so a failure is visible at a glance. */
 @Composable
