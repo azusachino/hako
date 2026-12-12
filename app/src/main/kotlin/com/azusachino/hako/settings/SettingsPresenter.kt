@@ -3,6 +3,7 @@ package com.azusachino.hako.settings
 import androidx.compose.runtime.Composable
 import com.azusachino.hako.accounts.AccountsScreen
 import com.azusachino.hako.importer.ImportScreen
+import com.azusachino.hako.settings.about.AboutScreen
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -31,7 +32,13 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
       sections = SettingsSection.entries.toList(),
       eventSink = { event ->
         when (event) {
-          is SettingsScreen.Event.Open -> navigator.goTo(SettingsSectionScreen(event.section))
+          // AC-56: About is built, so its row opens its own screen; every other section still
+          // opens the placeholder its own slice replaces.
+          is SettingsScreen.Event.Open ->
+            navigator.goTo(
+              if (event.section == SettingsSection.ABOUT) AboutScreen
+              else SettingsSectionScreen(event.section),
+            )
         }
       },
     )
