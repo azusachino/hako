@@ -41,7 +41,10 @@ interface SyncScheduler {
   /** AC-14: a pull now, for app start and pull-to-refresh. */
   fun enqueuePullNow()
 
-  /** AC-14: register the six-hourly pull once; re-registering keeps the existing one. */
+  /**
+   * AC-14: register the periodic pull once, at the six-hourly default, when nothing is enqueued
+   * yet; a chosen interval is the periodic request's own, applied through [PeriodicPullScheduling].
+   */
   fun ensurePeriodicPull()
 
   companion object {
@@ -52,13 +55,21 @@ interface SyncScheduler {
     /** AC-14's default period. */
     val PULL_PERIOD: Duration = 6.hours
 
-    private fun networkConstraint(): Constraints =
-      Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    private fun networkConstraint(networkType: NetworkType = NetworkType.CONNECTED): Constraints =
+      Constraints.Builder().setRequiredNetworkType(networkType).build()
 
-    /** The periodic pull's request, built in one place so a test can read its period back. */
-    fun periodicPullRequest(): PeriodicWorkRequest =
-      PeriodicWorkRequestBuilder<PullWorker>(6, TimeUnit.HOURS)
-        .setConstraints(networkConstraint())
+    /**
+     * AC-14 and AC-48 (rule 12): the periodic pull's one request, at [interval] and on the network
+     * the Sync settings require, built here so a test can read its period and constraint back.
+     */
+    fun periodicPullRequest(
+      interval: Duration = PULL_PERIOD,
+      wifiOnly: Boolean = false,
+    ): PeriodicWorkRequest =
+      PeriodicWorkRequestBuilder<PullWorker>(interval.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+        .setConstraints(
+          networkConstraint(PeriodicPullScheduling.networkType(wifiOnly)),
+        )
         .build()
 
     /**

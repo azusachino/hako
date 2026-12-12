@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import com.azusachino.hako.accounts.AccountsScreen
 import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.settings.about.AboutScreen
+import com.azusachino.hako.settings.sync.SyncSettingsScreen
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -32,12 +33,15 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
       sections = SettingsSection.entries.toList(),
       eventSink = { event ->
         when (event) {
-          // AC-56: About is built, so its row opens its own screen; every other section still
-          // opens the placeholder its own slice replaces.
+          // AC-48 and AC-56: Sync and About are built, so their rows open their own screens;
+          // every other section still opens the placeholder its own slice replaces.
           is SettingsScreen.Event.Open ->
             navigator.goTo(
-              if (event.section == SettingsSection.ABOUT) AboutScreen
-              else SettingsSectionScreen(event.section),
+              when (event.section) {
+                SettingsSection.SYNC -> SyncSettingsScreen
+                SettingsSection.ABOUT -> AboutScreen
+                else -> SettingsSectionScreen(event.section)
+              },
             )
         }
       },
@@ -48,7 +52,8 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
  * AC-46: one section's screen, and the routes that were already built staying reachable from it.
  * The section's own content is the slice that owns it; until then the screen is the placeholder its
  * Ui draws, and Trackers still opens Accounts (AC-1 to AC-4) and the Bangumi import (AC-19 to
- * AC-21), the two rows the removed Me tab held.
+ * AC-21), the two rows the removed Me tab held. AC-48's Sync section is its own screen, so the
+ * index opens [SyncSettingsScreen] for it.
  */
 @AssistedInject
 class SettingsSectionPresenter(
