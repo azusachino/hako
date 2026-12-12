@@ -41,6 +41,9 @@ enum class TrackerId {
  * display data — the inbox's row, the title of an item made from an inbox entry — and **no sync or
  * mapping step reads it**: the engine merges status, progress and time only (rules 6 to 9), so a
  * title that disagrees between trackers changes nothing here.
+ *
+ * [coverUrl] and [titles] are display data on the same terms (AC-26): the cover a tracker showed
+ * and the entry's names per language, each optional because not every response carries them.
  */
 data class RemoteEntry(
   val remoteId: String,
@@ -48,6 +51,13 @@ data class RemoteEntry(
   val progress: Int?,
   val updatedAt: Instant,
   val title: String? = null,
+  /**
+   * The cover image URL the tracker returned: Bangumi `images.large`, AniList `coverImage.large`,
+   * Hardcover `image` (its `cached_image` when that is what it sent).
+   */
+  val coverUrl: String? = null,
+  /** The entry's names per language (AC-26), blank until a client fills them. */
+  val titles: Titles = Titles(),
 )
 
 /** Why a tracker call failed; the engine reacts to the case, not to a message. */

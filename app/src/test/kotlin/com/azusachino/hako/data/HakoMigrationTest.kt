@@ -5,6 +5,7 @@ import androidx.room3.testing.MigrationTestHelper
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.sqlite.execSQL
 import androidx.test.platform.app.InstrumentationRegistry
+import com.azusachino.hako.core.model.Titles
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,7 +49,7 @@ class HakoMigrationTest {
       )
     }
 
-    helper.runMigrationsAndValidate(4, HakoMigrations.ALL).use { migrated ->
+    helper.runMigrationsAndValidate(5, HakoMigrations.ALL).use { migrated ->
       migrated.prepare("SELECT id, title, progress FROM items").use { row ->
         assertTrue(row.step())
         assertEquals("a1", row.getText(0))
@@ -73,7 +74,7 @@ class HakoMigrationTest {
       )
     }
 
-    helper.runMigrationsAndValidate(4, HakoMigrations.ALL - HakoMigrations.MIGRATION_1_2).use {
+    helper.runMigrationsAndValidate(5, HakoMigrations.ALL - HakoMigrations.MIGRATION_1_2).use {
       migrated ->
       migrated.prepare("SELECT title FROM items WHERE id = 'b1'").use { row ->
         assertTrue(row.step())
@@ -114,6 +115,43 @@ class HakoMigrationTest {
         assertTrue(row.step())
         assertEquals("Sousou no Frieren", row.getText(0))
       }
+    }
+  }
+
+  /**
+   * v4 → v5: a link's confirmed entry gains the cover and the titles AC-26 shows; a row written
+   * before the change survives with both empty, and a stored [Titles] reads back unchanged.
+   */
+  @Test
+  fun v4GivesEveryConfirmationRoomForItsCoverAndTitles() = runTest {
+    helper.createDatabase(4).use { connection ->
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, offset, missing, confirmed_title) " +
+          "VALUES ('d1', 'BANGUMI', '1001', 0, 0, '葬送のフリーレン')",
+      )
+    }
+
+    helper.runMigrationsAndValidate(5, listOf(HakoMigrations.MIGRATION_4_5)).use { migrated ->
+      migrated
+        .prepare("SELECT confirmed_title, confirmed_coverUrl, confirmed_titles FROM links")
+        .use { row ->
+          assertTrue(row.step())
+          assertEquals("葬送のフリーレン", row.getText(0))
+          assertTrue(row.isNull(1))
+          assertTrue(row.isNull(2))
+          val storedTitles = if (row.isNull(2)) null else row.getText(2)
+          assertEquals(Titles(), HakoConverters.titlesOf(storedTitles))
+        }
+
+      // The converter's own round trip, including a title that carries the column's separator.
+      val titles =
+        Titles(
+          original = "葬送のフリーレン",
+          localized = "葬送的芙莉莲",
+          romaji = "Sousou no Frieren | 1",
+          english = "Frieren: Beyond Journey's End",
+        )
+      assertEquals(titles, HakoConverters.titlesOf(HakoConverters.titlesTo(titles)))
     }
   }
 

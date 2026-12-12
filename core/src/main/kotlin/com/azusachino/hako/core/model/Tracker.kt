@@ -17,6 +17,16 @@ data class Candidate(
   val total: Int? = null,
   /** A book's ISBN, when the search result or [facts] knows it (AC-7). */
   val isbn: String? = null,
+  /**
+   * The cover image URL the search result carried: Bangumi `images.large`, AniList
+   * `coverImage.large`, Hardcover `image` (its `cached_image` when that is what it sent).
+   */
+  val coverUrl: String? = null,
+  /**
+   * The result's names per language (AC-26). Display data only, like [title] and [coverUrl]: adding
+   * it changes no search, write or merge.
+   */
+  val titles: Titles = Titles(),
 )
 
 /**
