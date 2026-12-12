@@ -3,6 +3,7 @@ package com.azusachino.hako.item
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
@@ -77,7 +78,65 @@ class ItemUiTest {
     compose.onNodeWithText("No progress read yet").assertIsDisplayed()
   }
 
-  private fun state(vararg trackers: ItemScreen.TrackerRow) =
+  /**
+   * AC-32: a related card draws the tracker's own relation label under the title, and a card the
+   * library already links carries a badge saying so.
+   */
+  @Test
+  fun aRelatedCardShowsItsTitleItsRelationAndItsInLibraryBadge() {
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(
+            related =
+              ItemScreen.Related(
+                cards =
+                  listOf(
+                    ItemScreen.RelatedCard(
+                      tracker = TrackerId.BANGUMI,
+                      remoteId = "2001",
+                      kind = Kind.ANIME,
+                      title = "续集标题",
+                      relation = "续集",
+                      coverUrl = null,
+                      inLibrary = true,
+                    ),
+                  ),
+              ),
+          ),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("Related").assertIsDisplayed()
+    compose.onNodeWithText("续集标题").assertIsDisplayed()
+    compose.onNodeWithText("续集").assertIsDisplayed()
+    compose.onNodeWithContentDescription("In your library").assertIsDisplayed()
+  }
+
+  /** AC-32: a failed read is one line and a Retry, and nothing else on the page changes. */
+  @Test
+  fun aFailedRelatedReadShowsOneLineAndRetry() {
+    compose.setContent {
+      ItemUi().Content(state(related = ItemScreen.Related(failed = true)), Modifier)
+    }
+
+    compose.onNodeWithText("Couldn't load related works").assertIsDisplayed()
+    compose.onNodeWithText("Retry").assertIsDisplayed()
+  }
+
+  /** AC-32: no related works is no section at all — not an empty heading. */
+  @Test
+  fun anItemWithNoRelatedWorksDrawsNoSection() {
+    compose.setContent { ItemUi().Content(state(), Modifier) }
+
+    compose.onNodeWithText("Related").assertDoesNotExist()
+  }
+
+  private fun state(
+    vararg trackers: ItemScreen.TrackerRow,
+    related: ItemScreen.Related = ItemScreen.Related(),
+  ) =
     ItemScreen.State(
       gone = false,
       title = "Sousou no Frieren",
@@ -88,6 +147,7 @@ class ItemUiTest {
       progress = 4,
       total = 28,
       trackers = trackers.toList(),
+      related = related,
       correcting = null,
       eventSink = {},
     )

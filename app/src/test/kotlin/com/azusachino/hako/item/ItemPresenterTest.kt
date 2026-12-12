@@ -1,25 +1,31 @@
 package com.azusachino.hako.item
 
 import android.content.Context
+import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.Relation
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.NOW
+import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,12 +48,16 @@ class ItemPresenterTest {
   private lateinit var context: Context
   private lateinit var database: HakoDatabase
   private lateinit var scheduler: FakeScheduler
+  private lateinit var tokens: TokenStore
+  private lateinit var bangumi: FakeRelatedTracker
 
   @Before
   fun setUp() {
     context = RuntimeEnvironment.getApplication()
     database = newDatabase(context)
     scheduler = FakeScheduler()
+    tokens = TokenStore(File(context.filesDir, "tokens-${UUID.randomUUID()}"))
+    bangumi = FakeRelatedTracker(TrackerId.BANGUMI)
   }
 
   @After
@@ -282,7 +292,7 @@ class ItemPresenterTest {
   @Test
   fun backPops() = runTest {
     val navigator = FakeNavigator(ItemScreen(ITEM_ID))
-    ItemPresenter(navigator, ItemScreen(ITEM_ID), repository()).test {
+    presenter(repository(), navigator).test {
       awaitItem().eventSink(ItemScreen.Event.Back)
 
       navigator.awaitPop()
@@ -413,6 +423,199 @@ class ItemPresenterTest {
     }
   }
 
+  /**
+   * AC-32: the section is the tracker's own answer — one card per relation, titled in the owner's
+   * language, labelled with the tracker's word for the relation, and read with the stored token.
+   */
+  @Test
+  fun theSectionListsTheTrackersRelations() = runTest {
+    tokens.save(TrackerId.BANGUMI, TOKEN)
+    // The same relation twice: one card, because a card is identified by (tracker, remote id).
+    bangumi.answer = { TrackerResult.Ok(listOf(SEQUEL, PREQUEL, SEQUEL)) }
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val state = awaitState { !it.gone && !it.related.loading }
+
+      assertEquals(listOf(TOKEN to REMOTE_ID), bangumi.relatedCalls)
+      assertEquals(
+        listOf(
+          ItemScreen.RelatedCard(
+            tracker = TrackerId.BANGUMI,
+            remoteId = SEQUEL.remoteId,
+            kind = Kind.ANIME,
+            title = "续集标题",
+            relation = "续集",
+            coverUrl = SEQUEL.coverUrl,
+            inLibrary = false,
+          ),
+          ItemScreen.RelatedCard(
+            tracker = TrackerId.BANGUMI,
+            remoteId = PREQUEL.remoteId,
+            kind = Kind.MANGA,
+            title = "前传标题",
+            relation = "前传",
+            coverUrl = null,
+            inLibrary = false,
+          ),
+        ),
+        state.related.cards,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-32: a relation of a kind hako does not collect — a music or game subject — is dropped rather
+   * than drawn as a card that the add flow could never add.
+   */
+  @Test
+  fun aRelationOfNoKindIsDropped() = runTest {
+    tokens.save(TrackerId.BANGUMI, TOKEN)
+    bangumi.answer = {
+      TrackerResult.Ok(listOf(SEQUEL, Relation(remoteId = "3001", kind = null, relation = "音乐")))
+    }
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val state = awaitState { !it.gone && !it.related.loading }
+
+      assertEquals(listOf(SEQUEL.remoteId), state.related.cards.map { it.remoteId })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-32: no relations is no section at all, and nothing else on the page changes. */
+  @Test
+  fun anItemWithNoRelationsHasNoSection() = runTest {
+    tokens.save(TrackerId.BANGUMI, TOKEN)
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val state = awaitState { !it.gone && !it.related.loading }
+
+      assertTrue(state.related.cards.isEmpty())
+      assertFalse(state.related.failed)
+      assertFalse(state.related.shown)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-32: signed out of the only tracker that could answer, so the section is not drawn. */
+  @Test
+  fun signedOutEverywhereHasNoSection() = runTest {
+    bangumi.answer = { TrackerResult.Ok(listOf(SEQUEL)) }
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val state = awaitState { !it.gone && !it.related.loading }
+
+      assertFalse(state.related.shown)
+      assertTrue(bangumi.relatedCalls.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-32 and AC-34: a related work the library already links opens that item, badge and all. */
+  @Test
+  fun tappingARelatedWorkInTheLibraryOpensItsItem() = runTest {
+    tokens.save(TrackerId.BANGUMI, TOKEN)
+    bangumi.answer = { TrackerResult.Ok(listOf(SEQUEL)) }
+    val repository = repository()
+    add(repository)
+    repository.addItem(
+      itemId = OTHER_ITEM_ID,
+      title = "Sequel's Item",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = null,
+      links = listOf(Link(TrackerId.BANGUMI, SEQUEL.remoteId)),
+      now = NOW,
+    )
+    val navigator = FakeNavigator(ItemScreen(ITEM_ID))
+
+    presenter(repository, navigator).test {
+      val state = awaitState {
+        !it.gone &&
+          !it.related.loading &&
+          it.related.cards.size == 1 &&
+          it.related.cards.single().inLibrary
+      }
+
+      state.eventSink(ItemScreen.Event.OpenRelated(TrackerId.BANGUMI, SEQUEL.remoteId))
+
+      assertEquals(ItemScreen(OTHER_ITEM_ID), navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-32 and AC-34: a related work the library does not link opens the add flow prefilled with it,
+   * so adding it is one tap from where the owner found it.
+   */
+  @Test
+  fun tappingARelatedWorkOutsideTheLibraryOpensThePrefilledAddFlow() = runTest {
+    tokens.save(TrackerId.BANGUMI, TOKEN)
+    bangumi.answer = { TrackerResult.Ok(listOf(SEQUEL)) }
+    val repository = repository()
+    add(repository)
+    val navigator = FakeNavigator(ItemScreen(ITEM_ID))
+
+    presenter(repository, navigator).test {
+      val state = awaitState { !it.gone && !it.related.loading && it.related.cards.isNotEmpty() }
+
+      assertFalse(state.related.cards.single().inLibrary)
+      state.eventSink(ItemScreen.Event.OpenRelated(TrackerId.BANGUMI, SEQUEL.remoteId))
+
+      assertEquals(
+        AddScreen(
+          prefill =
+            AddScreen.Prefill(
+              tracker = TrackerId.BANGUMI,
+              remoteId = SEQUEL.remoteId,
+              kind = Kind.ANIME,
+              title = "续集标题",
+            ),
+        ),
+        navigator.awaitNextScreen(),
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-32: a failed read is one line and a Retry, and the Retry reads again. */
+  @Test
+  fun aFailedReadOffersRetryAndRetryReadsAgain() = runTest {
+    tokens.save(TrackerId.BANGUMI, TOKEN)
+    var reads = 0
+    bangumi.answer = {
+      reads++
+      if (reads == 1) TrackerResult.Failed(RELATED_FAILURE) else TrackerResult.Ok(listOf(SEQUEL))
+    }
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val failed = awaitState { !it.gone && !it.related.loading }
+
+      assertTrue(failed.related.failed)
+      assertTrue(failed.related.shown)
+
+      failed.eventSink(ItemScreen.Event.RetryRelated)
+
+      val retried = awaitState { !it.gone && !it.related.loading && !it.related.failed }
+
+      assertFalse(retried.related.cards.isEmpty())
+      assertEquals(listOf(SEQUEL.remoteId), retried.related.cards.map { it.remoteId })
+      assertEquals(2, bangumi.relatedCalls.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private fun twoLinks(): List<Link> =
     listOf(Link(TrackerId.BANGUMI, "remote-bangumi"), Link(TrackerId.ANILIST, "remote-anilist"))
 
@@ -438,8 +641,16 @@ class ItemPresenterTest {
     return repository.state().item(ITEM_ID)!!
   }
 
-  private fun presenter(repository: HakoRepository): ItemPresenter =
-    ItemPresenter(FakeNavigator(ItemScreen(ITEM_ID)), ItemScreen(ITEM_ID), repository)
+  private fun presenter(
+    repository: HakoRepository,
+    navigator: FakeNavigator = FakeNavigator(ItemScreen(ITEM_ID)),
+  ): ItemPresenter =
+    ItemPresenter(
+      navigator,
+      ItemScreen(ITEM_ID),
+      repository,
+      RelatedWorks(mapOf(TrackerId.BANGUMI to bangumi), tokens),
+    )
 
   private suspend fun CircuitReceiveTurbine<ItemScreen.State>.awaitState(
     predicate: (ItemScreen.State) -> Boolean,
@@ -453,7 +664,28 @@ class ItemPresenterTest {
 
   private companion object {
     const val ITEM_ID = "item-1"
+    const val OTHER_ITEM_ID = "item-2"
     const val TITLE = "First Title"
     const val BANGUMI_COVER = "https://example.test/bangumi.jpg"
+    const val TOKEN = "bangumi-token"
+    const val REMOTE_ID = "remote-bangumi"
+
+    /** AC-32: two related works, one of each kind hako draws, as Bangumi labels its relations. */
+    val SEQUEL =
+      Relation(
+        remoteId = "2001",
+        kind = Kind.ANIME,
+        relation = "续集",
+        titles = Titles(original = "Sequel", localized = "续集标题"),
+        coverUrl = "https://example.test/sequel.jpg",
+      )
+
+    val PREQUEL =
+      Relation(
+        remoteId = "2000",
+        kind = Kind.MANGA,
+        relation = "前传",
+        titles = Titles(original = "Prequel", localized = "前传标题"),
+      )
   }
 }

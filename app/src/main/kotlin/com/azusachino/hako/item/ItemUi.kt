@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -132,6 +134,17 @@ class ItemUi : Ui<ItemScreen.State> {
           }
           items(state.trackers, key = { row -> row.tracker.name }) { row ->
             TrackerCard(row = row, kind = state.kind)
+          }
+          // AC-32: nothing to show is nothing drawn, so an item with no relations has no section.
+          if (state.related.shown) {
+            item(key = "related-title") {
+              Text(
+                text = "Related",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp),
+              )
+            }
+            item(key = "related") { RelatedSection(state.related, state.eventSink) }
           }
         }
       }
@@ -357,6 +370,123 @@ private fun TrackerCard(row: ItemScreen.TrackerRow, kind: Kind) {
   }
 }
 
+/**
+ * AC-32's section, below the tracker cards: a horizontal row of related works — the cover, the
+ * title and the tracker's own relation label — where a card with a check badge is already in the
+ * library. While the read is in flight the row holds placeholder cards of the same size, so the
+ * page does not jump when the answers arrive; a failed read is one line and one Retry.
+ */
+@Composable
+private fun RelatedSection(related: ItemScreen.Related, sink: (ItemScreen.Event) -> Unit) {
+  when {
+    related.failed ->
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text("Couldn't load related works", style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { sink(ItemScreen.Event.RetryRelated) }) { Text("Retry") }
+      }
+    related.loading ->
+      LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        items(PlaceholderCards) { RelatedPlaceholder() }
+      }
+    else ->
+      LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        items(related.cards, key = { card -> "${card.tracker.name}:${card.remoteId}" }) { card ->
+          RelatedCardItem(card = card, sink = sink)
+        }
+      }
+  }
+}
+
+/**
+ * AC-32: one related work — its cover, its title, its relation label and, linked, a check badge.
+ */
+@Composable
+private fun RelatedCardItem(card: ItemScreen.RelatedCard, sink: (ItemScreen.Event) -> Unit) {
+  Column(
+    modifier =
+      Modifier.width(RelatedCardWidth)
+        .clip(MaterialTheme.shapes.medium)
+        .clickable { sink(ItemScreen.Event.OpenRelated(card.tracker, card.remoteId)) }
+        .padding(bottom = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Box {
+      CoverImage(
+        url = card.coverUrl,
+        contentDescription = card.title,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      if (card.inLibrary) {
+        // AC-32: already linked, so a tap opens that item instead of offering to add it again.
+        Icon(
+          imageVector = Icons.Filled.CheckCircle,
+          contentDescription = "In your library",
+          tint = MaterialTheme.colorScheme.primary,
+          modifier =
+            Modifier.align(Alignment.TopEnd)
+              .padding(4.dp)
+              .background(MaterialTheme.colorScheme.surface, CircleShape)
+              .size(20.dp),
+        )
+      }
+    }
+    Text(
+      text = card.title,
+      style = MaterialTheme.typography.bodyMedium,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = card.relation,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+/** AC-32: one placeholder card, the size of a real one, while the relations are being read. */
+@Composable
+private fun RelatedPlaceholder() {
+  Column(
+    modifier = Modifier.width(RelatedCardWidth),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(RelatedCardWidth * COVER_ASPECT_RATIO)
+          .clip(MaterialTheme.shapes.medium)
+          .background(MaterialTheme.colorScheme.surfaceVariant),
+    )
+    Box(
+      modifier =
+        Modifier.fillMaxWidth(0.8f)
+          .height(12.dp)
+          .clip(MaterialTheme.shapes.small)
+          .background(MaterialTheme.colorScheme.surfaceVariant),
+    )
+    Box(
+      modifier =
+        Modifier.fillMaxWidth(0.5f)
+          .height(12.dp)
+          .clip(MaterialTheme.shapes.small)
+          .background(MaterialTheme.colorScheme.surfaceVariant),
+    )
+  }
+}
+
 @Composable
 private fun Gone() {
   Text(
@@ -472,4 +602,8 @@ private fun Status.label(): String =
 
 private val HeaderHeight: Dp = 260.dp
 private val CoverWidth: Dp = 120.dp
+private val RelatedCardWidth: Dp = 110.dp
 private const val COVER_ASPECT_RATIO = 1.5f
+
+/** AC-32: how many placeholder cards a loading row draws, so it reads as a row, not as a gap. */
+private const val PlaceholderCards = 3

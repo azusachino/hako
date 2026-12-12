@@ -14,7 +14,8 @@ import kotlinx.serialization.Serializable
 /**
  * AC-10 to AC-12: one item — its status, a +1, *correct progress* (rule 4's one action allowed to
  * lower a tracker) and what each linked tracker's last read or write did. AC-31 gives the same
- * screen the detail page's header: the cover, the app's title and the names the trackers have.
+ * screen the detail page's header: the cover, the app's title and the names the trackers have, and
+ * AC-32 gives it the related works, each one tap from being opened or added.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -39,6 +40,8 @@ data class ItemScreen(val itemId: String) : Screen {
     val total: Int?,
     /** AC-12 and AC-31: one row per link, in the order the links were stored. */
     val trackers: List<TrackerRow>,
+    /** AC-32: the related works the item's trackers reported, as the last row of the page. */
+    val related: Related,
     /** *Correct progress* is open while this is not `null`. */
     val correcting: Correction?,
     val eventSink: (Event) -> Unit,
@@ -55,6 +58,38 @@ data class ItemScreen(val itemId: String) : Screen {
     val status: Status?,
     val progress: Int?,
     val state: LinkSync,
+  )
+
+  /**
+   * AC-32: the related-works section — the cards it has, whether it is still reading them, and
+   * whether that read failed. A settled, empty section is no section at all: an item with no
+   * relations and an item whose trackers are all signed out both draw nothing.
+   */
+  data class Related(
+    val cards: List<RelatedCard> = emptyList(),
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+  ) {
+    /**
+     * Whether the page draws the section: something to show, still coming, or a failure to retry.
+     */
+    val shown: Boolean
+      get() = loading || failed || cards.isNotEmpty()
+  }
+
+  /**
+   * AC-32: one related work as a card — the cover, the title and the tracker's own relation label.
+   * [inLibrary] is decided against the library, so a tap can open that item instead of the add
+   * flow.
+   */
+  data class RelatedCard(
+    val tracker: TrackerId,
+    val remoteId: String,
+    val kind: Kind,
+    val title: String,
+    val relation: String,
+    val coverUrl: String?,
+    val inLibrary: Boolean = false,
   )
 
   /**
@@ -81,6 +116,15 @@ data class ItemScreen(val itemId: String) : Screen {
     data object ConfirmCorrection : Event
 
     data object CancelCorrection : Event
+
+    /**
+     * AC-32: a related card was tapped — the item when the library already links it, the add flow
+     * with that work prefilled when it does not.
+     */
+    data class OpenRelated(val tracker: TrackerId, val remoteId: String) : Event
+
+    /** AC-32: the failure line's Retry reads the relations again. */
+    data object RetryRelated : Event
 
     data object Back : Event
   }
