@@ -2,6 +2,7 @@ package com.azusachino.hako.home
 
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.settings.GridSize
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
@@ -11,8 +12,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * AC-29 and AC-30: the Library as a cover grid — one card per item in the selected status tab,
- * narrowed by the kind filter — and the ways out of it: add a title, import the owner's collection,
- * or reach the inbox.
+ * narrowed by the kind filter — and the ways out of it: add a title, or reach the inbox. AC-51: it
+ * carries no import control; a collection is brought in from Settings → Trackers.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -22,6 +23,10 @@ data object HomeScreen : Screen {
     val status: Status,
     /** AC-30: the kind the grid is narrowed to, or `null` for *All*. */
     val kind: Kind?,
+    /** AC-47: the grid's density, which the screen draws as its minimum cell width. */
+    val gridSize: GridSize,
+    /** AC-47: whether a card draws its progress badge, off when the owner turned badges off. */
+    val progressBadges: Boolean,
     /**
      * AC-30: how many items each tab holds under the current [kind]. A count is what tapping that
      * tab shows, so the tabs keep saying the same thing after a kind is chosen.
@@ -73,9 +78,6 @@ data object HomeScreen : Screen {
 
     /** AC-1 to AC-4: the accounts screen. */
     data object OpenAccounts : Event
-
-    /** AC-19 to AC-21: import the owner's Bangumi collection. */
-    data object OpenImport : Event
 
     /** AC-22: the inbox of pulled entries that match no link. */
     data object OpenInbox : Event

@@ -27,7 +27,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -53,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
@@ -61,6 +61,7 @@ import com.azusachino.hako.R
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
 import com.azusachino.hako.ui.CoverImageTag
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -70,14 +71,17 @@ import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.launch
 
 /**
- * AC-29 and AC-30's Library: the app bar's Add and Import, the status tabs with their counts, the
- * kind chips, and the items as a cover grid. A cover opens the item; a long press logs one more and
- * says which one it logged, so the grid needs no other control. AC-38's pull-to-refresh is the
- * grid's own gesture, over the same one-shot pull the app start asks for (AC-14).
+ * AC-29 and AC-30's Library: the app bar's Add, the status tabs with their counts, the kind chips,
+ * and the items as a cover grid. A cover opens the item; a long press logs one more and says which
+ * one it logged, so the grid needs no other control. AC-38's pull-to-refresh is the grid's own
+ * gesture, over the same one-shot pull the app start asks for (AC-14). AC-51: the grid carries no
+ * import control — a collection is brought in from Settings → Trackers, which the empty state
+ * names. AC-47: the grid's density and the progress badge are the owner's settings, read off the
+ * state.
  *
  * The app bar is drawn here rather than through `HakoScreenScaffold` because this screen's bar
- * carries actions, which that scaffold has no parameter for; the insets are handled the same way —
- * the bar pads for the status bar, the shell pads for the navigation bar, and the scaffold adds
+ * carries an action, which that scaffold has no parameter for; the insets are handled the same way
+ * — the bar pads for the status bar, the shell pads for the navigation bar, and the scaffold adds
  * neither twice (AC-35).
  */
 @CircuitInject(HomeScreen::class, AppScope::class)
@@ -102,7 +106,7 @@ class HomeUi : Ui<HomeScreen.State> {
         modifier = Modifier.fillMaxSize().padding(innerPadding),
       ) {
         LazyVerticalGrid(
-          columns = GridCells.Adaptive(minSize = CARD_MIN_WIDTH),
+          columns = GridCells.Adaptive(minSize = state.gridSize.minCellWidth()),
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(GRID_PADDING),
           verticalArrangement = Arrangement.spacedBy(CARD_SPACING),
@@ -114,6 +118,7 @@ class HomeUi : Ui<HomeScreen.State> {
             items(state.cards, key = { it.id }) { card ->
               CoverCard(
                 card = card,
+                showProgress = state.progressBadges,
                 onOpen = { state.eventSink(HomeScreen.Event.OpenItem(card.id)) },
                 onIncrement = {
                   haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -133,7 +138,7 @@ class HomeUi : Ui<HomeScreen.State> {
   }
 }
 
-/** AC-29 and AC-30: the title, the two ways into the app's own actions, then the tabs and chips. */
+/** AC-29 and AC-30: the title, the way into the app's own add, then the tabs and chips. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryBar(state: HomeScreen.State) {
@@ -143,9 +148,6 @@ private fun LibraryBar(state: HomeScreen.State) {
       actions = {
         IconButton(onClick = { state.eventSink(HomeScreen.Event.OpenAdd) }) {
           Icon(painterResource(R.drawable.ic_nav_add), contentDescription = "Add")
-        }
-        IconButton(onClick = { state.eventSink(HomeScreen.Event.OpenImport) }) {
-          Icon(painterResource(R.drawable.ic_nav_import), contentDescription = "Import")
         }
       },
     )
@@ -188,7 +190,8 @@ private fun LibraryBar(state: HomeScreen.State) {
 /**
  * AC-29's card: the cover under a scrim that carries the title, the progress as a tonal badge, and
  * the warning dot when a link still owes something (AC-12). Tapping opens the item and holding logs
- * one more, which is the whole of the card's own control.
+ * one more, which is the whole of the card's own control. AC-47: the badge is drawn only while the
+ * owner keeps progress badges on, so the cover is all a card shows when they are off.
  *
  * The cover is drawn here rather than with `CoverImage` for two reasons: this card's corners are
  * 10.dp where that composable clips to the theme's medium shape, and a card with no cover shows the
@@ -198,6 +201,7 @@ private fun LibraryBar(state: HomeScreen.State) {
 @Composable
 private fun CoverCard(
   card: HomeScreen.Card,
+  showProgress: Boolean,
   onOpen: () -> Unit,
   onIncrement: () -> Unit,
 ) {
@@ -238,17 +242,19 @@ private fun CoverCard(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    Text(
-      text = card.progressLabel,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSecondaryContainer,
-      modifier =
-        Modifier.align(Alignment.TopStart)
-          .padding(6.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(MaterialTheme.colorScheme.secondaryContainer)
-          .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
+    if (showProgress) {
+      Text(
+        text = card.progressLabel,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier =
+          Modifier.align(Alignment.TopStart)
+            .padding(6.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+      )
+    }
     if (card.needsAttention) {
       Box(
         modifier =
@@ -281,8 +287,9 @@ private fun Placeholder(title: String) {
 }
 
 /**
- * AC-29's empty states: one icon and one line per tab, plus the two ways to start a library when
- * there is nothing at all yet.
+ * AC-29's empty states: one icon and one line per tab, plus the one way to start a library when
+ * there is nothing at all yet. AC-51: no import control — the line names where a collection is
+ * brought in instead, which is Settings → Trackers.
  */
 @Composable
 private fun EmptyTab(state: HomeScreen.State) {
@@ -303,9 +310,11 @@ private fun EmptyTab(state: HomeScreen.State) {
     )
     if (state.emptyLibrary) {
       Button(onClick = { state.eventSink(HomeScreen.Event.OpenAdd) }) { Text("Add a title") }
-      OutlinedButton(onClick = { state.eventSink(HomeScreen.Event.OpenImport) }) {
-        Text("Import from Bangumi")
-      }
+      Text(
+        text = "To bring in a collection, open Settings → Trackers",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }
@@ -334,9 +343,20 @@ private fun Kind.unit(): String =
 /** The tag the grid's warning dot carries, for the tests that read sync state off a card. */
 const val AttentionDotTag: String = "card-needs-attention"
 
+/**
+ * AC-47: a grid size as the smallest width one card may take, which is what [GridCells.Adaptive]
+ * turns into a column count. Compact fits more covers on a phone, Large fewer and bigger ones, and
+ * Comfortable is the size the grid had before this was a setting.
+ */
+internal fun GridSize.minCellWidth(): Dp =
+  when (this) {
+    GridSize.COMPACT -> 96.dp
+    GridSize.COMFORTABLE -> 108.dp
+    GridSize.LARGE -> 136.dp
+  }
+
 private val SCRIM: List<Color> = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
 
-private val CARD_MIN_WIDTH = 108.dp
 private val CARD_SPACING = 8.dp
 private val GRID_PADDING = 12.dp
 private val CARD_CORNER = 10.dp

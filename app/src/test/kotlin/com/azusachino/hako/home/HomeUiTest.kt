@@ -1,6 +1,7 @@
 package com.azusachino.hako.home
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -9,8 +10,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
 import com.azusachino.hako.ui.CoverImageTag
 import org.junit.Assert.assertEquals
@@ -23,8 +26,10 @@ import org.robolectric.RobolectricTestRunner
 /**
  * AC-29 and AC-30 from the screen's side: the grid draws a card's title and progress, the tabs say
  * what they hold, a tap opens the item and a long press logs one more — the card's only control, so
- * no +1 button is left to press. The screen is driven from a state the tests build, the way the
- * presenter hands it one. Source: <https://developer.android.com/develop/ui/compose/testing>.
+ * no +1 button is left to press. AC-47 adds the four display options' effect on what is drawn, and
+ * AC-51 the import control the grid and its empty state no longer carry. The screen is driven from
+ * a state the tests build, the way the presenter hands it one. Source:
+ * <https://developer.android.com/develop/ui/compose/testing>.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomeUiTest {
@@ -98,14 +103,55 @@ class HomeUiTest {
     assertEquals(listOf(HomeScreen.Event.Increment("a1")), events)
   }
 
-  /** AC-30: an empty tab says so, and an empty library offers both ways to start one. */
+  /** AC-30: an empty tab says so, and an empty library still offers the way to add a title. */
   @Test
-  fun anEmptyLibraryOffersAddAndImport() {
+  fun anEmptyLibraryOffersAdd() {
     show(state(cards = emptyList(), emptyLibrary = true))
 
     compose.onNodeWithText("Nothing in Current").assertIsDisplayed()
     compose.onNodeWithText("Add a title").assertIsDisplayed()
-    compose.onNodeWithText("Import from Bangumi").assertIsDisplayed()
+  }
+
+  /** AC-51: the empty state names where a collection is imported, and carries no import control. */
+  @Test
+  fun anEmptyLibraryPointsToSettingsAndOffersNoImport() {
+    show(state(cards = emptyList(), emptyLibrary = true))
+
+    compose.onNodeWithText("Settings → Trackers", substring = true).assertIsDisplayed()
+    assertTrue(compose.onAllNodesWithText("Import from Bangumi").fetchSemanticsNodes().isEmpty())
+  }
+
+  /** AC-51: the app bar carries no import action either. */
+  @Test
+  fun theAppBarHasNoImportAction() {
+    show(state(cards = listOf(card("a1", "First Title"))))
+
+    assertTrue(compose.onAllNodesWithText("Import").fetchSemanticsNodes().isEmpty())
+  }
+
+  /** AC-47: with progress badges off, a card draws its cover and title and no badge. */
+  @Test
+  fun progressBadgesOffDrawsNoBadge() {
+    show(
+      state(
+        cards = listOf(card("a1", "First Title", progressLabel = "12 / 24")),
+        progressBadges = false,
+      ),
+    )
+
+    compose.onNodeWithText("First Title").assertIsDisplayed()
+    compose.onAllNodesWithText("12 / 24").assertCountEquals(0)
+  }
+
+  /**
+   * AC-47: each grid size is one minimum cell width — compact 96.dp, comfortable 108.dp, large
+   * 136.dp — which [androidx.compose.foundation.lazy.grid.GridCells.Adaptive] turns into columns.
+   */
+  @Test
+  fun eachGridSizeIsOneMinimumCellWidth() {
+    assertEquals(96.dp, GridSize.COMPACT.minCellWidth())
+    assertEquals(108.dp, GridSize.COMFORTABLE.minCellWidth())
+    assertEquals(136.dp, GridSize.LARGE.minCellWidth())
   }
 
   private fun show(state: HomeScreen.State) {
@@ -134,11 +180,15 @@ class HomeUiTest {
     kind: Kind? = null,
     counts: Map<Status, Int> = emptyMap(),
     emptyLibrary: Boolean = false,
+    gridSize: GridSize = GridSize.COMFORTABLE,
+    progressBadges: Boolean = true,
     onEvent: (HomeScreen.Event) -> Unit = {},
   ): HomeScreen.State =
     HomeScreen.State(
       status = status,
       kind = kind,
+      gridSize = gridSize,
+      progressBadges = progressBadges,
       counts = Status.entries.associateWith { counts[it] ?: 0 },
       cards = cards,
       emptyLibrary = emptyLibrary,
