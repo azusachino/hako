@@ -26,14 +26,14 @@ class SettingsPresenterTest {
     }
   }
 
-  /** AC-46: a section opens its own screen, pushed onto this tab's stack. */
+  /** AC-46: a section without its own screen still opens the placeholder its slice replaces. */
   @Test
-  fun openingASectionPushesItsScreen() = runTest {
+  fun openingAPlaceholderSectionPushesItsScreen() = runTest {
     val navigator = FakeNavigator(SettingsScreen)
     SettingsPresenter(navigator).test {
-      awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.BACKUP))
+      awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.LIBRARY))
 
-      assertEquals(SettingsSectionScreen(SettingsSection.BACKUP), navigator.awaitNextScreen())
+      assertEquals(SettingsSectionScreen(SettingsSection.LIBRARY), navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }

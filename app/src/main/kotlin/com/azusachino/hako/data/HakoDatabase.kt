@@ -205,6 +205,12 @@ interface HakoDao {
   @Query("SELECT * FROM inbox WHERE ignored = 0 ORDER BY tracker, remoteId")
   suspend fun openInbox(): List<InboxEntity>
 
+  /**
+   * AC-53: the inbox as a backup carries it — ignored entries too, so a restored device does not
+   * offer again an entry its owner already answered.
+   */
+  @Query("SELECT * FROM inbox ORDER BY tracker, remoteId") suspend fun inbox(): List<InboxEntity>
+
   @Query("SELECT remoteId FROM inbox WHERE tracker = :tracker")
   suspend fun inboxIds(tracker: TrackerId): List<String>
 
@@ -244,6 +250,9 @@ interface HakoDao {
   @Query("DELETE FROM items") suspend fun clearItems()
 
   @Query("DELETE FROM sign_in_state") suspend fun clearSignInState()
+
+  /** AC-54: a restore replaces the inbox with the file's, so every row goes first. */
+  @Query("DELETE FROM inbox") suspend fun clearInbox()
 
   /** AC-9: the title is written once, when the item is added; the engine never carries it. */
   @Query("UPDATE items SET title = :title WHERE id = :itemId")
