@@ -55,6 +55,7 @@ val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(na
 private object Keys {
   val themePreset = stringPreferencesKey("appearance.preset")
   val themeMode = stringPreferencesKey("appearance.mode")
+  val dynamicColor = booleanPreferencesKey("appearance.dynamic")
   val pureBlack = booleanPreferencesKey("appearance.pureBlack")
   val gridSize = stringPreferencesKey("library.gridSize")
   val libraryTab = stringPreferencesKey("library.tab")
@@ -75,6 +76,7 @@ internal fun Preferences.toSettings(): Settings {
   return Settings(
     themePreset = this[Keys.themePreset] ?: defaults.themePreset,
     themeMode = storedEnum(this, Keys.themeMode, defaults.themeMode),
+    dynamicColor = this[Keys.dynamicColor] ?: defaults.dynamicColor,
     pureBlack = this[Keys.pureBlack] ?: defaults.pureBlack,
     gridSize = storedEnum(this, Keys.gridSize, defaults.gridSize),
     libraryTab = storedEnum(this, Keys.libraryTab, defaults.libraryTab),
@@ -96,6 +98,7 @@ internal fun Preferences.toSettings(): Settings {
 internal fun Settings.writeTo(target: MutablePreferences) {
   target[Keys.themePreset] = themePreset
   target[Keys.themeMode] = themeMode.name
+  target[Keys.dynamicColor] = dynamicColor
   target[Keys.pureBlack] = pureBlack
   target[Keys.gridSize] = gridSize.name
   target[Keys.libraryTab] = libraryTab.name

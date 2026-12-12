@@ -16,6 +16,8 @@ data class Settings(
   val themePreset: String = DEFAULT_THEME_PRESET,
   /** AC-45: Light, Dark or System, which is the default and follows the device. */
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
+  /** AC-44: Dynamic (wallpaper) instead of a preset, offered on Android 12 and later only. */
+  val dynamicColor: Boolean = false,
   /** AC-45: dark surfaces drawn as `#000000`. */
   val pureBlack: Boolean = false,
   /** AC-47: how dense the Library's grid is. */

@@ -3,6 +3,7 @@ package com.azusachino.hako.di
 import android.app.Application
 import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.sync.HakoWorkerFactory
 import com.azusachino.hako.sync.SyncScheduler
 import com.slack.circuit.foundation.Circuit
@@ -65,6 +66,12 @@ interface AppGraph {
   val accountSignIn: AccountSignIn
 
   val workerFactory: HakoWorkerFactory
+
+  /**
+   * AC-44 and AC-45: the appearance is read before the first composition and collected afterwards,
+   * so the theme a cold start draws with is the owner's choice rather than the default.
+   */
+  val settingsStore: SettingsStore
 
   /** The application is a graph input: Room, the token store and WorkManager need it. */
   @DependencyGraph.Factory

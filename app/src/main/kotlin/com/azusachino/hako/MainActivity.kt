@@ -6,17 +6,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.azusachino.hako.accounts.AniListAuth
 import com.azusachino.hako.accounts.BangumiRedirect
 import com.azusachino.hako.di.AppGraph
 import com.azusachino.hako.shell.ShellScreen
 import com.azusachino.hako.ui.theme.HakoTheme
+import com.azusachino.hako.ui.theme.appearance
 import com.slack.circuit.foundation.CircuitCompositionLocals
 import com.slack.circuit.foundation.CircuitContent
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
   private val graph: AppGraph by lazy { (application as HakoApplication).graph }
@@ -32,8 +37,14 @@ class MainActivity : ComponentActivity() {
     graph.syncScheduler.ensurePeriodicPull()
     handleAniListRedirect(intent)
     handleBangumiRedirect(intent)
+    // AC-45: the stored appearance is read before the first composition, so a cold start opens in
+    // the owner's preset and mode instead of drawing the default and switching a frame later.
+    val stored = runBlocking { graph.settingsStore.settings.first() }
     setContent {
-      HakoTheme {
+      // AC-44 and AC-45: and from here on every write reaches this call as a new value, so the
+      // preset, the mode and Pure black change without a restart.
+      val settings by graph.settingsStore.settings.collectAsState(stored)
+      HakoTheme(appearance = settings.appearance()) {
         CircuitCompositionLocals(graph.circuit) {
           // AC-28: the shell is the app's only screen; it draws the bottom navigation bar over the
           // selected destination's own back stack.
