@@ -13,7 +13,10 @@
           }
         ],
         "book": {
-          "title": "Book 101"
+          "title": "Book 101",
+          "image": {
+            "url": "https://assets.hardcover.app/cover/101/book-101.jpg"
+          }
         }
       },
       {
@@ -23,7 +26,8 @@
         "updated_at": "2026-01-03T03:04:05+00:00",
         "user_book_reads": [],
         "book": {
-          "title": "Book 102"
+          "title": "Book 102",
+          "image": null
         }
       }
     ]

@@ -63,6 +63,17 @@ internal data class HardcoverEdition(
 /** `books`: the work a candidate describes, with its first contribution's author. */
 @Serializable internal data class HardcoverBooksData(val books: List<HardcoverBook>? = null)
 
+/**
+ * `books`: the work a candidate or a shelf entry describes (AC-26).
+ *
+ * The cover is [image], the `books.image` object relationship, whose `url` is the typed path to
+ * one. `books.cached_image` is `jsonb!` — an untyped blob whose keys are not part of the schema —
+ * so `image { url }` is the only field this client reads a cover from. It is `null` when a book has
+ * no image, which stays a null cover on the candidate or entry rather than a failure.
+ *
+ * Source: <https://docs.hardcover.app/api/getting-started/> and the published `schema.graphql` in
+ * <https://github.com/hardcoverapp/hardcover-docs>, `type books` and `type images`.
+ */
 @Serializable
 internal data class HardcoverBook(
   val id: Int = 0,
@@ -70,7 +81,11 @@ internal data class HardcoverBook(
   @SerialName("release_year") val releaseYear: Int? = null,
   val pages: Int? = null,
   val contributions: List<HardcoverContribution> = emptyList(),
+  val image: HardcoverImage? = null,
 )
+
+/** `images`: the row `books.image` points at; `url` is the cover image's address. */
+@Serializable internal data class HardcoverImage(val url: String? = null)
 
 /** What `facts` reads in one answer: the work's page count and its editions' ISBNs. */
 @Serializable
@@ -96,7 +111,10 @@ internal data class HardcoverUserBook(
   @SerialName("status_id") val statusId: Int? = null,
   @SerialName("updated_at") val updatedAt: String? = null,
   @SerialName("user_book_reads") val reads: List<HardcoverRead> = emptyList(),
-  /** The `user_books.book` relationship: asked for only so the entry can carry its own title. */
+  /**
+   * The `user_books.book` relationship, asked for only so the entry can carry its own title and
+   * cover (AC-26): `books.title` and the `books.image { url }` this client reads.
+   */
   val book: HardcoverBook? = null,
 )
 
