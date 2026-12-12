@@ -1,7 +1,7 @@
 # 0001: Kotlin, Compose, Circuit and Metro, with plain Ktor clients
 
 Status: accepted, 2026-12-12.
-The owner asked for Android only and to try newer stacks than hana's.
+The owner asked for Android only and to try newer stacks.
 
 ## Decision
 
@@ -31,7 +31,7 @@ Slice 1 checks each library's current version and setup against its official doc
 - Circuit carries its own navigation stack, so Jetpack Navigation 3 would be a second navigation model; it is not used.
 - Circuit presenters are plain functions of state, testable without a device.
 - Apollo Kotlin was considered for GraphQL and rejected for v0.1: it needs each API's schema, and Hardcover's schema needs an authenticated introspection, which would put the owner's token into the build.
-  Hana shows hand-written query strings are enough for the few operations hako needs.
+  A few hand-written GraphQL/REST query strings suffice for the operations hako needs.
 
 ## Consequences
 
