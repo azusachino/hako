@@ -1,5 +1,6 @@
 package com.azusachino.hako.core.model
 
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -95,5 +96,14 @@ class TitlesTest {
     assertNull(candidate.coverUrl)
     assertEquals(Titles(), candidate.titles)
     assertEquals("Frieren", candidate.titles.display(preferLocalized = true, candidate.title))
+  }
+
+  @Test
+  fun remoteEntriesCarryNoCoverOrTitlesUntilAClientSendsThem() {
+    val entry = RemoteEntry("21", Status.CURRENT, 0, Instant.parse("2026-01-05T00:00:00Z"))
+    assertNull(entry.title)
+    assertNull(entry.coverUrl)
+    assertEquals(Titles(), entry.titles)
+    assertNull(entry.titles.display(preferLocalized = false, entry.title))
   }
 }

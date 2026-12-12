@@ -23,8 +23,11 @@ import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.time.Instant
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +53,30 @@ object HakoConverters {
   @ColumnTypeConverter fun instantOf(value: Long): Instant = Instant.ofEpochMilli(value)
 
   @ColumnTypeConverter fun instantTo(value: Instant): Long = value.toEpochMilli()
+
+  /**
+   * AC-26's titles in one column: the four fields percent-encoded and joined by `|`, so a title
+   * carrying the separator, a newline or any other punctuation reads back unchanged. An encoded
+   * empty field is a missing title, which is what [Titles.display] treats as absent anyway.
+   */
+  @ColumnTypeConverter
+  fun titlesTo(value: Titles): String =
+    value.fields().joinToString("|") { URLEncoder.encode(it.orEmpty(), Charsets.UTF_8) }
+
+  @ColumnTypeConverter
+  fun titlesOf(value: String?): Titles {
+    val fields = value.orEmpty().split('|', limit = TITLE_FIELD_COUNT)
+    if (fields.size != TITLE_FIELD_COUNT) return Titles()
+    val (original, localized, romaji, english) = fields.map { it.untitledField() }
+    return Titles(original = original, localized = localized, romaji = romaji, english = english)
+  }
+
+  private fun Titles.fields(): List<String?> = listOf(original, localized, romaji, english)
+
+  private fun String.untitledField(): String? =
+    if (isEmpty()) null else URLDecoder.decode(this, Charsets.UTF_8)
+
+  private const val TITLE_FIELD_COUNT = 4
 
   /** Rule 10's failure, stored as `Case` or `Case:retryAfterMillis` or `Case:reason`. */
   @ColumnTypeConverter
@@ -323,8 +350,21 @@ object HakoMigrations {
       }
     }
 
+  /**
+   * v5 gives a link's confirmed entry the cover a tracker showed and the entry's names per language
+   * (AC-26). Existing links keep no cover and no titles, which is what the `RemoteEntry` defaults
+   * say, and no rule reads either.
+   */
+  val MIGRATION_4_5: Migration =
+    object : Migration(4, 5) {
+      override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE links ADD COLUMN confirmed_coverUrl TEXT")
+        connection.execSQL("ALTER TABLE links ADD COLUMN confirmed_titles TEXT")
+      }
+    }
+
   /** Every migration an existing install may need, oldest first. */
-  val ALL: List<Migration> = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+  val ALL: List<Migration> = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }
 
 @Database(
@@ -336,7 +376,7 @@ object HakoMigrations {
       SignInEntity::class,
       InboxEntity::class,
     ],
-  version = 4,
+  version = 5,
 )
 @ColumnTypeConverters(HakoConverters::class)
 abstract class HakoDatabase : RoomDatabase() {
