@@ -94,9 +94,9 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 ### Import and inbox
 
-- **AC-19** Import reads the owner's Bangumi anime and book collections and creates one item per entry with its status and progress, linked to Bangumi.
-  It starts from the first-sign-in offer for that tracker (AC-50) or from Settings → Trackers → Bangumi → *Import collection* (AC-51).
-- **AC-20** Imported anime and manga get suggested AniList counterparts the owner can confirm in bulk, with the best match pre-selected (AC-36); nothing links without confirmation.
+- **AC-19** Import reads the signed-in tracker's own collection — Bangumi's anime and book collections, or AniList's anime and manga lists — and creates one item per entry with its status and progress, linked to that tracker.
+  It starts from the first-sign-in offer for that tracker (AC-50) or from Settings → Trackers → <tracker> → *Import collection* (AC-51).
+- **AC-20** Imported anime and manga get suggested counterparts on the other tracker of the pair — AniList for a Bangumi run, Bangumi for an AniList run — that the owner can confirm in bulk, with the best match pre-selected (AC-36); nothing links without confirmation.
 - **AC-21** Running import again creates no duplicates.
 - **AC-22** Entries in a pulled AniList or Hardcover collection that match no link appear in the inbox, where each can be linked to an item, made a new item, or ignored.
 
@@ -166,8 +166,8 @@ Settings are device preferences rather than domain state: they live outside Room
 ### Trackers and import
 
 - **AC-49** Settings → Trackers lists the three trackers, each row showing its logo or, without one, its initial, and the signed-in account name or *Sign in*; tapping a signed-out row signs that tracker in, and tapping a signed-in row opens its sign out.
-- **AC-50** The first sign-in to Bangumi or AniList offers once: *Bring in your N titles from <tracker>?*, where N is that collection's size; accepting runs the import with the best counterpart pre-selected (AC-36), declining creates nothing, and the answer is recorded so the offer does not return for that tracker.
-- **AC-51** Import runs from Settings → Trackers → <tracker> → *Import collection*; the Library and its empty state carry no import control.
+- **AC-50** The first sign-in to Bangumi or AniList offers once: *Bring in your N titles from <tracker>?*, where <tracker> is the tracker just signed in and N is that tracker's collection's size; accepting runs the import on that tracker's collection, suggesting the counterpart entry on the other tracker with the best match pre-selected (AC-19, AC-20, AC-36), declining creates nothing, and the answer is recorded so the offer does not return for that tracker.
+- **AC-51** Import runs from Settings → Trackers → <tracker> → *Import collection*, on Bangumi and AniList, the two trackers whose collection it reads; the Library and its empty state carry no import control.
 
 ### Backup
 
