@@ -16,8 +16,8 @@ import kotlinx.serialization.Serializable
  * only, so no row carries a token field except Hardcover's (AC-40).
  *
  * AC-50: the first sign-in to Bangumi or AniList carries [State.offer], the one question about that
- * collection, answered once and recorded. AC-51: *Import collection* sits in Bangumi's signed-in
- * sheet, because Bangumi's collection is the one the import reads.
+ * tracker's own collection, answered once and recorded. AC-51: *Import collection* sits in each of
+ * their signed-in sheets, and runs the import on that tracker's collection.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -72,7 +72,7 @@ data object TrackersScreen : Screen {
   sealed interface Sheet {
     /**
      * AC-49: a signed-in row: its account name and Sign out. AC-51: [canImport] puts *Import
-     * collection* here, for the one tracker whose collection the import reads.
+     * collection* here, for a tracker whose own collection a run can read.
      */
     data class Account(
       val tracker: TrackerId,
@@ -86,7 +86,8 @@ data object TrackersScreen : Screen {
 
   /**
    * AC-50: *Bring in your N titles from <tracker>?*, offered once after the first Bangumi or
-   * AniList sign-in. [count] is that collection's size, read before the question is shown.
+   * AniList sign-in. [count] is that tracker's own collection's size, read before the question is
+   * shown.
    */
   data class Offer(val tracker: TrackerId, val count: Int) {
     /** AC-50: the question, worded as the criterion states it. */
@@ -104,6 +105,12 @@ data object TrackersScreen : Screen {
 
     /** AC-3: this build has no client id for that tracker, so the browser cannot be opened. */
     data class NotConfigured(val tracker: TrackerId) : Message
+
+    /**
+     * AC-50: the import could not start — the tracker whose collection it reads is signed out — so
+     * nothing was recorded and the offer still stands.
+     */
+    data class CannotImport(val tracker: TrackerId) : Message
   }
 
   sealed interface Event : CircuitUiEvent {
@@ -129,8 +136,8 @@ data object TrackersScreen : Screen {
 
     data object DismissSheet : Event
 
-    /** AC-51: *Import collection* on Bangumi's signed-in sheet, which opens the existing import. */
-    data object ImportCollection : Event
+    /** AC-51: *Import collection* on a signed-in sheet, which runs that tracker's own import. */
+    data class ImportCollection(val tracker: TrackerId) : Event
 
     /** AC-50: the owner accepted the offer, so the import runs with the best matches ticked. */
     data object AcceptOffer : Event

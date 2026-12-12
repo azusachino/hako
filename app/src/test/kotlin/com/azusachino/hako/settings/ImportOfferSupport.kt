@@ -5,6 +5,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
@@ -36,12 +37,13 @@ internal class RecordingSettingsStore(initial: Settings = Settings()) : Settings
 /**
  * A tracker whose collection is the given entries per kind, and whose `viewer` names an account, so
  * a signed-in row exists without a network. The write and search paths answer nothing: the offer
- * reads only the collection.
+ * reads only the collection, and [failure] is the read that did not arrive.
  */
 internal class CountingTracker(
   override val id: TrackerId,
   private val collections: Map<Kind, List<RemoteEntry>>,
   private val name: String = "test-owner",
+  private val failure: TrackerFailure? = null,
 ) : Tracker {
   override suspend fun viewer(token: String): TrackerResult<Viewer> = TrackerResult.Ok(Viewer(name))
 
@@ -65,7 +67,8 @@ internal class CountingTracker(
   override suspend fun collection(
     token: String,
     kind: Kind,
-  ): TrackerResult<List<RemoteEntry>> = TrackerResult.Ok(collections[kind].orEmpty())
+  ): TrackerResult<List<RemoteEntry>> =
+    failure?.let { TrackerResult.Failed(it) } ?: TrackerResult.Ok(collections[kind].orEmpty())
 }
 
 /** AC-19: Bangumi's collection read, answered from memory, with no platform to ask. */

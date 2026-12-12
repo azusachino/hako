@@ -12,6 +12,7 @@ import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.importer.AniListImportScreen
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.settings.trackers.TrackersPresenter
@@ -36,8 +37,8 @@ import org.robolectric.RuntimeEnvironment
 /**
  * AC-49, AC-3 and AC-40 from the list's side: a row carries a tracker's initial and the account
  * name or *Sign in*, a signed-out row starts that tracker's sign-in, a signed-in row's sheet holds
- * Sign out, and the only token field left is Hardcover's. AC-51: *Import collection* is on the one
- * sheet whose collection the import reads.
+ * Sign out, and the only token field left is Hardcover's. AC-51: *Import collection* is on each
+ * sheet whose collection the import can read, and runs the import on that collection.
  */
 @RunWith(RobolectricTestRunner::class)
 class TrackersPresenterTest {
@@ -72,7 +73,7 @@ class TrackersPresenterTest {
       settingsStore = RecordingSettingsStore(),
       importJob =
         ImportJob(
-          source = FakeCollectionSource(),
+          bangumi = FakeCollectionSource(),
           trackers = byId,
           tokens = tokens,
           repository = repository,
@@ -117,7 +118,7 @@ class TrackersPresenterTest {
 
       val sheet = awaitState { it.sheet != null }
       assertEquals(
-        TrackersScreen.Sheet.Account(TrackerId.ANILIST, "test-owner"),
+        TrackersScreen.Sheet.Account(TrackerId.ANILIST, "test-owner", canImport = true),
         sheet.sheet,
       )
 
@@ -236,7 +237,7 @@ class TrackersPresenterTest {
 
   /**
    * AC-51: *Import collection* is on Bangumi's signed-in sheet — the collection the run reads — and
-   * it opens the existing import.
+   * it opens Bangumi's import.
    */
   @Test
   fun theImportRunsFromTheSignedInBangumiRowsSheet() = runTest {
@@ -259,22 +260,26 @@ class TrackersPresenterTest {
         sheet.sheet,
       )
 
-      sheet.eventSink(TrackersScreen.Event.ImportCollection)
+      sheet.eventSink(TrackersScreen.Event.ImportCollection(TrackerId.BANGUMI))
 
       assertEquals(ImportScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** AC-51: no other tracker's sheet carries it, because no other collection can be read. */
+  /**
+   * AC-51 and AC-50: AniList's sheet carries the same action, and it opens the run that reads
+   * AniList's collection — not Bangumi's, which is a different import.
+   */
   @Test
-  fun onlyBangumisSheetCarriesTheImport() = runTest {
+  fun theImportRunsFromTheSignedInAniListsSheet() = runTest {
     val aniList =
       FakeTracker(TrackerId.ANILIST, viewerResult = TrackerResult.Ok(Viewer("test-owner")))
     val tokens = tokenStore()
     tokens.save(TrackerId.ANILIST, "test-token")
+    val navigator = FakeNavigator(TrackersScreen)
 
-    presenter(listOf(aniList), tokens).test {
+    presenter(listOf(aniList), tokens, navigator = navigator).test {
       val signedIn = awaitState { state ->
         state.rows.any { it.tracker == TrackerId.ANILIST && it.signedIn }
       }
@@ -283,7 +288,35 @@ class TrackersPresenterTest {
 
       val sheet = awaitState { it.sheet != null }
       assertEquals(
-        TrackersScreen.Sheet.Account(TrackerId.ANILIST, "test-owner", canImport = false),
+        TrackersScreen.Sheet.Account(TrackerId.ANILIST, "test-owner", canImport = true),
+        sheet.sheet,
+      )
+
+      sheet.eventSink(TrackersScreen.Event.ImportCollection(TrackerId.ANILIST))
+
+      assertEquals(AniListImportScreen, navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-51: Hardcover's sheet carries no import, because Hardcover keeps no collection to read. */
+  @Test
+  fun hardcoversSheetCarriesNoImport() = runTest {
+    val hardcover =
+      FakeTracker(TrackerId.HARDCOVER, viewerResult = TrackerResult.Ok(Viewer("test-owner")))
+    val tokens = tokenStore()
+    tokens.save(TrackerId.HARDCOVER, "test-token")
+
+    presenter(listOf(hardcover), tokens).test {
+      val signedIn = awaitState { state ->
+        state.rows.any { it.tracker == TrackerId.HARDCOVER && it.signedIn }
+      }
+
+      signedIn.eventSink(TrackersScreen.Event.Tap(TrackerId.HARDCOVER))
+
+      val sheet = awaitState { it.sheet != null }
+      assertEquals(
+        TrackersScreen.Sheet.Account(TrackerId.HARDCOVER, "test-owner", canImport = false),
         sheet.sheet,
       )
       cancelAndIgnoreRemainingEvents()

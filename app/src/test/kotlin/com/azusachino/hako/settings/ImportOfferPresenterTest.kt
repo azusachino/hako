@@ -5,6 +5,7 @@ import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.accounts.SignInResult
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.HakoDatabase
@@ -12,6 +13,7 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.importer.AniListImportScreen
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.settings.trackers.TrackersPresenter
@@ -34,8 +36,8 @@ import org.robolectric.RuntimeEnvironment
 
 /**
  * AC-50 from the offer's side: the first sign-in to Bangumi or AniList asks once, carrying that
- * collection's size; accepting runs the existing import, declining creates nothing, and a later
- * sign-in is offered nothing because the answer is in [SettingsStore].
+ * tracker's own collection's size; accepting runs the import on that collection, declining creates
+ * nothing, and a later sign-in is offered nothing because the answer is in [SettingsStore].
  */
 @RunWith(RobolectricTestRunner::class)
 class ImportOfferPresenterTest {
@@ -77,7 +79,7 @@ class ImportOfferPresenterTest {
     val navigator = FakeNavigator(TrackersScreen)
     val job =
       ImportJob(
-        source = source,
+        bangumi = source,
         trackers = trackers,
         tokens = tokens,
         repository = repository,
@@ -137,10 +139,11 @@ class ImportOfferPresenterTest {
   }
 
   /**
-   * AC-50: accepting records the answer and runs the import, where AC-36's matches start ticked.
+   * AC-50: accepting records the answer and runs the import on the collection it counted, so an
+   * AniList answer reads AniList's titles and offers Bangumi's as the match.
    */
   @Test
-  fun acceptingTheOfferRecordsItAndRunsTheImport() = runTest {
+  fun acceptingAniListsOfferRunsAniListsImport() = runTest {
     val tokens = tokens()
     tokens.save(TrackerId.ANILIST, "test-token")
     val session =
@@ -157,10 +160,96 @@ class ImportOfferPresenterTest {
 
       offered.eventSink(TrackersScreen.Event.AcceptOffer)
 
-      assertEquals(ImportScreen, session.navigator.awaitNextScreen())
+      assertEquals(AniListImportScreen, session.navigator.awaitNextScreen())
       val answered = awaitState { it.offer == null }
       assertNull(answered.offer)
       assertEquals(setOf(TrackerId.ANILIST), session.store.stored.importOfferAnswered)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-50: a Bangumi answer is unchanged — it records the answer and opens Bangumi's import. */
+  @Test
+  fun acceptingBangumisOfferRunsBangumisImport() = runTest {
+    val tokens = tokens()
+    tokens.save(TrackerId.BANGUMI, "test-token")
+    val session =
+      session(
+        mapOf(TrackerId.BANGUMI to CountingTracker(TrackerId.BANGUMI, emptyMap())),
+        tokens = tokens,
+        source = FakeCollectionSource(collected(2)),
+      )
+
+    session.presenter.test {
+      awaitState { it.offer != null }.eventSink(TrackersScreen.Event.AcceptOffer)
+
+      assertEquals(ImportScreen, session.navigator.awaitNextScreen())
+      awaitState { it.offer == null }
+      assertEquals(setOf(TrackerId.BANGUMI), session.store.stored.importOfferAnswered)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-50: an import that cannot start is not an answer — the reason is shown, nothing is recorded
+   * and the offer still stands, so signing that tracker in offers it again.
+   */
+  @Test
+  fun anImportThatCannotRunLeavesTheOfferUnanswered() = runTest {
+    val tokens = tokens()
+    tokens.save(TrackerId.ANILIST, "test-token")
+    val session =
+      session(
+        mapOf(
+          TrackerId.ANILIST to
+            CountingTracker(TrackerId.ANILIST, mapOf(Kind.ANIME to entries(2, "anime-"))),
+        ),
+        tokens = tokens,
+      )
+
+    session.presenter.test {
+      val offered = awaitState { it.offer != null }
+
+      // The tracker the offer counted is signed out before the answer arrives.
+      tokens.delete(TrackerId.ANILIST)
+      offered.eventSink(TrackersScreen.Event.AcceptOffer)
+
+      val refused = awaitState { it.message is TrackersScreen.Message.CannotImport }
+      assertEquals(TrackersScreen.Offer(TrackerId.ANILIST, 2), refused.offer)
+      assertEquals(emptySet<TrackerId>(), session.store.stored.importOfferAnswered)
+      session.navigator.assertGoToIsEmpty()
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-50: a count read that failed shows no question and records nothing, so a later sign-in can
+   * offer the collection properly instead of losing it to an unanswered question.
+   */
+  @Test
+  fun aFailedCountFetchShowsAndRecordsNothing() = runTest {
+    val tokens = tokens()
+    tokens.save(TrackerId.ANILIST, "test-token")
+    val session =
+      session(
+        mapOf(
+          TrackerId.ANILIST to
+            CountingTracker(
+              TrackerId.ANILIST,
+              mapOf(Kind.ANIME to entries(2, "anime-")),
+              failure = TrackerFailure.Transient,
+            ),
+        ),
+        tokens = tokens,
+      )
+
+    session.presenter.test {
+      val signedIn = awaitState { state ->
+        state.rows.any { it.tracker == TrackerId.ANILIST && it.signedIn }
+      }
+
+      assertNull(signedIn.offer)
+      assertEquals(emptySet<TrackerId>(), session.store.stored.importOfferAnswered)
       cancelAndIgnoreRemainingEvents()
     }
   }

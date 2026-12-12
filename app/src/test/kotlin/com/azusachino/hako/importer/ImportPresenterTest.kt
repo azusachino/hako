@@ -76,7 +76,7 @@ class ImportPresenterTest {
     waits: MutableList<Duration> = mutableListOf(),
   ): ImportJob =
     ImportJob(
-      source = source,
+      bangumi = source,
       trackers = mapOf(TrackerId.ANILIST to aniList),
       tokens = tokens,
       repository = repository,

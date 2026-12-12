@@ -46,8 +46,8 @@ import kotlinx.coroutines.launch
 /**
  * AC-49: the three trackers as rows, each with a round avatar carrying its initial in that
  * tracker's own color, the tracker's name, and the account name or *Sign in*. A row's sheet holds
- * either the account name and Sign out — with AC-51's *Import collection* on Bangumi's, the one
- * collection the import reads — or, for Hardcover, the token it signs in with (AC-40).
+ * either the account name and Sign out — with AC-51's *Import collection* on either tracker whose
+ * collection the import can read — or, for Hardcover, the token it signs in with (AC-40).
  *
  * AC-50: the first-sign-in offer is a dialog over the list, so answering it is the only way past
  * it.
@@ -168,7 +168,7 @@ private fun AccountSheet(
     // AC-51: the import runs from here, on the tracker whose collection it reads.
     if (sheet.canImport) {
       Button(
-        onClick = { eventSink(TrackersScreen.Event.ImportCollection) },
+        onClick = { eventSink(TrackersScreen.Event.ImportCollection(sheet.tracker)) },
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text("Import collection")
@@ -250,6 +250,8 @@ private fun TrackersScreen.Message.text(): String =
       "Could not check that sign-in with ${tracker.label()}; nothing was saved."
     is TrackersScreen.Message.NotConfigured ->
       "Set this build's ${tracker.label()} client id to sign in with the browser."
+    is TrackersScreen.Message.CannotImport ->
+      "Could not import from ${tracker.label()}: sign in to it first."
   }
 
 /**

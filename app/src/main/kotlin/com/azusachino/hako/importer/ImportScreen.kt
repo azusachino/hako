@@ -1,5 +1,6 @@
 package com.azusachino.hako.importer
 
+import com.azusachino.hako.core.model.TrackerId
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
@@ -8,15 +9,23 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-19 to AC-21 from the screen's side: while [reading] is true the run is in progress and shows
- * `done / total`; afterwards [suggestions] are the AniList counterparts the owner may confirm.
+ * AC-19 to AC-21 from the screen's side: while [State.reading] is true the run is in progress and
+ * shows `done / total`; afterwards [State.suggestions] are the counterparts the owner may confirm.
  * AC-36: the rows the import matched are ticked already, an unmatched row is not, and nothing is
  * linked until [Event.Confirm].
+ *
+ * AC-50 gives the import two sources, so it is two screens and not one: each names the collection
+ * its run reads, and the pair is the same code with a different [State.source]. This one reads
+ * Bangumi's collection and offers AniList counterparts, which is the run AC-19 describes.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data object ImportScreen : Screen {
   data class State(
+    /** AC-50: the tracker whose collection this run reads — Bangumi or AniList. */
+    val source: TrackerId,
+    /** AC-20: the tracker whose entries the rows offer as the match — the other of the pair. */
+    val counterpart: TrackerId,
     val reading: Boolean,
     val done: Int,
     val total: Int,
@@ -49,3 +58,11 @@ data object ImportScreen : Screen {
     data object Back : Event
   }
 }
+
+/**
+ * AC-50: the same import, reading AniList's collection and offering Bangumi counterparts, so an
+ * AniList sign-in's *Bring in your N titles from AniList?* brings in the collection it counted.
+ * Both screens carry [ImportScreen.State], because the run, its progress and its confirm step are
+ * the same work on a different source.
+ */
+@CircuitSerializable(AppScope::class) @Serializable data object AniListImportScreen : Screen

@@ -16,6 +16,7 @@ import com.azusachino.hako.accounts.signsInWithBrowser
 import com.azusachino.hako.accounts.takesToken
 import com.azusachino.hako.accounts.tokenPageUrl
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.importer.AniListImportScreen
 import com.azusachino.hako.importer.ImportEntry
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
@@ -23,6 +24,7 @@ import com.azusachino.hako.settings.SettingsStore
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
+import com.slack.circuit.runtime.screen.Screen
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
@@ -35,9 +37,10 @@ import kotlinx.coroutines.launch
  * row starts that tracker's sign-in, and tapping a signed-in row opens the sheet that holds its
  * account name and Sign out.
  *
- * AC-50: the first sign-in to Bangumi or AniList offers that collection once, with its size read
- * before the question is drawn; the answer is recorded in [SettingsStore], so it never returns for
- * that tracker. AC-51: the run itself is reached from Bangumi's sheet and nowhere else.
+ * AC-50: the first sign-in to Bangumi or AniList offers that tracker's own collection once, with
+ * its size read before the question is drawn, and accepting runs the import on that same
+ * collection; the answer is recorded in [SettingsStore], so it never returns for that tracker.
+ * AC-51: the run itself is reached from that tracker's sheet, and from nowhere else.
  *
  * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen
  * ([Metro's Circuit
@@ -169,20 +172,30 @@ class TrackersPresenter(
             sheet = null
             tokenInput = ""
           }
-          // AC-51: the import, from the one tracker's collection it reads.
-          TrackersScreen.Event.ImportCollection -> {
+          // AC-51: the import, on the collection the row names.
+          is TrackersScreen.Event.ImportCollection -> {
             sheet = null
-            navigator.goTo(ImportScreen)
+            val screen = importScreen(event.tracker)
+            if (screen == null || !importJob.ready(event.tracker)) {
+              message = TrackersScreen.Message.CannotImport(event.tracker)
+            } else {
+              navigator.goTo(screen)
+            }
           }
-          // AC-50: accepting records the answer and runs the import, whose rows start with AC-36's
-          // best match ticked. The answer is kept before the screen opens, so the offer cannot come
-          // back if the app is closed on the way.
+          // AC-50: accepting records the answer and runs the import on that tracker's collection,
+          // whose rows start with AC-36's best match ticked. The answer is kept before the screen
+          // opens, so the offer cannot come back if the app is closed on the way; a run that
+          // cannot start is not an answer, so it says why and the offer stands.
           TrackersScreen.Event.AcceptOffer ->
             offer?.let { accepted ->
               scope.launch {
-                recordAnswer(accepted.tracker)
-                offer = null
-                navigator.goTo(ImportScreen)
+                if (importJob.ready(accepted.tracker)) {
+                  recordAnswer(accepted.tracker)
+                  offer = null
+                  importScreen(accepted.tracker)?.let(navigator::goTo)
+                } else {
+                  message = TrackersScreen.Message.CannotImport(accepted.tracker)
+                }
               }
             }
           // AC-50: declining creates nothing; only the answer is kept, so it is offered once.
@@ -220,6 +233,18 @@ class TrackersPresenter(
   private suspend fun recordAnswer(tracker: TrackerId) {
     settingsStore.update { it.copy(importOfferAnswered = it.importOfferAnswered + tracker) }
   }
+
+  /**
+   * AC-50 and AC-51: the screen that reads [tracker]'s collection. Each of the pair has its own, so
+   * the run reads the collection the owner was offered rather than one tracker's always; `null` is
+   * a tracker that keeps no collection to import.
+   */
+  private fun importScreen(tracker: TrackerId): Screen? =
+    when (tracker) {
+      TrackerId.BANGUMI -> ImportScreen
+      TrackerId.ANILIST -> AniListImportScreen
+      TrackerId.HARDCOVER -> null
+    }
 
   /** AC-3 and AC-39: whether this build carries the client id that tracker's grant needs. */
   private fun browserReady(tracker: TrackerId): Boolean =
