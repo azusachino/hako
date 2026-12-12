@@ -3,6 +3,7 @@ package com.azusachino.hako.trackers
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Relation
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -709,6 +710,127 @@ class BangumiTrackerTest {
       runBlocking { fake.tracker.platform(TOKEN, "3001") },
     )
     assertEquals("https://api.bgm.tv/v0/subjects/3001", fake.requests.single().url)
+  }
+
+  /**
+   * AC-27: `getRelatedSubjectsBySubjectId` answers a bare array of `v0_subject_relation`, and every
+   * field the schema documents is mapped: the related subject's id and kind, the relation's own
+   * label, its two names, and its cover (widest size first, as AC-26's search mapping reads it).
+   */
+  @Test
+  fun relatedMapsEveryFieldOfEveryRelatedSubject() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("relations.json")))
+    val result = runBlocking { fake.tracker.related(TOKEN, "1001") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Relation(
+            remoteId = "2001",
+            kind = Kind.ANIME,
+            relation = "前传",
+            titles = Titles("Original Prequel", "中文前传"),
+            coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/2001.jpg",
+          ),
+          // The book wiki (type 1) documents no `platform`, so it is a book, and its blank `large`
+          // falls back to `common`.
+          Relation(
+            remoteId = "2002",
+            kind = Kind.BOOK,
+            relation = "改编",
+            titles = Titles("Original Novel", "中文小说"),
+            coverUrl = "https://lain.bgm.tv/pic/cover/c/cc/dd/2002.jpg",
+          ),
+          // A game is no kind hako tracks, and a blank `name_cn` is no title: neither is invented.
+          Relation(
+            remoteId = "2003",
+            kind = null,
+            relation = "其他",
+            titles = Titles("Original Game"),
+            coverUrl = null,
+          ),
+        ),
+      ),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals("GET", request.method)
+    assertEquals("https://api.bgm.tv/v0/subjects/1001/subjects", request.url)
+    assertEquals("Bearer $TOKEN", request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertEquals("", request.body)
+  }
+
+  /** AC-27: a relation sent without `images` or `name_cn` still parses, and simply has no cover. */
+  @Test
+  fun relatedWithoutImagesOrAChineseNameStillParses() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("relations-minimal.json")))
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Relation(
+            remoteId = "2004",
+            kind = Kind.ANIME,
+            relation = "续集",
+            titles = Titles("Original Sequel"),
+            coverUrl = null,
+          ),
+        ),
+      ),
+      runBlocking { fake.tracker.related(TOKEN, "1001") },
+    )
+  }
+
+  /** A subject with no relations at all is an empty list, not a failure. */
+  @Test
+  fun relatedOfASubjectWithNoneIsEmpty() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, "[]"))
+
+    assertEquals(
+      TrackerResult.Ok(emptyList<Relation>()),
+      runBlocking { fake.tracker.related(TOKEN, "1001") },
+    )
+  }
+
+  /**
+   * AC-27's failures are the client's other reads': 401 signs the tracker out, and every other 4xx
+   * is a rejection rule 10 shows visibly rather than retrying.
+   */
+  @Test
+  fun relatedMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.related(TOKEN, "1001") },
+      )
+      assertEquals("https://api.bgm.tv/v0/subjects/1001/subjects", fake.requests.single().url)
+    }
+  }
+
+  /** An id Bangumi has no subject for answers 404, which reads as a rejection like `facts`' own. */
+  @Test
+  fun relatedOfAnUnknownSubjectIsARejection() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.NotFound))
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Rejected("Not Found")),
+      runBlocking { fake.tracker.related(TOKEN, "9999") },
+    )
+    assertEquals("https://api.bgm.tv/v0/subjects/9999/subjects", fake.requests.single().url)
+  }
+
+  /** A related subject with no relation label is retried, never shown as an unlabelled row. */
+  @Test
+  fun relatedTreatsAnUnlabelledRelationAsRetryable() {
+    val body = """[{"id": 2005, "type": 2, "name": "Original", "relation": ""}]"""
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Transient),
+      runBlocking { fake.tracker.related(TOKEN, "1001") },
+    )
   }
 
   /** AC-19: a book-wiki entry is a manga only when its platform says so; nothing is all-book. */

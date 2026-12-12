@@ -54,6 +54,14 @@ interface Tracker {
   suspend fun facts(token: String, remoteId: String): TrackerResult<CandidateFacts> =
     TrackerResult.Ok(CandidateFacts())
 
+  /**
+   * A subject's related works (AC-27): its prequels, sequels, adaptations and spin-offs, each with
+   * the tracker's own label for the relation. Bangumi is the one tracker with such an endpoint, so
+   * the default answers an empty list and every other client stays out of it.
+   */
+  suspend fun related(token: String, remoteId: String): TrackerResult<List<Relation>> =
+    TrackerResult.Ok(emptyList())
+
   /** `Ok(null)` when the tracker no longer has the entry (rule 11). */
   suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?>
 

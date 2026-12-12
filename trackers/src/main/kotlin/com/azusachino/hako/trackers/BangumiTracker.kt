@@ -5,6 +5,7 @@ import com.azusachino.hako.core.mapping.StatusMapping
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Relation
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -257,6 +258,18 @@ class BangumiTracker(
     }
 
   /**
+   * `getRelatedSubjectsBySubjectId`: a subject's related works (AC-27), as a bare array rather than
+   * the paged envelope the list endpoints use. Each entry carries the related subject's id and
+   * `SubjectType`, the relation's own label, and the `name`/`name_cn`/`images` a search result
+   * carries, so a related work is shown with a title and a cover. Nothing is paged: the endpoint
+   * documents no offset parameters. Source: <https://bangumi.github.io/api/>.
+   */
+  override suspend fun related(token: String, remoteId: String): TrackerResult<List<Relation>> =
+    call(token, HttpMethod.Get, "/v0/subjects/${remoteId.encodeURLPathPart()}/subjects") { body ->
+      json.decodeFromString<List<BangumiSubjectRelation>>(body).map { it.toRelation() }
+    }
+
+  /**
    * `patchUserSubjectEpisodeCollection`: one call marks a set of episodes watched, and the endpoint
    * recomputes the subject's completion, so `ep_status` follows without a write of its own. The
    * first [progress] main episodes by `sort` are taken and the marked ones skipped, which is why
@@ -492,6 +505,39 @@ class BangumiTracker(
         Kind.MANGA,
         Kind.BOOK -> SUBJECT_BOOK
       }
+
+    /**
+     * AC-27's kind for a related subject, the inverse of [subjectType]. Bangumi's 2 is an anime, so
+     * it is a [Kind.ANIME]; 1 is the book wiki, which holds manga and novels together and whose
+     * `platform` is the only field that tells them apart — and `v0_subject_relation` documents
+     * none, so it reads as a [Kind.BOOK], exactly as [BangumiKinds.kindOf] reads a book-wiki
+     * subject whose platform the wiki never set. Every other `SubjectType` (music 3, game 4,
+     * real 6) is a subject hako does not track, so it is no kind at all rather than a guessed one.
+     */
+    private fun kindOf(subjectType: Int): Kind? =
+      when (subjectType) {
+        SUBJECT_ANIME -> Kind.ANIME
+        SUBJECT_BOOK -> Kind.BOOK
+        else -> null
+      }
+
+    /**
+     * One `v0_subject_relation` as AC-27's [Relation]: the id and kind from the entry's own
+     * `id`/`type`, the label as Bangumi wrote it, and the titles and cover from the fields AC-26
+     * already maps (a blank `name_cn` or a missing `images` reads as absent, not as empty text or
+     * an empty URL). A relation with no label at all is retried instead, because the label is the
+     * one thing this endpoint exists to carry.
+     */
+    private fun BangumiSubjectRelation.toRelation(): Relation {
+      if (relation.isBlank()) malformed("Bangumi returned a related subject with no relation")
+      return Relation(
+        remoteId = id.toString(),
+        kind = kindOf(type),
+        relation = relation,
+        titles = titlesOf(name, nameCn),
+        coverUrl = images?.cover,
+      )
+    }
 
     /**
      * A subject's own count, in the item's unit: an anime's episodes, a manga's chapters. A book's

@@ -86,6 +86,24 @@ internal data class BangumiSlimSubject(
   val images: BangumiImages? = null,
 )
 
+/**
+ * `v0_subject_relation` (`SubjectRelation` in the OpenAPI document): one work a subject relates to,
+ * as `getRelatedSubjectsBySubjectId` returns it. Its `id` and `type` are the related subject's own
+ * (`SubjectType`, the same numbers a search filter takes), `relation` is the wiki's label for the
+ * link (前传, 续集, 改编, ...), and `images` and the two names are the display fields AC-26 maps
+ * elsewhere. The schema documents no `platform`, so a book-wiki relation cannot be split into manga
+ * or book here. Source: <https://bangumi.github.io/api/>.
+ */
+@Serializable
+internal data class BangumiSubjectRelation(
+  val id: Int,
+  val type: Int = 0,
+  val name: String = "",
+  @SerialName("name_cn") val nameCn: String = "",
+  val relation: String = "",
+  val images: BangumiImages? = null,
+)
+
 /** `WikiV0`: the typed key/value list a subject's wiki page carries, the book ISBN among it. */
 @Serializable
 internal data class BangumiInfoboxItem(

@@ -1,0 +1,37 @@
+[
+  {
+    "id": 2001,
+    "type": 2,
+    "name": "Original Prequel",
+    "name_cn": "中文前传",
+    "relation": "前传",
+    "images": {
+      "large": "https://lain.bgm.tv/pic/cover/l/aa/bb/2001.jpg",
+      "common": "https://lain.bgm.tv/pic/cover/c/aa/bb/2001.jpg",
+      "medium": "https://lain.bgm.tv/pic/cover/m/aa/bb/2001.jpg",
+      "small": "https://lain.bgm.tv/pic/cover/s/aa/bb/2001.jpg",
+      "grid": "https://lain.bgm.tv/pic/cover/g/aa/bb/2001.jpg"
+    }
+  },
+  {
+    "id": 2002,
+    "type": 1,
+    "name": "Original Novel",
+    "name_cn": "中文小说",
+    "relation": "改编",
+    "images": {
+      "large": "",
+      "common": "https://lain.bgm.tv/pic/cover/c/cc/dd/2002.jpg",
+      "medium": "https://lain.bgm.tv/pic/cover/m/cc/dd/2002.jpg",
+      "small": "",
+      "grid": ""
+    }
+  },
+  {
+    "id": 2003,
+    "type": 4,
+    "name": "Original Game",
+    "name_cn": "",
+    "relation": "其他"
+  }
+]
