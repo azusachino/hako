@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -26,78 +27,83 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-19 to AC-21's screen: the run's progress while it reads Bangumi, then one row per imported
- * title with its AniList counterpart ticked, and the bulk answers select-all / confirm.
+ * title with its AniList counterpart ticked, and the bulk answers select-all / confirm. It is
+ * pushed from the Me tab, so its app bar carries the back arrow that returns there.
  */
 @CircuitInject(ImportScreen::class, AppScope::class)
 @Inject
 class ImportUi : Ui<ImportScreen.State> {
   @Composable
   override fun Content(state: ImportScreen.State, modifier: Modifier) {
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
-      Text(text = "Import from Bangumi", style = MaterialTheme.typography.headlineMedium)
-      if (state.reading) {
-        Text(
-          text =
-            if (state.total == 0) "Reading your collection…"
-            else "Reading your collection: ${state.done} / ${state.total}",
-          style = MaterialTheme.typography.bodyMedium,
-        )
-        if (state.total > 0) {
-          LinearProgressIndicator(
-            progress = { state.done.toFloat() / state.total.toFloat() },
-            modifier = Modifier.fillMaxWidth(),
+    HakoScreenScaffold(
+      title = "Import from Bangumi",
+      modifier = modifier,
+      onBack = { state.eventSink(ImportScreen.Event.Back) },
+    ) { innerPadding ->
+      Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp)) {
+        if (state.reading) {
+          Text(
+            text =
+              if (state.total == 0) "Reading your collection…"
+              else "Reading your collection: ${state.done} / ${state.total}",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          if (state.total > 0) {
+            LinearProgressIndicator(
+              progress = { state.done.toFloat() / state.total.toFloat() },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        } else {
+          Text(
+            text = "Imported ${state.created} title${if (state.created == 1) "" else "s"}.",
+            style = MaterialTheme.typography.bodyMedium,
           )
         }
-      } else {
-        Text(
-          text = "Imported ${state.created} title${if (state.created == 1) "" else "s"}.",
-          style = MaterialTheme.typography.bodyMedium,
-        )
-      }
-      state.message?.let { message ->
-        Text(text = message, style = MaterialTheme.typography.bodySmall)
-      }
-      if (state.suggestions.isNotEmpty()) {
-        Text(
-          text = "Confirm the AniList counterparts to link:",
-          style = MaterialTheme.typography.titleSmall,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = { state.eventSink(ImportScreen.Event.SelectAll) }) {
-            Text("Select all")
-          }
-          OutlinedButton(onClick = { state.eventSink(ImportScreen.Event.SelectNone) }) {
-            Text("Select none")
-          }
+        state.message?.let { message ->
+          Text(text = message, style = MaterialTheme.typography.bodySmall)
         }
-        LazyColumn(
-          modifier = Modifier.fillMaxSize(),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          items(state.suggestions, key = { it.itemId }) { row ->
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Checkbox(
-                checked = row.selected,
-                onCheckedChange = { state.eventSink(ImportScreen.Event.Toggle(row.itemId)) },
-              )
-              Column(modifier = Modifier.fillMaxWidth()) {
-                Text(text = row.title, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                  text = "AniList: ${row.candidateTitle}",
-                  style = MaterialTheme.typography.bodySmall,
-                )
-              }
+        if (state.suggestions.isNotEmpty()) {
+          Text(
+            text = "Confirm the AniList counterparts to link:",
+            style = MaterialTheme.typography.titleSmall,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { state.eventSink(ImportScreen.Event.SelectAll) }) {
+              Text("Select all")
             }
-            HorizontalDivider()
+            OutlinedButton(onClick = { state.eventSink(ImportScreen.Event.SelectNone) }) {
+              Text("Select none")
+            }
+          }
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(state.suggestions, key = { it.itemId }) { row ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = row.selected,
+                  onCheckedChange = { state.eventSink(ImportScreen.Event.Toggle(row.itemId)) },
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                  Text(text = row.title, style = MaterialTheme.typography.bodyLarge)
+                  Text(
+                    text = "AniList: ${row.candidateTitle}",
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                }
+              }
+              HorizontalDivider()
+            }
           }
         }
-      }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { state.eventSink(ImportScreen.Event.Confirm) }) { Text("Confirm") }
-        OutlinedButton(onClick = { state.eventSink(ImportScreen.Event.Back) }) { Text("Back") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(onClick = { state.eventSink(ImportScreen.Event.Confirm) }) { Text("Confirm") }
+        }
       }
     }
   }

@@ -26,6 +26,7 @@ import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.data.TrackedRow
+import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -33,40 +34,49 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-10 to AC-12's screen: the item's status, its progress with +1, *correct progress* behind a
- * confirmation (rule 4), and one row per linked tracker saying what its last read or write did.
+ * confirmation (rule 4), and one row per linked tracker saying what its last read or write did. The
+ * item's title is the app bar's, and the back arrow returns to whatever pushed it.
  */
 @CircuitInject(ItemScreen::class, AppScope::class)
 @Inject
 class ItemUi : Ui<ItemScreen.State> {
   @Composable
   override fun Content(state: ItemScreen.State, modifier: Modifier) {
-    Column(
-      modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Text(text = state.title, style = MaterialTheme.typography.headlineSmall)
-      if (state.gone) {
-        Text(
-          text = "This item is no longer in the library.",
-          style = MaterialTheme.typography.bodyMedium,
-        )
-      } else {
-        Text(
-          text = "${state.kind.label()} · ${state.progressLine(state.total)}",
-          style = MaterialTheme.typography.bodyLarge,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Button(onClick = { state.eventSink(ItemScreen.Event.Increment) }) { Text("+1") }
-          OutlinedButton(onClick = { state.eventSink(ItemScreen.Event.StartCorrection) }) {
-            Text("Correct progress")
+    HakoScreenScaffold(
+      title = state.title,
+      modifier = modifier,
+      onBack = { state.eventSink(ItemScreen.Event.Back) },
+    ) { innerPadding ->
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(innerPadding)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        if (state.gone) {
+          Text(
+            text = "This item is no longer in the library.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        } else {
+          Text(
+            text = "${state.kind.label()} · ${state.progressLine(state.total)}",
+            style = MaterialTheme.typography.bodyLarge,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { state.eventSink(ItemScreen.Event.Increment) }) { Text("+1") }
+            OutlinedButton(onClick = { state.eventSink(ItemScreen.Event.StartCorrection) }) {
+              Text("Correct progress")
+            }
           }
+          StatusRow(state.status, state.eventSink)
+          HorizontalDivider()
+          Text(text = "Trackers", style = MaterialTheme.typography.titleSmall)
+          state.trackers.forEach { row -> TrackerRow(row) }
         }
-        StatusRow(state.status, state.eventSink)
-        HorizontalDivider()
-        Text(text = "Trackers", style = MaterialTheme.typography.titleSmall)
-        state.trackers.forEach { row -> TrackerRow(row) }
       }
-      TextButton(onClick = { state.eventSink(ItemScreen.Event.Back) }) { Text("Back") }
     }
     state.correcting?.let { correction -> CorrectionDialog(correction, state.eventSink) }
   }

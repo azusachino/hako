@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -38,27 +39,35 @@ import dev.zacsweers.metro.Inject
 class AccountsUi : Ui<AccountsScreen.State> {
   @Composable
   override fun Content(state: AccountsScreen.State, modifier: Modifier) {
-    Column(
-      modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Text(text = "Accounts", style = MaterialTheme.typography.headlineSmall)
-      state.accounts.forEach { account ->
-        AccountRow(
-          account = account,
-          aniListOAuth = state.aniListOAuth.takeIf { account.tracker == TrackerId.ANILIST },
-          eventSink = state.eventSink,
-        )
-        HorizontalDivider()
+    HakoScreenScaffold(
+      title = "Accounts",
+      modifier = modifier,
+      onBack = { state.eventSink(AccountsScreen.Event.Back) },
+    ) { innerPadding ->
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(innerPadding)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        state.accounts.forEach { account ->
+          AccountRow(
+            account = account,
+            aniListOAuth = state.aniListOAuth.takeIf { account.tracker == TrackerId.ANILIST },
+            eventSink = state.eventSink,
+          )
+          HorizontalDivider()
+        }
+        state.message?.let { message ->
+          Text(
+            text = message.text(),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
       }
-      state.message?.let { message ->
-        Text(
-          text = message.text(),
-          color = MaterialTheme.colorScheme.error,
-          style = MaterialTheme.typography.bodyMedium,
-        )
-      }
-      TextButton(onClick = { state.eventSink(AccountsScreen.Event.Back) }) { Text("Back") }
     }
   }
 }

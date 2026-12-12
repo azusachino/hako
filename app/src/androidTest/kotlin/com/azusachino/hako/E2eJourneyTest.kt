@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -62,10 +63,14 @@ class E2eJourneyTest {
     pullTheRemoteChangeAndSeeItFanOut()
   }
 
-  // 1. AC-1's three sign-ins, through the Accounts screen.
+  // 1. AC-1's three sign-ins, through the Me tab's Accounts row (AC-28).
   private fun signInToAllThreeTrackers() {
+    compose.onNodeWithText("Me").performClick()
+    awaitText("Import from Bangumi")
     compose.onNodeWithText("Accounts").performClick()
-    awaitText("Accounts")
+    // The accounts rows say this while every tracker is signed out, which is where a fresh run
+    // starts; it is the wait that says the Accounts screen, not the Me row, is showing.
+    awaitText("Not signed in")
     val tokens = listOf("bangumi-token", "anilist-token", "hardcover-token")
     for ((index, token) in tokens.withIndex()) {
       compose.onAllNodes(hasSetTextAction())[index].performScrollTo().performTextInput(token)
@@ -74,9 +79,11 @@ class E2eJourneyTest {
     for (name in harness.fakes.viewerNames.values) awaitText(name)
   }
 
-  // 2. AC-5 to AC-8: search Bangumi, pick the anime, confirm the AniList counterpart.
+  // 2. AC-5 to AC-8: back to the Library tab, add, search Bangumi, pick the anime, confirm the
+  // AniList counterpart.
   private fun addTheAnimeAndLinkBothTrackers() {
-    compose.onNodeWithText("Back").performScrollTo().performClick()
+    compose.onNodeWithContentDescription("Back").performClick()
+    compose.onNodeWithText("Library").performClick()
     compose.onNodeWithText("Add").performClick()
     compose.onNode(hasSetTextAction()).performTextInput(QUERY)
     compose.onNodeWithText("Search Bangumi").performClick()
