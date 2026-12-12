@@ -90,8 +90,18 @@ dependencies {
 
   implementation(platform(libs.compose.bom))
   implementation(libs.compose.material3)
+  implementation(libs.compose.material.icons.core)
   implementation(libs.compose.ui)
   implementation(libs.activity.compose)
+
+  /**
+   * AC-29, AC-31, AC-34: a tracker's cover image loads from its URL. Coil ships no networking in
+   * 3.x, so the OkHttp fetcher is a second artifact and hako already carries OkHttp through Ktor.
+   * Sources: <https://coil-kt.github.io/coil/quick-start/#quick-start>,
+   * <https://coil-kt.github.io/coil/network/#network-images>.
+   */
+  implementation(libs.coil.compose)
+  implementation(libs.coil.network.okhttp)
 
   api(libs.circuit.codegen.annotations)
   implementation(libs.circuit.runtime)
@@ -106,6 +116,20 @@ dependencies {
   testImplementation(libs.circuit.test)
   testImplementation(libs.work.testing)
   testImplementation(libs.room.testing)
+  /**
+   * AC-29: the cover composable is checked with Compose's own test APIs under Robolectric, so the
+   * same rule that drives the instrumented journey reads semantics in a JVM unit test. Source:
+   * <https://developer.android.com/develop/ui/compose/testing>.
+   */
+  testImplementation(platform(libs.compose.bom))
+  testImplementation(libs.compose.ui.test.junit4)
+  /**
+   * The Robolectric idling strategy runs through Espresso, and the 3.5.0 that ui-test-junit4 brings
+   * still calls `InputManager.getInstance()`, which Android 37 removed. Sources:
+   * <https://github.com/robolectric/robolectric/issues/11344>,
+   * <https://github.com/android/android-test/issues/2507>.
+   */
+  testImplementation(libs.espresso.core)
 
   androidTestImplementation(libs.androidx.test.junit)
   androidTestImplementation(libs.androidx.test.runner)
