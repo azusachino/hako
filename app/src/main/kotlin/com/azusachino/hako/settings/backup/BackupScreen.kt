@@ -1,7 +1,10 @@
 package com.azusachino.hako.settings.backup
 
 import android.content.Intent
+import android.net.Uri
 import com.azusachino.hako.core.backup.BackupRead
+import com.azusachino.hako.settings.AutoBackup
+import com.azusachino.hako.settings.AutoBackupKeep
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
@@ -14,8 +17,9 @@ import kotlinx.serialization.Serializable
 
 /**
  * AC-53 and AC-54: Settings → Backup. One row writes a backup file through the Storage Access
- * Framework, one row restores such a file behind a confirm dialog, and the automatic backup that
- * shares this screen's header is its own slice.
+ * Framework, one row restores such a file behind a confirm dialog, and AC-55's automatic backup
+ * sits above them both: its schedule, the folder it writes into, how many files it keeps and how
+ * its last run ended.
  *
  * The screen holds no file of its own: the [android.content.Intent] that opens the system's picker
  * travels in [State.request], the UI launches it, and the document's text comes back through
@@ -35,6 +39,8 @@ data object BackupScreen : Screen {
     val confirmation: RestoreConfirmation? = null,
     /** AC-53 and AC-54: the snackbar's line, until it has been shown. */
     val notice: String? = null,
+    /** AC-55: the automatic backup's schedule, folder, retention and last run. */
+    val autoBackup: AutoBackupRowState = AutoBackupRowState(),
     val eventSink: (Event) -> Unit = {},
   ) : CircuitUiState
 
@@ -55,6 +61,12 @@ data object BackupScreen : Screen {
 
     /** AC-54: `ACTION_OPEN_DOCUMENT`, whose result the UI reads and hands back as text. */
     data class Open(override val intent: Intent) : BackupRequest
+
+    /**
+     * AC-55: `ACTION_OPEN_DOCUMENT_TREE`, whose result the UI hands back as a tree URI with the
+     * flags the picker granted, so the presenter can persist the permission.
+     */
+    data class Folder(override val intent: Intent) : BackupRequest
   }
 
   /** AC-54: what the confirm dialog states — the count it will restore and the file's own date. */
@@ -84,6 +96,21 @@ data object BackupScreen : Screen {
 
     /** AC-54: the owner backed out of the dialog; nothing is written. */
     data object CancelRestore : Event
+
+    /** AC-55: the automatic backup's schedule, written as off, daily or weekly. */
+    data class SetAutoBackup(val schedule: AutoBackup) : Event
+
+    /** AC-55: how many of the newest files the folder keeps. */
+    data class SetAutoBackupKeep(val keep: AutoBackupKeep) : Event
+
+    /** AC-55: the *Choose* control beside the folder — `ACTION_OPEN_DOCUMENT_TREE`. */
+    data object ChooseAutoBackupFolder : Event
+
+    /**
+     * AC-55: the tree the picker returned, with the flags it granted; the presenter persists the
+     * permission and stores the folder, or says the folder could not be opened.
+     */
+    data class FolderPicked(val uri: Uri, val flags: Int) : Event
 
     /** The snackbar has been shown. */
     data object NoticeShown : Event

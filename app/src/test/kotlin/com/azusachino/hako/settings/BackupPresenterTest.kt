@@ -2,6 +2,7 @@ package com.azusachino.hako.settings
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.azusachino.hako.core.backup.BackupCodec
 import com.azusachino.hako.core.backup.BackupRead
 import com.azusachino.hako.core.model.Kind
@@ -26,6 +27,10 @@ import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,6 +60,9 @@ class BackupPresenterTest {
   private lateinit var database: HakoDatabase
   private lateinit var settings: BackupTestSettings
   private lateinit var tokens: TokenStore
+  private lateinit var scheduling: FakeAutoBackupScheduling
+  private lateinit var folders: FakeAutoBackupFolders
+  private lateinit var results: FakeAutoBackupResults
 
   @Before
   fun setUp() {
@@ -62,6 +70,9 @@ class BackupPresenterTest {
     database = newDatabase(context)
     settings = BackupTestSettings(folder.newFile("settings.preferences_pb"))
     tokens = TokenStore(File(context.filesDir, "tokens-${UUID.randomUUID()}"))
+    scheduling = FakeAutoBackupScheduling()
+    folders = FakeAutoBackupFolders()
+    results = FakeAutoBackupResults()
   }
 
   @After
@@ -72,7 +83,8 @@ class BackupPresenterTest {
 
   private fun library() = BackupLibrary(database, settings)
 
-  private fun presenter() = BackupPresenter(FakeNavigator(BackupScreen), library())
+  private fun presenter() =
+    BackupPresenter(FakeNavigator(BackupScreen), library(), settings, scheduling, results, folders)
 
   /** A library with the fixture's two items, its link, its owed write and its inbox entry. */
   private suspend fun seeded() {
@@ -332,10 +344,91 @@ class BackupPresenterTest {
   }
 
   /**
+   * AC-55: choosing a schedule writes it and re-registers the periodic request from the stored
+   * model, so `off` cancels and the other two set the repeat interval.
+   */
+  @Test
+  fun choosingAScheduleWritesItAndReRegistersTheRequest() = runTest {
+    seeded()
+
+    presenter().test {
+      await { it.itemCount == 2 }.eventSink(BackupScreen.Event.SetAutoBackup(AutoBackup.WEEKLY))
+
+      await { it.autoBackup.schedule == AutoBackup.WEEKLY }
+      awaitScheduling()
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    assertEquals(listOf(AutoBackup.WEEKLY), scheduling.applied.map { it.autoBackup })
+    assertEquals(AutoBackup.WEEKLY, settings.settings.first().autoBackup)
+  }
+
+  /** AC-55: the retention count is a settings write the worker reads at its next run. */
+  @Test
+  fun choosingAKeepCountWritesIt() = runTest {
+    seeded()
+
+    presenter().test {
+      await { it.itemCount == 2 }
+        .eventSink(BackupScreen.Event.SetAutoBackupKeep(AutoBackupKeep.ONE))
+
+      await { it.autoBackup.keep == AutoBackupKeep.ONE }
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    assertEquals(AutoBackupKeep.ONE, settings.settings.first().autoBackupKeep)
+  }
+
+  /**
+   * AC-55: the folder row asks for a tree with a persistable grant, and the answer is persisted and
+   * stored, so the worker can write into it after this screen is gone.
+   */
+  @Test
+  fun theFolderRowAsksForATreeAndStoresThePickedFolder() = runTest {
+    seeded()
+    val tree = Uri.parse("content://documents/tree/hako-backups")
+    val granted = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    presenter().test {
+      await { it.itemCount == 2 }.eventSink(BackupScreen.Event.ChooseAutoBackupFolder)
+
+      val opened = await { it.request != null }
+      val request = opened.request as BackupScreen.BackupRequest.Folder
+      assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, request.intent.action)
+      assertTrue(
+        "The picker did not ask for a persisted grant",
+        request.intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+      )
+
+      opened.eventSink(BackupScreen.Event.FolderPicked(tree, granted))
+
+      await { it.autoBackup.folder == tree.toString() }
+      assertEquals(tree, folders.remembered)
+      assertEquals(granted, folders.grantedFlags)
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    assertEquals(tree.toString(), settings.settings.first().autoBackupFolder)
+  }
+
+  /**
    * The names a credential or an identity would carry; the document's own text is checked for them.
    */
   private val forbiddenWords =
     listOf("token", "secret", "password", "credential", "authorization", "account", "viewer")
+
+  /**
+   * AC-55: the request is registered after the store's own write has landed, which is one dispatch
+   * turn later than the state the screen draws. This waits for that turn rather than assuming it.
+   */
+  private suspend fun TestScope.awaitScheduling(): List<Settings> {
+    repeat(50) {
+      if (scheduling.applied.isNotEmpty()) return scheduling.applied
+      advanceUntilIdle()
+      delay(1)
+    }
+    return scheduling.applied
+  }
 
   private suspend fun CircuitReceiveTurbine<BackupScreen.State>.await(
     predicate: (BackupScreen.State) -> Boolean,
