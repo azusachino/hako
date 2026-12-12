@@ -1,107 +1,368 @@
 package com.azusachino.hako.item
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.azusachino.hako.R
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
-import com.azusachino.hako.data.TrackedRow
-import com.azusachino.hako.shell.HakoScreenScaffold
+import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.ui.CoverImage
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-10 to AC-12's screen: the item's status, its progress with +1, *correct progress* behind a
- * confirmation (rule 4), and one row per linked tracker saying what its last read or write did. The
- * item's title is the app bar's, and the back arrow returns to whatever pushed it.
+ * AC-10 to AC-12 and AC-31: the detail page. The header is the item's cover — blurred and dimmed
+ * behind a transparent app bar, sharp and large beside the its titles and its kind and status.
+ * Below it, one action row (+1, the progress label that opens *correct progress*, and a status
+ * menu), the progress bar when the total is known, and one card per linked tracker with the name
+ * that tracker has for the work, its status and progress, and AC-12's sync state.
+ *
+ * Everything scrolls as one [LazyColumn], edge to edge: the backdrop runs under the status bar and
+ * the app bar while the content is inset horizontally, and the shell above already pads the bottom
+ * navigation bar (AC-35). The screen draws its own transparent app bar because the shared
+ * scaffold's bar is opaque, and the back arrow is the same one every other screen uses.
+ *
+ * The blurred backdrop is Compose's own `Modifier.blur`, which needs API 31 and hako's minSdk is
+ * 33: <https://developer.android.com/develop/ui/compose/graphics/images/modifier#blur>.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @CircuitInject(ItemScreen::class, AppScope::class)
 @Inject
 class ItemUi : Ui<ItemScreen.State> {
   @Composable
   override fun Content(state: ItemScreen.State, modifier: Modifier) {
-    HakoScreenScaffold(
-      title = state.title,
-      modifier = modifier,
-      onBack = { state.eventSink(ItemScreen.Event.Back) },
-    ) { innerPadding ->
-      Column(
+    val back = { state.eventSink(ItemScreen.Event.Back) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+      LazyColumn(
         modifier =
           Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(innerPadding)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            // The shell pads the bottom navigation bar, so only the sides are added here (AC-35).
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
+        item(key = "header") { Header(state) }
         if (state.gone) {
-          Text(
-            text = "This item is no longer in the library.",
-            style = MaterialTheme.typography.bodyMedium,
-          )
+          item(key = "gone") { Gone() }
         } else {
-          Text(
-            text = "${state.kind.label()} · ${state.progressLine(state.total)}",
-            style = MaterialTheme.typography.bodyLarge,
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { state.eventSink(ItemScreen.Event.Increment) }) { Text("+1") }
-            OutlinedButton(onClick = { state.eventSink(ItemScreen.Event.StartCorrection) }) {
-              Text("Correct progress")
-            }
+          item(key = "actions") { ActionRow(state) }
+          if (state.total != null) {
+            item(key = "progress") { ProgressBar(state.progress, state.total) }
           }
-          StatusRow(state.status, state.eventSink)
-          HorizontalDivider()
-          Text(text = "Trackers", style = MaterialTheme.typography.titleSmall)
-          state.trackers.forEach { row -> TrackerRow(row) }
+          item(key = "trackers-title") {
+            Text(
+              text = "Trackers",
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(horizontal = 16.dp),
+            )
+          }
+          items(state.trackers, key = { row -> row.tracker.name }) { row ->
+            TrackerCard(row = row, kind = state.kind)
+          }
         }
       }
+      TopAppBar(
+        title = {},
+        navigationIcon = {
+          IconButton(onClick = back) {
+            Icon(painterResource(R.drawable.ic_nav_back), contentDescription = "Back")
+          }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+        modifier = Modifier.align(Alignment.TopStart),
+      )
     }
     state.correcting?.let { correction -> CorrectionDialog(correction, state.eventSink) }
   }
 }
 
-/** AC-10: the local status, one chip each; a change owes every link its new target (rule 2). */
+/**
+ * AC-31's header: the cover behind everything when there is one — blurred, then dimmed into the
+ * surface so the text stays legible — and, over it, the sharp cover with the titles.
+ */
 @Composable
-private fun StatusRow(current: Status, sink: (ItemScreen.Event) -> Unit) {
-  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-    Status.entries.forEach { status ->
-      FilterChip(
-        selected = current == status,
-        onClick = { sink(ItemScreen.Event.SetStatus(status)) },
-        label = { Text(status.label()) },
+private fun Header(state: ItemScreen.State) {
+  Box(modifier = Modifier.fillMaxWidth().heightIn(min = HeaderHeight)) {
+    if (state.coverUrl == null) {
+      // AC-31: no cover, no backdrop; the header sits on the plain container colour instead.
+      Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainer))
+    } else {
+      AsyncImage(
+        model =
+          ImageRequest.Builder(LocalContext.current).data(state.coverUrl).crossfade(true).build(),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.matchParentSize().blur(24.dp),
       )
+      Box(
+        Modifier.matchParentSize()
+          .background(
+            Brush.verticalGradient(
+              0f to Color.Transparent,
+              0.45f to MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+              0.8f to MaterialTheme.colorScheme.surface,
+              1f to MaterialTheme.colorScheme.surface,
+            ),
+          ),
+      )
+    }
+    Row(
+      modifier =
+        Modifier.align(Alignment.BottomStart)
+          .fillMaxWidth()
+          .windowInsetsPadding(WindowInsets.statusBars)
+          .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(16.dp),
+      verticalAlignment = Alignment.Bottom,
+    ) {
+      Cover(coverUrl = state.coverUrl, title = state.title)
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+        Text(
+          text = state.title,
+          style = MaterialTheme.typography.headlineSmall,
+          maxLines = 3,
+          overflow = TextOverflow.Ellipsis,
+        )
+        state.otherTitles.forEach { other ->
+          Text(
+            text = other,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Chip(state.kind.label(), MaterialTheme.colorScheme.secondaryContainer)
+          Chip(state.status.label(), MaterialTheme.colorScheme.tertiaryContainer)
+        }
+      }
     }
   }
 }
 
-/** AC-12: one linked tracker and its state, e.g. `Bangumi · failed: episode out of range`. */
+/**
+ * AC-31's large cover: the tracker's image at 2:3 and 120.dp wide with a shadow, or, when no link
+ * confirmed one, the same box holding the first letter of the app's title.
+ */
 @Composable
-private fun TrackerRow(row: TrackedRow) {
+private fun Cover(coverUrl: String?, title: String) {
+  val shape = MaterialTheme.shapes.medium
+  if (coverUrl == null) {
+    Box(
+      modifier =
+        Modifier.width(CoverWidth)
+          .height(CoverWidth * COVER_ASPECT_RATIO)
+          .clip(shape)
+          .background(MaterialTheme.colorScheme.surfaceVariant),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = title.trim().take(1).uppercase(),
+        style = MaterialTheme.typography.displaySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  } else {
+    CoverImage(
+      url = coverUrl,
+      contentDescription = title,
+      modifier = Modifier.width(CoverWidth).shadow(8.dp, shape),
+    )
+  }
+}
+
+/** AC-31: the kind and the status as small tonal chips, not buttons — the menu below changes it. */
+@Composable
+private fun Chip(text: String, container: Color) {
+  Surface(shape = CircleShape, color = container) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelMedium,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+  }
+}
+
+/**
+ * AC-10's three actions in one row: the status menu (the same five statuses the old chips offered),
+ * the progress label, which opens *correct progress* (rule 4), and a large +1.
+ */
+@Composable
+private fun ActionRow(state: ItemScreen.State) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    StatusMenu(current = state.status, sink = state.eventSink)
+    Spacer(Modifier.weight(1f))
+    Text(
+      text = state.progressLine(),
+      style = MaterialTheme.typography.titleLarge,
+      modifier =
+        Modifier.clip(MaterialTheme.shapes.small)
+          .clickable(onClickLabel = "Correct progress") {
+            state.eventSink(ItemScreen.Event.StartCorrection)
+          }
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+    FilledTonalButton(
+      onClick = { state.eventSink(ItemScreen.Event.Increment) },
+      modifier = Modifier.height(52.dp),
+      contentPadding = PaddingValues(horizontal = 24.dp),
+    ) {
+      Text(text = "+1", style = MaterialTheme.typography.titleMedium)
+    }
+  }
+}
+
+/**
+ * AC-10: the local status, one menu entry each; a change owes every link its new target (rule 2).
+ */
+@Composable
+private fun StatusMenu(current: Status, sink: (ItemScreen.Event) -> Unit) {
+  var open by remember { mutableStateOf(false) }
+  Box {
+    OutlinedButton(onClick = { open = true }) { Text(current.label()) }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      Status.entries.forEach { status ->
+        DropdownMenuItem(
+          text = { Text(status.label()) },
+          onClick = {
+            open = false
+            sink(ItemScreen.Event.SetStatus(status))
+          },
+          trailingIcon = {
+            if (status == current) {
+              Icon(Icons.Filled.Check, contentDescription = null)
+            }
+          },
+        )
+      }
+    }
+  }
+}
+
+/** AC-9 and AC-31: how far through the work the item is, when the total is known. */
+@Composable
+private fun ProgressBar(progress: Int, total: Int) {
+  LinearProgressIndicator(
+    progress = { (progress.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(8.dp).clip(CircleShape),
+  )
+}
+
+/**
+ * AC-12 and AC-31: one linked tracker — the name it has for the work, its status and progress, and
+ * its sync state with an icon and a colour: synced, owing a write, failed with the reason, signed
+ * out, or missing.
+ */
+@Composable
+private fun TrackerCard(row: ItemScreen.TrackerRow, kind: Kind) {
+  val tint = row.state.tint()
+  ElevatedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    ListItem(
+      overlineContent = {
+        Text(
+          text = row.title ?: "No title from this tracker yet",
+          style = MaterialTheme.typography.bodySmall,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      },
+      headlineContent = { Text(row.tracker.label()) },
+      supportingContent = { Text(row.supportingLine(kind)) },
+      leadingContent = {
+        Icon(imageVector = row.state.icon(), contentDescription = null, tint = tint)
+      },
+      trailingContent = {
+        Text(text = row.state.label, style = MaterialTheme.typography.labelMedium, color = tint)
+      },
+    )
+  }
+}
+
+@Composable
+private fun Gone() {
   Text(
-    text = "${row.tracker.label()} · ${row.state.label}",
+    text = "This item is no longer in the library.",
     style = MaterialTheme.typography.bodyMedium,
+    modifier = Modifier.padding(horizontal = 16.dp),
   )
 }
 
@@ -149,14 +410,55 @@ private fun CorrectionDialog(
   )
 }
 
-private fun ItemScreen.State.progressLine(total: Int?): String =
-  if (total == null) "$progress" else "$progress / $total"
+/**
+ * AC-31: `Episode 12 / 24`, `Chapter 3` — the kind's own unit, and the total only when it is known.
+ */
+private fun ItemScreen.State.progressLine(): String {
+  val unit = kind.unit()
+  return if (total == null) "$unit $progress" else "$unit $progress / $total"
+}
 
-private fun Kind.label(): String =
+/** AC-31: one tracker's own progress, in the same unit the local progress uses. */
+private fun ItemScreen.TrackerRow.progressLine(kind: Kind): String =
+  progress?.let { "${kind.unit()} $it" } ?: "No progress read yet"
+
+/**
+ * AC-31: a tracker's own status and progress in one line — `Current · Episode 4`, with the status
+ * label the header's chip uses — and only the progress when the link has confirmed no status yet.
+ */
+private fun ItemScreen.TrackerRow.supportingLine(kind: Kind): String {
+  val progress = progressLine(kind)
+  val statusLabel = status?.label() ?: return progress
+  return "$statusLabel · $progress"
+}
+
+/** AC-12: the colour a sync state is drawn in, so a failure is visible at a glance. */
+@Composable
+private fun LinkSync.tint(): Color =
   when (this) {
-    Kind.ANIME -> "Anime"
-    Kind.MANGA -> "Manga"
-    Kind.BOOK -> "Book"
+    LinkSync.Synced -> MaterialTheme.colorScheme.primary
+    LinkSync.Pending -> MaterialTheme.colorScheme.tertiary
+    LinkSync.SignedOut -> MaterialTheme.colorScheme.error
+    LinkSync.Missing -> MaterialTheme.colorScheme.outline
+    is LinkSync.Failed -> MaterialTheme.colorScheme.error
+  }
+
+/** AC-12: one icon per sync state, so the state reads without the word. */
+private fun LinkSync.icon(): ImageVector =
+  when (this) {
+    LinkSync.Synced -> Icons.Filled.CheckCircle
+    LinkSync.Pending -> Icons.Filled.Refresh
+    LinkSync.SignedOut -> Icons.Filled.Lock
+    LinkSync.Missing -> Icons.Filled.Clear
+    is LinkSync.Failed -> Icons.Filled.Warning
+  }
+
+/** AC-31: the unit the kind counts in, beside its progress. */
+private fun Kind.unit(): String =
+  when (this) {
+    Kind.ANIME -> "Episode"
+    Kind.MANGA -> "Chapter"
+    Kind.BOOK -> "Page"
   }
 
 private fun Status.label(): String =
@@ -167,3 +469,7 @@ private fun Status.label(): String =
     Status.PAUSED -> "Paused"
     Status.DROPPED -> "Dropped"
   }
+
+private val HeaderHeight: Dp = 260.dp
+private val CoverWidth: Dp = 120.dp
+private const val COVER_ASPECT_RATIO = 1.5f

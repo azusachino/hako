@@ -5,7 +5,9 @@ import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
@@ -304,6 +306,113 @@ class ItemPresenterTest {
     }
   }
 
+  /**
+   * AC-31: the header and the tracker rows come from the item's links — one cover, the app's title
+   * with the trackers' other names beside it, and one row per tracker carrying that tracker's own
+   * title, status and progress.
+   */
+  @Test
+  fun theDetailCarriesTheCoverTheOtherTitlesAndOneRowPerTracker() = runTest {
+    val repository = repository()
+    add(repository, links = twoLinks())
+    val stored = repository.state().item(ITEM_ID)!!
+    repository.save(
+      repository
+        .state()
+        .withItem(
+          stored.copy(
+            links =
+              listOf(
+                Link(
+                  tracker = TrackerId.BANGUMI,
+                  remoteId = "remote-bangumi",
+                  confirmed =
+                    RemoteEntry(
+                      remoteId = "remote-bangumi",
+                      status = Status.CURRENT,
+                      progress = 4,
+                      updatedAt = NOW,
+                      coverUrl = BANGUMI_COVER,
+                      titles = Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+                    ),
+                ),
+                Link(
+                  tracker = TrackerId.ANILIST,
+                  remoteId = "remote-anilist",
+                  confirmed =
+                    RemoteEntry(
+                      remoteId = "remote-anilist",
+                      status = Status.PAUSED,
+                      progress = 3,
+                      updatedAt = NOW,
+                      coverUrl = "https://example.test/anilist.jpg",
+                      titles =
+                        Titles(
+                          original = "Sousou no Frieren",
+                          romaji = "Sousou no Frieren",
+                          english = "Frieren: Beyond Journey's End",
+                        ),
+                    ),
+                ),
+              ),
+          ),
+        ),
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.trackers.size == 2 && it.coverUrl != null }
+
+      // The cover is the first one in the trackers' own order (Bangumi, then AniList).
+      assertEquals(BANGUMI_COVER, state.coverUrl)
+      // The app's title stays the headline; every other name a tracker has sits under it, once.
+      assertEquals(TITLE, state.title)
+      assertEquals(
+        listOf("葬送のフリーレン", "Sousou no Frieren", "Frieren: Beyond Journey's End", "葬送的芙莉莲"),
+        state.otherTitles,
+      )
+      assertEquals(
+        listOf(
+          ItemScreen.TrackerRow(
+            tracker = TrackerId.BANGUMI,
+            title = "葬送的芙莉莲",
+            status = Status.CURRENT,
+            progress = 4,
+            state = LinkSync.Synced,
+          ),
+          ItemScreen.TrackerRow(
+            tracker = TrackerId.ANILIST,
+            title = "Sousou no Frieren",
+            status = Status.PAUSED,
+            progress = 3,
+            state = LinkSync.Synced,
+          ),
+        ),
+        state.trackers,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-31: an item no link has read yet still draws every row, saying it knows neither number. */
+  @Test
+  fun aTrackerNothingWasReadFromYetHasNoTitleOrProgress() = runTest {
+    val repository = repository()
+    add(repository, links = twoLinks())
+
+    presenter(repository).test {
+      val state = awaitState { it.trackers.size == 2 }
+
+      assertNull(state.coverUrl)
+      assertTrue(state.otherTitles.isEmpty())
+      for (row in state.trackers) {
+        assertNull(row.title)
+        assertNull(row.status)
+        assertNull(row.progress)
+      }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private fun twoLinks(): List<Link> =
     listOf(Link(TrackerId.BANGUMI, "remote-bangumi"), Link(TrackerId.ANILIST, "remote-anilist"))
 
@@ -345,5 +454,6 @@ class ItemPresenterTest {
   private companion object {
     const val ITEM_ID = "item-1"
     const val TITLE = "First Title"
+    const val BANGUMI_COVER = "https://example.test/bangumi.jpg"
   }
 }
