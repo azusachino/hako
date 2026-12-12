@@ -58,6 +58,12 @@ data class AddScreen(val itemId: String? = null, val prefill: Prefill? = null) :
     val title: String,
     val alternateTitle: String?,
     val total: Int? = null,
+    /** AC-26: the cover the tracker sent, shown beside the names. */
+    val coverUrl: String? = null,
+    /** AC-26: every name the tracker holds for this work, each one once. */
+    val titles: List<String> = emptyList(),
+    /** AC-36: the pre-selected best match, so one confirm tap links it; false when none matched. */
+    val selected: Boolean = false,
   )
 
   /** AC-8: one confirmed link, with the offset an anime's is editable through. */
@@ -81,7 +87,7 @@ data class AddScreen(val itemId: String? = null, val prefill: Prefill? = null) :
     /** AC-5: one result of the first search. */
     data class Pick(val remoteId: String) : Event
 
-    /** AC-6 and AC-7: the suggested counterpart is linked. */
+    /** AC-6, AC-7 and AC-36: the counterpart's row, pre-selected or not, is the confirm tap. */
     data class Confirm(val remoteId: String) : Event
 
     /** AC-6 and AC-7: the owner links nothing else. */

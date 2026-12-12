@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.shell.HakoScreenScaffold
+import com.azusachino.hako.ui.CoverImage
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -27,8 +29,9 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-19 to AC-21's screen: the run's progress while it reads Bangumi, then one row per imported
- * title with its AniList counterpart ticked, and the bulk answers select-all / confirm. It is
- * pushed from the Me tab, so its app bar carries the back arrow that returns there.
+ * title with its AniList counterpart's cover and name — AC-36's match already ticked — and the bulk
+ * answers select-all / confirm. It is pushed from the Me tab, so its app bar carries the back arrow
+ * that returns there.
  */
 @CircuitInject(ImportScreen::class, AppScope::class)
 @Inject
@@ -84,12 +87,18 @@ class ImportUi : Ui<ImportScreen.State> {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Checkbox(
                   checked = row.selected,
                   onCheckedChange = { state.eventSink(ImportScreen.Event.Toggle(row.itemId)) },
                 )
-                Column(modifier = Modifier.fillMaxWidth()) {
+                CoverImage(
+                  url = row.coverUrl,
+                  contentDescription = row.candidateTitle,
+                  modifier = Modifier.width(CandidateCoverWidth),
+                )
+                Column(modifier = Modifier.weight(1f)) {
                   Text(text = row.title, style = MaterialTheme.typography.bodyLarge)
                   Text(
                     text = "AniList: ${row.candidateTitle}",
@@ -108,3 +117,6 @@ class ImportUi : Ui<ImportScreen.State> {
     }
   }
 }
+
+/** The counterpart cover's width on a suggestion row; [CoverImage] keeps its 2:3 shape. */
+private val CandidateCoverWidth = 48.dp

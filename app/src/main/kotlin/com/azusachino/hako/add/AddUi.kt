@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,12 +24,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.shell.HakoScreenScaffold
+import com.azusachino.hako.ui.CoverImage
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -141,18 +144,39 @@ private fun SourceRow(state: AddScreen.State) {
   }
 }
 
-/** AC-5: the Chinese name and the original name are both on the row. */
+/**
+ * AC-5, AC-26 and AC-36: the candidate's cover, its names, and — when it is the pre-selected best
+ * match — the word that says so. The row itself is the confirm tap the owner needs after a pick.
+ */
 @Composable
 private fun CandidateRow(row: AddScreen.Row, onClick: () -> Unit) {
-  Column {
-    TextButton(onClick = onClick) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    CoverImage(
+      url = row.coverUrl,
+      contentDescription = row.title,
+      modifier = Modifier.width(CoverWidth),
+    )
+    TextButton(onClick = onClick, modifier = Modifier.weight(1f)) {
       Column {
         Text(text = row.title, style = MaterialTheme.typography.bodyLarge)
         row.alternateTitle?.let { alternate ->
           Text(text = alternate, style = MaterialTheme.typography.bodySmall)
         }
+        (row.titles - setOfNotNull(row.title, row.alternateTitle)).forEach { name ->
+          Text(text = name, style = MaterialTheme.typography.bodySmall)
+        }
         row.total?.let { total ->
           Text(text = "/ $total", style = MaterialTheme.typography.bodySmall)
+        }
+        if (row.selected) {
+          Text(
+            text = "Best match. This row is the confirm tap.",
+            style = MaterialTheme.typography.titleSmall,
+          )
         }
       }
     }
@@ -223,3 +247,6 @@ internal fun Kind.label(): String =
     Kind.MANGA -> "Manga"
     Kind.BOOK -> "Book"
   }
+
+/** The cover's width on a candidate row; [CoverImage] keeps the 2:3 portrait shape from it. */
+private val CoverWidth = 56.dp

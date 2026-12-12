@@ -9,8 +9,9 @@ import kotlinx.serialization.Serializable
 
 /**
  * AC-19 to AC-21 from the screen's side: while [reading] is true the run is in progress and shows
- * `done / total`; afterwards [suggestions] are the AniList counterparts the owner may confirm, all
- * selected at first (select all is the bulk answer) and nothing linked until [Event.Confirm].
+ * `done / total`; afterwards [suggestions] are the AniList counterparts the owner may confirm.
+ * AC-36: the rows the import matched are ticked already, an unmatched row is not, and nothing is
+ * linked until [Event.Confirm].
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -30,6 +31,8 @@ data object ImportScreen : Screen {
     val itemId: String,
     val title: String,
     val candidateTitle: String,
+    /** AC-26 and AC-36: the candidate's cover, so the row shows what it would link. */
+    val coverUrl: String? = null,
     val selected: Boolean,
   )
 
