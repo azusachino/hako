@@ -1,4 +1,9 @@
-# Bug report
+---
+name: Bug report
+about: Something hako did wrong
+title: "[bug] "
+labels: bug
+---
 
 ## What happened
 
@@ -12,7 +17,8 @@
 
 - Device:
 - Android version:
-- hako app version (Settings > About):
+- hako version: `adb shell dumpsys package com.azusachino.hako | grep versionName`,
+  or the release or APK it came from
 - Trackers linked: Bangumi / AniList / Hardcover
 
 ## Logs

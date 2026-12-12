@@ -1,4 +1,9 @@
-# Feature request
+---
+name: Feature request
+about: Suggest what hako should do next
+title: "[feature] "
+labels: enhancement
+---
 
 ## Problem
 
