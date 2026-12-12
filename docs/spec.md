@@ -1,7 +1,7 @@
-# Hako v0.1 specification
+# Hako specification
 
-The [intent](intent.md) says why; this file says what v0.1 does and how each claim is checked.
-Acceptance criteria are numbered `AC-n` and mirrored in the v0.1 tracking issue.
+The [intent](intent.md) says why; this file says what hako does and how each claim is checked.
+Acceptance criteria are numbered `AC-n` and mirrored in a tracking issue: AC-1 to AC-25 in the v0.1 issue, AC-26 to AC-43 in the v0.2 issue (#7).
 [Verification](verification.md) says which gate proves each one.
 
 ## Terms
@@ -12,6 +12,8 @@ Acceptance criteria are numbered `AC-n` and mirrored in the v0.1 tracking issue.
 - **Outbox**: at most one owed write per (item, tracker), holding the target status and progress.
 - **Pull**: reading a tracker's collection and merging it into the items.
 - **Inbox**: remote collection entries that match no link yet, waiting for the owner to link or ignore them.
+- **Related work**: a subject a Bangumi subject relates to, with that relation's name (prequel, sequel, adaptation, spin-off).
+- **Franchise**: the items whose entries relate to each other across kinds, shown as one group in the Library.
 
 ## Model
 
@@ -60,7 +62,8 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 - **AC-1** Each tracker can be signed in, and the settings screen shows the account name the tracker's viewer endpoint returns.
 - **AC-2** A token the viewer endpoint rejects is not saved, and the screen says it was rejected.
-- **AC-3** Bangumi and Hardcover sign in by pasting a personal access token; AniList signs in through the implicit OAuth grant to the redirect `hako://anilist-auth`, with token paste as the fallback.
+- **AC-3** Each tracker signs in the way it allows: Bangumi through the browser with the OAuth authorization code grant (AC-39), AniList through the implicit OAuth grant to the redirect `hako://anilist-auth`, and Hardcover by pasting a token from its token page (AC-40).
+  Token paste stays as the fallback for Bangumi and AniList.
 - **AC-4** Signing out deletes the token; tokens live in app-private storage excluded from Android backup and never appear in logs.
 
 ### Add and link
@@ -98,3 +101,38 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 - **AC-23** `make validate` exits 0 on a clean checkout.
 - **AC-24** `make e2e` runs the instrumented journey against fake trackers on an API 35 emulator: sign in, add and link, +1 offline, reconnect and drain, pull a remote change and see it fan out.
 - **AC-25** The owner's live check passes on a real device with real accounts ([verification](verification.md#owner-live-check)).
+
+## v0.2 acceptance criteria
+
+### Layout and look
+
+- **AC-26** Each tracker client returns a cover image URL and per-language titles for search results and collection entries: Bangumi's `name` and `name_cn`, AniList's `romaji`, `english` and `native`, Hardcover's title and image.
+- **AC-27** The Bangumi client returns a subject's related subjects, each with its relation.
+- **AC-28** Bottom navigation has Library, Search, Inbox and Me, and Me holds the accounts and the import.
+- **AC-29** Library is a cover grid of the owner's items.
+- **AC-30** Library has status tabs (current, planning, completed, paused, dropped) and a kind filter (anime, manga, book).
+- **AC-31** The detail page shows a large cover, the title as each linked tracker has it, a progress control and each tracker's sync state.
+- **AC-32** The detail page lists the item's related works, each one tap from being added.
+- **AC-33** The library groups one franchise's anime, manga and novel entries together.
+- **AC-34** The search tab searches a tracker and shows cover results; a result opens the item when it is tracked, and the add flow when it is not.
+- **AC-35** The app is edge-to-edge with correct insets, has a light and a dark theme, and uses Material You dynamic color with the icon's palette as the fallback.
+
+### Matching and relations
+
+- **AC-36** On add and on import the best counterpart is pre-selected, one confirm tap links it, and nothing links unconfirmed.
+
+### Sync state
+
+- **AC-37** Sync state is shown per item and overall as synced, pending or failed; a retry runs the item's owed write now.
+- **AC-38** Pull-to-refresh in the Library runs a pull now, as AC-14 does from the app and from WorkManager.
+
+### Sign-in
+
+- **AC-39** Bangumi signs in through the browser with the OAuth authorization code grant to the redirect `hako://bangumi-auth`; the client id and secret come from untracked build properties, and the refresh token is stored so the tokens can be renewed.
+- **AC-40** Hardcover sign-in opens the token page and accepts a paste from the clipboard.
+- **AC-41** Reserved for the sync fix the owner saw; its claim is written when the owner describes the problem on #7.
+
+### Build and run (v0.2)
+
+- **AC-42** `make e2e` runs the journey through the v0.2 navigation with fake trackers.
+- **AC-43** The owner's live check passes on a phone, through the v0.2 screens ([verification](verification.md#owner-live-check)).

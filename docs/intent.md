@@ -45,6 +45,36 @@ Changes made directly on a tracker's website flow back into the app and on to th
 
 - Import of the existing Bangumi collection, so the app starts with the owner's current list.
 
+## v0.2 scope
+
+v0.2 makes the app pleasant to use every day, on top of v0.1's sync engine.
+It comes from the owner's v0.2 issue (#7) and changes how the app looks, navigates and signs in, not what it syncs.
+
+- Shape: bottom navigation with **Library**, **Search**, **Inbox** and **Me**, where Me holds the accounts and the import.
+
+- Library: a cover grid of the owner's items, with status tabs (current, planning, completed, paused, dropped) and a kind filter (anime, manga, book), and pull-to-refresh that runs a pull now.
+
+- Detail page: a large cover, the title as each tracker has it, a progress control, each tracker's sync state, and the item's related works.
+
+- Search: tracker search with cover results; a result opens the item when it is already tracked, and the add flow when it is not.
+
+- Related works: Bangumi's relations (prequels, sequels, adaptations, spin-offs) on the detail page, each one tap from being added.
+
+- Franchise: the Library groups one franchise's anime, manga and novel entries together.
+
+- Matching: on add and on import the best counterpart is pre-selected, one confirm tap links it, and nothing links without that confirmation.
+
+- Sync state: per item and overall (synced, pending, failed), with a retry that runs the item's owed write now.
+
+- Look: edge-to-edge with correct insets, light and dark, Material You dynamic color with the icon's palette as the fallback.
+
+- Sign-in: Bangumi through the browser with OAuth's authorization code grant to the redirect `hako://bangumi-auth`, keeping a refresh token, and token paste as the fallback; Hardcover opens its token page and accepts a paste from the clipboard; AniList's browser sign-in stays as v0.1 has it.
+
+### Read-only display data
+
+Covers, per-language titles and relations are read-only display data read from the trackers.
+hako never writes a cover, a title or a relation back to a tracker: the synced fields stay status and progress, as [v0.1 scope](#v01-scope) says.
+
 ## Not in v0.1
 
 - Scores, notes, comments, start and finish dates, rewatch counts.
@@ -53,6 +83,13 @@ Changes made directly on a tracker's website flow back into the app and on to th
 - Widgets, quick-settings tiles, notifications.
 - Any desktop or iOS target.
 - Detecting activity in other apps: Android gives no access to another app's history, so logging is manual by design.
+
+## Not in v0.2
+
+- Widgets, quick-settings tiles, notifications.
+- Other trackers (MyAnimeList, Kitsu, Trakt).
+- Any desktop or iOS target.
+- Propagating deletions in either direction.
 
 ## Prior art
 
