@@ -435,6 +435,32 @@ class AddPresenterTest {
     }
   }
 
+  /**
+   * AC-34: a prefilled pick skips the first search and lands on the counterpart step the add flow
+   * reaches after a pick — the same step, asked of the same tracker, from the search the owner
+   * already ran on the other tab.
+   */
+  @Test
+  fun aPrefillSkipsTheSearchAndShowsTheCounterpart() = runTest {
+    aniList.searchResults = mapOf("中文标题一" to listOf(Candidate("21", "Title One", "原題一")))
+    val screen =
+      AddScreen(prefill = AddScreen.Prefill(TrackerId.BANGUMI, "1001", Kind.ANIME, "中文标题一"))
+    AddPresenter(FakeNavigator(screen), screen, setup()).test {
+      val state = awaitState { it.counterpart != null }
+
+      assertEquals(Kind.ANIME, state.kind)
+      assertEquals(TrackerId.BANGUMI, state.source)
+      assertEquals("1001", state.picked?.remoteId)
+      assertEquals("中文标题一", state.picked?.title)
+      assertTrue(state.candidates.isEmpty())
+      assertEquals(TrackerId.ANILIST, state.counterpart)
+      assertEquals("Title One", state.suggestions.single().title)
+      assertTrue(bangumi.searches.isEmpty())
+      assertEquals(listOf(TrackerId.ANILIST to "中文标题一"), aniList.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private fun presenter(setup: ItemSetup, itemId: String? = null): AddPresenter {
     val screen = AddScreen(itemId)
     return AddPresenter(FakeNavigator(screen), screen, setup)

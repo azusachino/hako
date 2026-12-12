@@ -14,12 +14,28 @@ import kotlinx.serialization.Serializable
  * result, then confirm or skip the other side's suggestion. With an [itemId] it is that item's
  * links: re-search one, remove one, and set an anime link's episode offset (rule 11: removing a
  * link changes no tracker).
+ *
+ * [prefill] is AC-34's way in: the Search tab hands over the result the owner tapped, so the
+ * journey starts at the counterpart step with that pick already chosen instead of asking for a
+ * search the owner just made. `null` is the plain add journey every existing caller gets.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
-data class AddScreen(val itemId: String? = null) : Screen {
+data class AddScreen(val itemId: String? = null, val prefill: Prefill? = null) : Screen {
   val editing: Boolean
     get() = itemId != null
+
+  /**
+   * AC-34: one search result, as much of it as the add journey needs to start on it. [title] is the
+   * pick's own name, which is the item's title (AC-9), exactly as a pick made inside this flow.
+   */
+  @Serializable
+  data class Prefill(
+    val tracker: TrackerId,
+    val remoteId: String,
+    val kind: Kind,
+    val title: String,
+  )
 
   data class State(
     val kind: Kind,

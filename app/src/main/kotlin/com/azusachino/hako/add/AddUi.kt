@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
@@ -33,9 +35,14 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-5 to AC-8's screen. The result row is where AC-5's two names show; the suggestion block is
- * AC-6's and AC-7's confirm-or-skip; the link block is AC-8's re-search, remove and offset. The app
- * bar carries the title and the back arrow, so the body has neither.
+ * AC-5 to AC-8's screen. The result row is where AC-5's two names show; AC-34's prefill arrives as
+ * the picked row, so the owner sees what the Search tab handed over; the suggestion block is AC-6's
+ * and AC-7's confirm-or-skip; the link block is AC-8's re-search, remove and offset. The app bar
+ * carries the title and the back arrow, so the body has neither.
+ *
+ * The keyboard rises over the content rather than under it: the scrolling body is padded with
+ * `Modifier.imePadding()`, the documented way to keep a text field above the IME in an edge-to-edge
+ * Compose window. Source: <https://developer.android.com/develop/ui/compose/system/insets>.
  */
 @CircuitInject(AddScreen::class, AppScope::class)
 @Inject
@@ -52,6 +59,7 @@ class AddUi : Ui<AddScreen.State> {
           Modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(innerPadding)
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -78,10 +86,15 @@ class AddUi : Ui<AddScreen.State> {
             style = MaterialTheme.typography.bodyMedium,
           )
         }
+        // AC-34: a pick that came with the screen (a Search result) has no first-search rows, so
+        // the row says what is being added; a pick made here already shows among those rows.
+        if (state.picked != null && state.candidates.isEmpty()) {
+          PickedRow(state.picked, state.source)
+        }
         state.candidates.forEach { row ->
           CandidateRow(row) { state.eventSink(AddScreen.Event.Pick(row.remoteId)) }
         }
-        if (state.counterpart != null && state.candidates.isNotEmpty()) {
+        if (state.counterpart != null) {
           HorizontalDivider()
           Text(
             text = "On ${state.counterpart.label()}: confirm the counterpart or skip it.",
@@ -146,6 +159,20 @@ private fun CandidateRow(row: AddScreen.Row, onClick: () -> Unit) {
   }
 }
 
+/** AC-34: the pick a search result handed over, so the owner sees what this journey is adding. */
+@Composable
+private fun PickedRow(row: AddScreen.Row, source: TrackerId) {
+  Column {
+    Text(
+      text = "Adding ${row.title} from ${source.label()}",
+      style = MaterialTheme.typography.titleSmall,
+    )
+    row.alternateTitle?.let { alternate ->
+      Text(text = alternate, style = MaterialTheme.typography.bodySmall)
+    }
+  }
+}
+
 /** AC-8: each link can be re-searched, removed, and an anime one's offset set. */
 @Composable
 private fun LinkBlock(state: AddScreen.State) {
@@ -190,7 +217,7 @@ private fun OffsetField(link: AddScreen.LinkRow, onSet: (Int) -> Unit) {
   )
 }
 
-private fun Kind.label(): String =
+internal fun Kind.label(): String =
   when (this) {
     Kind.ANIME -> "Anime"
     Kind.MANGA -> "Manga"
