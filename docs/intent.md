@@ -50,7 +50,7 @@ Changes made directly on a tracker's website flow back into the app and on to th
 v0.2 makes the app pleasant to use every day, on top of v0.1's sync engine.
 It comes from the owner's v0.2 issue (#7) and changes how the app looks, navigates and signs in, not what it syncs.
 
-- Shape: bottom navigation with **Library**, **Search**, **Inbox** and **Me**, where Me holds the accounts and the import.
+- Shape: bottom navigation with **Library**, **Search**, **Inbox** and **Settings**, where Settings holds the appearance, the library display, the sync schedule, the trackers and the backup.
 
 - Library: a cover grid of the owner's items, with status tabs (current, planning, completed, paused, dropped) and a kind filter (anime, manga, book), and pull-to-refresh that runs a pull now.
 
@@ -66,9 +66,15 @@ It comes from the owner's v0.2 issue (#7) and changes how the app looks, navigat
 
 - Sync state: per item and overall (synced, pending, failed), with a retry that runs the item's owed write now.
 
-- Look: edge-to-edge with correct insets, light and dark, Material You dynamic color with the icon's palette as the fallback.
+- Look: edge-to-edge with correct insets, light and dark, and a theme picked from named color schemes generated from a seed color, with Material You's wallpaper color on Android 12 and later as one choice among them.
 
-- Sign-in: Bangumi through the browser with OAuth's authorization code grant to the redirect `hako://bangumi-auth`, keeping a refresh token, and token paste as the fallback; Hardcover opens its token page and accepts a paste from the clipboard; AniList's browser sign-in stays as v0.1 has it.
+- Settings: a Settings tab with appearance, library display (grid size, default tab, sort order, progress badges), the sync schedule (interval, Wi-Fi only, sync on app open), the tracker list, backup and restore, and about.
+
+- Backup: one file the owner saves and can restore, holding the library, its links, progress, owed writes and settings, and never a token or an account name; an automatic backup can run daily or weekly into a folder the owner picks.
+
+- Sign-in: Bangumi and AniList sign in through the browser only, with no token field: Bangumi with OAuth's authorization code grant to the redirect `hako://bangumi-auth`, keeping a refresh token, AniList with its implicit grant. Hardcover offers personal tokens only, so it keeps its token page and a paste, until its documentation shows an OAuth flow.
+
+- Import: no import button in the Library; the first sign-in to Bangumi or AniList offers to bring in that tracker's titles once, and the import stays reachable from Settings.
 
 ### Read-only display data
 
