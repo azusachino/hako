@@ -10,7 +10,7 @@ So the app must push to several trackers and also pull changes back, without a s
 
 ## Decision
 
-- The app's own log is the source of truth, and each tracker gets copies through a per-link outbox, as in hana and kazumi.
+- The app's own log is the source of truth, and each tracker gets copies through a per-link outbox.
 - Progress merges by maximum and never lowers a tracker, except through an explicit *correct progress* action.
 - Status merges by the later change: the remote entry's update time against the local `statusChangedAt`.
 - A pulled change fans out to the other trackers; a per-link `confirmed` state stops echoes.

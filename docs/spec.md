@@ -35,7 +35,7 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 ### Progress mapping
 
-- Anime: remote progress = local episodes + the link's offset; Bangumi anime progress is written per episode, as hana's `BangumiClient` documents.
+- Anime: remote progress = local episodes + the link's offset; Bangumi anime progress is written per episode, as the watched episode ids on `/v0/users/-/collections/{subject_id}/episodes` of Bangumi's [public API](https://bangumi.github.io/api/), which recomputes the subject's completion.
 - Manga and light novels: chapters, to Bangumi `ep_status` and AniList `progress`.
 - Books: pages, to Hardcover's current read; Bangumi receives status only.
 
