@@ -16,12 +16,21 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
+import com.azusachino.hako.inbox.InboxScreen
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.settings.GridSize
+import com.azusachino.hako.settings.LibraryTab
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.settings.SortOrder
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
+import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -37,13 +46,28 @@ import org.robolectric.RuntimeEnvironment
 /**
  * AC-29, AC-30 and AC-38 from the grid's side: which cards the selected tab shows, what the kind
  * filter and the tab counts say, where a card's cover and title come from, what a long-press and a
- * tap do, and that a pull runs on app start and on pull-to-refresh.
+ * tap do, and that a pull runs on app start and on pull-to-refresh. AC-47 adds the four display
+ * options the grid reads, and AC-48 the stored answer that skips the app-start pull.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomePresenterTest {
   private lateinit var context: Context
   private lateinit var database: HakoDatabase
   private lateinit var scheduler: FakeScheduler
+
+  /**
+   * A [SettingsStore] in memory: the grid's reads, with no DataStore file. A test that writes to it
+   * writes the same way a section does, so a change is the `Flow` emit a restart would replay.
+   */
+  private class FakeStore(initial: Settings = Settings()) : SettingsStore {
+    val state = MutableStateFlow(initial)
+
+    override val settings: Flow<Settings> = state
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+      state.value = transform(state.value)
+    }
+  }
 
   @Before
   fun setUp() {
@@ -291,7 +315,7 @@ class HomePresenterTest {
     val repository = repository()
     add(repository, "a1", "First Title", Status.CURRENT, total = 12)
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository, scheduler).test {
+    HomePresenter(navigator, repository, scheduler, FakeStore()).test {
       awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.OpenItem("a1"))
 
       assertEquals(ItemScreen("a1"), navigator.awaitNextScreen())
@@ -303,7 +327,7 @@ class HomePresenterTest {
   @Test
   fun openAccountsNavigatesToTheAccountsScreen() = runTest {
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository(), scheduler).test {
+    HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
       awaitItem().eventSink(HomeScreen.Event.OpenAccounts)
 
       assertEquals(AccountsScreen, navigator.awaitNextScreen())
@@ -315,7 +339,7 @@ class HomePresenterTest {
   @Test
   fun openAddNavigatesToTheAddScreen() = runTest {
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository(), scheduler).test {
+    HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
       awaitItem().eventSink(HomeScreen.Event.OpenAdd)
 
       assertEquals(AddScreen(), navigator.awaitNextScreen())
@@ -323,20 +347,15 @@ class HomePresenterTest {
     }
   }
 
-  /** AC-19 to AC-21: the app bar's Import, and AC-22's inbox, are both one event away. */
+  /** AC-22: the app bar reaches the inbox, one event away. */
   @Test
-  fun homeOpensTheImportAndTheInbox() = runTest {
+  fun homeOpensTheInbox() = runTest {
     val repository = repository()
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository, scheduler).test {
-      val events = awaitItem().eventSink
+    HomePresenter(navigator, repository, scheduler, FakeStore()).test {
+      awaitItem().eventSink(HomeScreen.Event.OpenInbox)
 
-      events(HomeScreen.Event.OpenImport)
-      navigator.awaitNextScreen()
-
-      events(HomeScreen.Event.OpenInbox)
-      navigator.awaitNextScreen()
-
+      assertEquals(InboxScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -348,6 +367,20 @@ class HomePresenterTest {
       awaitItem()
 
       assertEquals(1, pullsAfter(1))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-48: *sync on app open* off, stored, means the app's opening pull never runs — the trigger
+   * reads the store's answer rather than the composition's copy of it.
+   */
+  @Test
+  fun syncOnOpenOffSkipsTheAppStartPull() = runTest {
+    presenter(repository(), FakeStore(Settings(syncOnOpen = false))).test {
+      awaitItem()
+
+      assertEquals(0, pullsAfter(1))
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -398,7 +431,114 @@ class HomePresenterTest {
     return scheduler.pullsNow
   }
 
-  /** One stored item, optionally already advanced, so each test reads as what it shows. */
+  /** AC-47: the grid opens on the stored tab, not on a build-time default. */
+  @Test
+  fun theGridOpensOnTheStoredTab() = runTest {
+    val repository = repository()
+    add(repository, "d1", "Fourth Title", Status.PLANNING, total = 8)
+
+    presenter(repository, FakeStore(Settings(libraryTab = LibraryTab.PLANNING))).test {
+      val state = awaitState { it.status == Status.PLANNING && it.cards.isNotEmpty() }
+
+      assertEquals(Status.PLANNING, state.status)
+      assertEquals(listOf("Fourth Title"), state.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-47: the grid size the store holds is the grid size the Library draws with. */
+  @Test
+  fun theGridSizeComesFromTheStore() = runTest {
+    presenter(repository(), FakeStore(Settings(gridSize = GridSize.LARGE))).test {
+      assertEquals(GridSize.LARGE, awaitState { it.gridSize == GridSize.LARGE }.gridSize)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-47: progress badges are the store's answer, so turning them off is visible on the state. */
+  @Test
+  fun progressBadgesComeFromTheStore() = runTest {
+    presenter(repository(), FakeStore(Settings(progressBadges = false))).test {
+      assertEquals(false, awaitState { !it.progressBadges }.progressBadges)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-47: *Title* reads A to Z, whatever the library's own order is. */
+  @Test
+  fun sortByTitleOrdersTheCardsAlphabetically() = runTest {
+    val repository = repository()
+    add(repository, "c1", "Gamma", Status.CURRENT, total = 100, progress = 10)
+    add(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 1)
+    add(repository, "b1", "Beta", Status.CURRENT, total = 100, progress = 5)
+
+    presenter(repository, FakeStore(Settings(sortOrder = SortOrder.TITLE))).test {
+      val state = awaitState { it.cards.size == 3 }
+
+      assertEquals(listOf("Alpha", "Beta", "Gamma"), state.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-47: *Last updated* puts the most recently changed item first. */
+  @Test
+  fun sortByLastUpdatedPutsTheMostRecentFirst() = runTest {
+    val repository = repository()
+    add(repository, "a1", "Alpha", Status.CURRENT, total = 10, now = NOW.plusSeconds(1))
+    add(repository, "b1", "Beta", Status.CURRENT, total = 10, now = NOW.plusSeconds(3))
+    add(repository, "c1", "Gamma", Status.CURRENT, total = 10, now = NOW.plusSeconds(2))
+
+    presenter(repository, FakeStore(Settings(sortOrder = SortOrder.LAST_UPDATED))).test {
+      val state = awaitState { it.cards.size == 3 }
+
+      assertEquals(listOf("Beta", "Gamma", "Alpha"), state.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-47: *Progress* puts the furthest along first, tie or no tie. */
+  @Test
+  fun sortByProgressPutsTheFurthestAlongFirst() = runTest {
+    val repository = repository()
+    add(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 30)
+    add(repository, "b1", "Beta", Status.CURRENT, total = 100, progress = 5)
+    add(repository, "c1", "Gamma", Status.CURRENT, total = 100, progress = 10)
+
+    presenter(repository, FakeStore(Settings(sortOrder = SortOrder.PROGRESS))).test {
+      val state = awaitState { it.cards.size == 3 }
+
+      assertEquals(listOf("Alpha", "Gamma", "Beta"), state.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-47: a setting written while the grid is open reaches it, because both read one `Flow` — the
+   * write a section makes is the change a restart would otherwise be needed for.
+   */
+  @Test
+  fun aStoredChangeReachesTheOpenGrid() = runTest {
+    val repository = repository()
+    add(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 5)
+    add(repository, "b1", "Beta", Status.CURRENT, total = 100, progress = 30)
+    val store = FakeStore()
+
+    presenter(repository, store).test {
+      // The default order ties on the same timestamp, so the titles decide: Alpha, then Beta.
+      val before = awaitState { it.cards.size == 2 }
+      assertEquals(listOf("Alpha", "Beta"), before.cards.map { it.title })
+
+      store.update { it.copy(sortOrder = SortOrder.PROGRESS, gridSize = GridSize.COMPACT) }
+
+      val after = awaitState { it.gridSize == GridSize.COMPACT }
+
+      // Both options ride on the state, so the Library redraws from the stored answer.
+      assertEquals(listOf("Beta", "Alpha"), after.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** One stored item, optionally already advanced and stamped, so each test reads as it shows. */
   private suspend fun add(
     repository: HakoRepository,
     id: String,
@@ -408,6 +548,7 @@ class HomePresenterTest {
     progress: Int = 0,
     kind: Kind = Kind.ANIME,
     links: List<Link> = emptyList(),
+    now: Instant = NOW,
   ) {
     repository.addItem(
       itemId = id,
@@ -416,7 +557,7 @@ class HomePresenterTest {
       status = status,
       total = total,
       links = links,
-      now = NOW,
+      now = now,
     )
     if (progress > 0) repository.log(id, progress = progress, exact = false)
     // Only the action under test should owe a drain.
@@ -434,8 +575,10 @@ class HomePresenterTest {
       coverUrl = coverUrl,
     )
 
-  private fun presenter(repository: HakoRepository): HomePresenter =
-    HomePresenter(FakeNavigator(HomeScreen), repository, scheduler)
+  private fun presenter(
+    repository: HakoRepository,
+    store: SettingsStore = FakeStore(),
+  ): HomePresenter = HomePresenter(FakeNavigator(HomeScreen), repository, scheduler, store)
 
   private suspend fun CircuitReceiveTurbine<HomeScreen.State>.awaitState(
     predicate: (HomeScreen.State) -> Boolean,

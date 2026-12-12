@@ -10,8 +10,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * AC-44 and AC-46: the Appearance section opens the screen slice 25 built, and the five sections
- * other slices own keep the shared section route.
+ * AC-44 and AC-46: the Appearance section opens the screen slice 25 built. The other five sections
+ * are checked by their own slices and by [SettingsPresenterTest.everySectionOpensItsOwnScreen].
  */
 @RunWith(RobolectricTestRunner::class)
 class AppearanceRoutingTest {
@@ -22,17 +22,6 @@ class AppearanceRoutingTest {
       awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.APPEARANCE))
 
       assertEquals(AppearanceScreen, navigator.awaitNextScreen())
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  @Test
-  fun theSectionsOtherSlicesOwnKeepTheSharedRoute() = runTest {
-    val navigator = FakeNavigator(SettingsScreen)
-    SettingsPresenter(navigator).test {
-      awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.LIBRARY))
-
-      assertEquals(SettingsSectionScreen(SettingsSection.LIBRARY), navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
