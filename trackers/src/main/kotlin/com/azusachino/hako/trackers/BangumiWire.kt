@@ -7,8 +7,11 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The Bangumi v0 payloads these operations read, named as the OpenAPI document names them
- * (`https://github.com/bangumi/api`, `open-api/v0.yaml`). Only the fields the client needs are
- * declared; the client parses with `ignoreUnknownKeys`, so a new field is not a break.
+ * (`https://github.com/bangumi/api`, `open-api/v0.yaml`, published at
+ * <https://bangumi.github.io/api/>). Only the fields the client needs are declared; the client
+ * parses with `ignoreUnknownKeys`, so a new field is not a break. Every field below is covered by a
+ * query the client sends: the API documents no field selection, so a page is asked for whole and
+ * nothing is requested that this file does not read.
  */
 @Serializable
 internal data class BangumiUser(
@@ -26,9 +29,30 @@ internal data class BangumiPage<T>(
 )
 
 /**
+ * `Images`, the cover sizes a subject carries (`Images` in `open-api/v0.yaml`, all five required:
+ * `large`, `common`, `medium`, `small`, `grid`). The schema types them as strings, and the API
+ * sends an empty one when a subject has no cover, so a blank is read as absent. Source:
+ * <https://bangumi.github.io/api/>.
+ */
+@Serializable
+internal data class BangumiImages(
+  val large: String = "",
+  val common: String = "",
+  val medium: String = "",
+) {
+  /**
+   * The cover AC-26 shows, widest first: `large`, then `common`, then `medium`. A blank comes back
+   * as `null` rather than an empty URL, so a coverless subject reads as having no cover.
+   */
+  val cover: String?
+    get() = listOf(large, common, medium).firstOrNull { it.isNotBlank() }
+}
+
+/**
  * `Subject`, the search result and the detail answer alike. `name` is the original title, `name_cn`
  * the Chinese one; `total_episodes` is the database's chapter count, `eps`/`volumes` the wiki's
- * (the schema says a book's `eps` is its 话数).
+ * (the schema says a book's `eps` is its 话数); `images` carries the covers AC-26 shows. Source:
+ * <https://bangumi.github.io/api/>.
  */
 @Serializable
 internal data class BangumiSubject(
@@ -41,11 +65,15 @@ internal data class BangumiSubject(
   val infobox: List<BangumiInfoboxItem> = emptyList(),
   /** `Subject.platform`: an anime's broadcast form, a book wiki entry's 漫画 / 小说 / 画集. */
   val platform: String = "",
+  /** `Subject.images`, required by the schema; nullable here so a partial answer still parses. */
+  val images: BangumiImages? = null,
 )
 
 /**
  * `SlimSubject`: the subject summary a collection entry embeds. It documents no `platform`, which
- * is why AC-19's manga-or-book rule reads the subject itself (see [Collected]).
+ * is why AC-19's manga-or-book rule reads the subject itself (see [Collected]); it does document
+ * `name`, `name_cn` and `images`, which is where a collection entry's titles and cover come from.
+ * Source: <https://bangumi.github.io/api/>.
  */
 @Serializable
 internal data class BangumiSlimSubject(
@@ -55,6 +83,7 @@ internal data class BangumiSlimSubject(
   @SerialName("name_cn") val nameCn: String = "",
   val eps: Int = 0,
   val volumes: Int = 0,
+  val images: BangumiImages? = null,
 )
 
 /** `WikiV0`: the typed key/value list a subject's wiki page carries, the book ISBN among it. */

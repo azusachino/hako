@@ -5,6 +5,7 @@ import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
@@ -65,8 +66,13 @@ class BangumiTrackerTest {
     assertEquals(
       TrackerResult.Ok(
         listOf(
-          Candidate("1001", "中文标题一", "Original Title One"),
-          Candidate("1002", "Original Title Two", null),
+          Candidate(
+            "1001",
+            "中文标题一",
+            "Original Title One",
+            titles = Titles("Original Title One", "中文标题一"),
+          ),
+          Candidate("1002", "Original Title Two", null, titles = Titles("Original Title Two")),
         ),
       ),
       result,
@@ -104,10 +110,70 @@ class BangumiTrackerTest {
 
     assertEquals(
       TrackerResult.Ok(
-        listOf(Candidate("1001", "中文标题一", "Original Title One", total = 12)),
+        listOf(
+          Candidate(
+            "1001",
+            "中文标题一",
+            "Original Title One",
+            total = 12,
+            titles = Titles("Original Title One", "中文标题一"),
+          ),
+        ),
       ),
       result,
     )
+  }
+
+  /**
+   * AC-26: a search result carries the cover and both names, from the `Subject` fields the client
+   * already reads. The cover is the widest size the subject has: `large`, then `common`, then
+   * `medium` (the `Images` schema in `open-api/v0.yaml`).
+   */
+  @Test
+  fun searchCarriesEachResultsCoverAndTitles() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("search-anime-covers.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "人形电脑天使心") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate(
+            "1001",
+            "中文标题一",
+            "Original Title One",
+            coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+            titles = Titles("Original Title One", "中文标题一"),
+          ),
+          Candidate(
+            "1002",
+            "Original Title Two",
+            null,
+            coverUrl = "https://lain.bgm.tv/pic/cover/c/cc/dd/1002.jpg",
+            titles = Titles("Original Title Two"),
+          ),
+          Candidate(
+            "1003",
+            "中文标题三",
+            "Original Title Three",
+            coverUrl = "https://lain.bgm.tv/pic/cover/m/ee/ff/1003.jpg",
+            titles = Titles("Original Title Three", "中文标题三"),
+          ),
+        ),
+      ),
+      result,
+    )
+  }
+
+  /** AC-26: a result the API sends without `images` still parses, and simply has no cover. */
+  @Test
+  fun searchWithoutImagesCarriesNoCover() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("search-anime.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "人形电脑天使心") }
+
+    val candidates = ok(result)
+    assertEquals(2, candidates.size)
+    candidates.forEach { assertEquals(null, it.coverUrl) }
+    assertEquals(Titles("Original Title One", "中文标题一"), candidates[0].titles)
   }
 
   /** AC-7: a picked book's ISBN and page count come from `getSubjectById`'s infobox. */
@@ -217,6 +283,7 @@ class BangumiTrackerTest {
           updatedAt = Instant.parse("2026-01-01T19:04:05.1234567Z"),
           // `SlimSubject`: the Chinese name, which is what the app shows (AC-5).
           title = "中文动画",
+          titles = Titles("Original Anime", "中文动画"),
         ),
       ),
       result,
@@ -250,6 +317,31 @@ class BangumiTrackerTest {
 
     assertEquals(3, fake.requests.size)
     assertEquals(1, fake.requests.count { it.url == "https://api.bgm.tv/v0/me" })
+  }
+
+  /** AC-26: a collection entry carries the cover and both names its embedded subject holds. */
+  @Test
+  fun readCarriesTheCollectionEntrysCoverAndTitles() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collection-covers.json")),
+      )
+
+    assertEquals(
+      TrackerResult.Ok(
+        RemoteEntry(
+          remoteId = "1001",
+          status = Status.CURRENT,
+          progress = 5,
+          updatedAt = Instant.parse("2026-01-01T19:04:05.1234567Z"),
+          title = "中文动画",
+          coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+          titles = Titles("Original Anime", "中文动画"),
+        ),
+      ),
+      runBlocking { fake.tracker.read(TOKEN, "1001") },
+    )
   }
 
   @Test
@@ -400,6 +492,7 @@ class BangumiTrackerTest {
             12,
             Instant.parse("2026-01-01T00:00:00Z"),
             title = "中文动画",
+            titles = Titles("Original Anime", "中文动画"),
           ),
           RemoteEntry(
             "1002",
@@ -407,6 +500,7 @@ class BangumiTrackerTest {
             0,
             Instant.parse("2025-12-31T00:00:00Z"),
             title = "中文第二",
+            titles = Titles("Original Second", "中文第二"),
           ),
           RemoteEntry(
             "1003",
@@ -414,6 +508,7 @@ class BangumiTrackerTest {
             1,
             Instant.parse("2025-12-30T00:00:00Z"),
             title = "中文第三",
+            titles = Titles("Original Third", "中文第三"),
           ),
         ),
       ),
@@ -431,6 +526,47 @@ class BangumiTrackerTest {
       assertEquals("Bearer $TOKEN", request.authorization)
       assertEquals("hako-android/0.1.0", request.userAgent)
     }
+  }
+
+  /**
+   * AC-26: a collection page whose entries carry no `images` and no names still parses — the
+   * entries come back with no cover and empty titles, rather than being dropped or failing the
+   * read.
+   */
+  @Test
+  fun collectionEntriesWithoutACoverOrNamesStillParse() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collections-without-cover.json")),
+      )
+    val result = runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          RemoteEntry(
+            "1001",
+            Status.COMPLETED,
+            12,
+            Instant.parse("2026-01-01T00:00:00Z"),
+            title = "中文动画",
+            titles = Titles("Original Anime", "中文动画"),
+          ),
+          RemoteEntry(
+            "1002",
+            Status.CURRENT,
+            0,
+            Instant.parse("2026-01-02T00:00:00Z"),
+            title = null,
+            coverUrl = null,
+            titles = Titles(),
+          ),
+        ),
+      ),
+      result,
+    )
+    ok(result).forEach { assertEquals(null, it.coverUrl) }
   }
 
   @Test
@@ -475,6 +611,7 @@ class BangumiTrackerTest {
                 progress = 12,
                 updatedAt = Instant.parse("2026-01-03T00:00:00Z"),
                 title = "葬送的芙莉莲",
+                titles = Titles("Sousou no Frieren", "葬送的芙莉莲"),
               ),
             name = "Sousou no Frieren",
             nameCn = "葬送的芙莉莲",
@@ -488,6 +625,7 @@ class BangumiTrackerTest {
                 progress = 26,
                 updatedAt = Instant.parse("2026-01-04T00:00:00Z"),
                 title = "星际牛仔",
+                titles = Titles("Cowboy Bebop", "星际牛仔"),
               ),
             name = "Cowboy Bebop",
             nameCn = "星际牛仔",
@@ -501,6 +639,7 @@ class BangumiTrackerTest {
                 progress = 30,
                 updatedAt = Instant.parse("2026-01-05T00:00:00Z"),
                 title = "小书痴的下克上",
+                titles = Titles("Honzuki no Gekokujou", "小书痴的下克上"),
               ),
             name = "Honzuki no Gekokujou",
             nameCn = "小书痴的下克上",
@@ -594,4 +733,11 @@ class BangumiTrackerTest {
   }
 
   private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+
+  /** A result the test expects to have succeeded, failing the test rather than casting. */
+  private fun <T> ok(result: TrackerResult<T>): T =
+    when (result) {
+      is TrackerResult.Ok -> result.value
+      is TrackerResult.Failed -> error("expected an answer, got ${result.failure}")
+    }
 }

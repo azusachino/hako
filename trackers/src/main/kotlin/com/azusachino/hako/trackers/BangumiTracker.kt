@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
@@ -75,7 +76,9 @@ class BangumiTracker(
   /**
    * `searchSubjects` (the OpenAPI document marks it experimental): a keyword plus the subject type
    * filter, anime 2 and both book-shaped kinds 1. A candidate's title is the Chinese name and its
-   * alternate the original one, which is what the AniList lookup in AC-6 searches by.
+   * alternate the original one, which is what the AniList lookup in AC-6 searches by. Each result
+   * also carries the cover and both names AC-26 asks for, from the same `Subject` it already reads;
+   * the endpoint documents no field selection, so nothing extra is requested.
    */
   override suspend fun search(
     token: String,
@@ -105,6 +108,8 @@ class BangumiTracker(
           title = title,
           alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
           total = subject.totalOf(kind),
+          coverUrl = subject.images?.cover,
+          titles = titlesOf(subject.name, subject.nameCn),
         )
       }
     }
@@ -326,6 +331,8 @@ class BangumiTracker(
       updatedAt = offsetDate(collection.updatedAt),
       // `SlimSubject` carries both names; the Chinese one is what the app shows (AC-5).
       title = subject?.let { slim -> slim.nameCn.ifBlank { slim.name }.takeIf { it.isNotBlank() } },
+      coverUrl = subject?.images?.cover,
+      titles = titlesOf(subject?.name.orEmpty(), subject?.nameCn.orEmpty()),
     )
   }
 
@@ -496,6 +503,16 @@ class BangumiTracker(
         Kind.MANGA -> eps.takeIf { it > 0 } ?: volumes.takeIf { it > 0 }
         Kind.BOOK -> null
       }
+
+    /**
+     * AC-26's Bangumi titles: `name` is the original one and `name_cn` the localized one, and a
+     * blank — which is what the API sends for a name it does not have — reads as absent.
+     */
+    private fun titlesOf(name: String, nameCn: String): Titles =
+      Titles(
+        original = name.takeIf { it.isNotBlank() },
+        localized = nameCn.takeIf { it.isNotBlank() },
+      )
 
     /**
      * One infobox value as text: the first the wiki lists for the key. A single-valued key such as
