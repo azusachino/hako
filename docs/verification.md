@@ -17,12 +17,12 @@ The local gate is the acceptance; hako has no CI in v0.1.
 
 | Criteria | Evidence |
 | --- | --- |
-| AC-1 to AC-4 | Client tests on `MockEngine` for each viewer endpoint (accepted, rejected); presenter tests for the sign-in screens; a test that the token store is excluded from backup (`dataExtractionRules`) and that the HTTP logger redacts `Authorization` |
+| AC-1 to AC-4 | Client tests on `MockEngine` for each viewer endpoint (accepted, rejected); presenter tests for the sign-in screens; a test that the token store is excluded from backup (`dataExtractionRules`) and that the HTTP logger redacts `Authorization`. Slice 26 removes Bangumi's and AniList's token fields and proves it with a presenter test, leaving Hardcover's paste as AC-40's |
 | AC-5 to AC-8 | Client search tests on recorded JSON fixtures; presenter tests for the add-and-link flow, including skip and re-search |
 | AC-9 to AC-12 | Presenter and Room tests: +1 offline, owed writes per link, completion at total, sync state per link |
 | AC-13, AC-15 to AC-18 | `:core` merge-engine tests, one named test per sync rule, on fake trackers with a controllable clock |
-| AC-14 | WorkManager test (`work-testing`) that the periodic pull is enqueued with a network constraint, plus presenter tests for start and refresh |
-| AC-19 to AC-22 | Import and inbox tests on fake trackers: counts, idempotence, nothing linked without confirmation |
+| AC-14 | WorkManager test (`work-testing`) that the periodic pull is enqueued with a network constraint, plus presenter tests for start and refresh; slice 29 extends it to the interval from the Sync settings and to `off` cancelling the request |
+| AC-19 to AC-22 | Import and inbox tests on fake trackers: counts, idempotence, nothing linked without confirmation; slice 27 adds the entry point and the first-sign-in offer as their own tests |
 | AC-23 | `make validate` exit 0 |
 | AC-24 | `make e2e` exit 0 on an API 35 emulator |
 | AC-25 | The owner's live check below |
@@ -31,28 +31,46 @@ Fixtures are recorded by hand from each API's documentation or from a real respo
 
 ## v0.2 criterion to evidence
 
-The gates and the gate list above do not change; each v0.2 criterion is proved by the *done when* of the slice that builds it, numbered as in the [v0.2 plan](plan.md#v02).
+The gates and the gate list above do not change; each v0.2 criterion is proved by the *done when* of the slice that builds it, numbered as in the [v0.2 plan](plan.md#v02) and the [v0.2 settings plan](plan.md#v02-settings).
 
 | Criteria | Evidence |
 | --- | --- |
 | AC-26 | Slice 2's `make check` for the model's defaults, then `MockEngine` tests on recorded fixtures in slices 3, 4 and 5: `./gradlew :trackers:test --tests '*Bangumi*'`, `./gradlew :trackers:test --tests '*AniList*'`, `./gradlew :trackers:test --tests '*Hardcover*'` |
 | AC-27 | Slice 6's `make check`, with a `MockEngine` test on a recorded subject relation response |
-| AC-28 | Slice 10's `make validate` plus a shell presenter test |
+| AC-28 | Slice 10's `make validate` plus a shell presenter test, and slice 24's shell test for the Settings label |
 | AC-29 | Slice 7's Room and repository tests, slice 11's filter and refresh presenter tests, slice 12's `make validate` |
 | AC-30 | Slice 11's `make check` with the filter presenter tests, and slice 12's `make validate` |
 | AC-31 | Slice 13's `make validate` plus an `ItemPresenter` test |
 | AC-32 | Slice 14's `make validate` plus a related-works presenter test |
 | AC-33 | Slice 22's `make check`: anime, manga and novel entries of one franchise grouped, and no relation means no group |
 | AC-34 | Slice 15's `make validate` plus a search presenter test |
-| AC-35 | Slice 8's `make validate` |
+| AC-35 | Slice 8's `make validate`, then slice 25's `make validate`, which replaces the dynamic-color default with the preset picker |
 | AC-36 | Slice 16's `make check` with a match, a no-match and an ambiguous case |
 | AC-37 | Slice 17's `make check`: the retry ignores backoff, and a 401 stays signed out |
 | AC-38 | Slice 11's refresh presenter test and slice 12's `make validate` |
 | AC-39 | Slice 19's `MockEngine` tests, exchange, refresh and a rejected code, and slice 20's `make validate` with placeholder credentials; the owner confirms a live sign-in |
-| AC-40 | Slice 18's `make check` with a presenter test against a fake clipboard |
+| AC-40 | Slice 18's `make check` with a presenter test against a fake clipboard, and slice 26's presenter test, which keeps Hardcover as the only token field |
 | AC-41 | Nothing yet: slice 21 starts with a repro test that must fail, and the criterion is written when the owner describes the problem. The fix is proved by that test passing and by `make check` |
 | AC-42 | Slice 23's `make e2e` with `ANDROID_SERIAL` naming an API 35 emulator |
 | AC-43 | The owner's live check below, extended by step 6 |
+
+### v0.2 settings criterion to evidence
+
+| Criteria | Evidence |
+| --- | --- |
+| AC-44 | Slice 25's `make validate` plus a Robolectric test that every preset yields a distinct light and a distinct dark scheme, and that Dynamic is offered only on Android 12 and later |
+| AC-45 | Slice 25's test that the mode and Pure black reach the color scheme, that a change reaches the screen without a restart, and that a stored choice is applied on a cold start |
+| AC-46 | Slice 24's `make validate` plus a shell presenter test naming the six sections and the tab's label |
+| AC-47 | Slice 28's `make validate` plus a presenter test per option, each showing the Library read model change and the value after a restart |
+| AC-48 | Slice 29's `make check`: the work-testing test asserts the chosen repeat interval, the unmetered constraint when Wi-Fi only is on, and `off` cancelling the request |
+| AC-49 | Slice 26's presenter test: a logo or an initial, the account name or *Sign in*, and sign out behind a signed-in row |
+| AC-50 | Slice 27's `make check`, with the offer once, its acceptance, its decline and a later sign-in offering nothing |
+| AC-51 | Slice 27's `make validate` plus a Robolectric test that the Library and its empty state carry no import control |
+| AC-52 | Slice 30's `make check`: a round trip, the top-level fields, a newer `version` refused and an older one migrated |
+| AC-53 | Slice 31's test that the create intent carries the document type and file name, and that the written document contains no token, client secret or account name |
+| AC-54 | Slice 31's test that the confirm dialog states the item count and that a refused file leaves the library unchanged; the owner's live check picks a real file |
+| AC-55 | Slice 32's `make check` for the schedule choices, the retention count and the failure reason on the row; the owner's live check picks a real folder |
+| AC-56 | Slice 33's `make validate` plus a presenter test for the version, the license and the source link |
 
 ## Owner live check
 
@@ -64,9 +82,11 @@ Run by the owner on a real device with real accounts, after `make validate` and 
 4. Change the anime's progress on Bangumi's website, pull in the app, and see AniList follow.
 5. Turn on airplane mode, +1, turn it off, and see the owed writes drain.
 6. For v0.2 (AC-43): walk the four tabs, open a detail page, and check that covers, per-tracker titles, the sync state and the retry look right on the phone, in both themes.
+7. For the settings slices (AC-44 to AC-56): pick another preset and turn on Pure black, see the app change without a restart, restart it and see them kept; create a backup file, restore it, and check with a text editor that it holds no token, secret or account name; set a daily auto backup into a folder and see the files appear and the old ones drop off.
 
 ## Not covered by the gates
 
 - Real API acceptance of each write (the live check covers it).
 - Rate limits under real load.
 - OEM background-work restrictions on the owner's devices.
+- What each document provider does with a Storage Access Framework request (Google Drive, a USB stick, a download folder), and restoring a backup onto a second device; the live check covers the owner's usual provider only.
