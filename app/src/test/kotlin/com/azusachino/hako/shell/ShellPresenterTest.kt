@@ -15,8 +15,9 @@ import com.azusachino.hako.data.newTokenStore
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.inbox.InboxScreen
 import com.azusachino.hako.item.ItemScreen
-import com.azusachino.hako.me.MeScreen
 import com.azusachino.hako.search.SearchScreen
+import com.azusachino.hako.settings.SettingsScreen
+import com.azusachino.hako.settings.SettingsSection
 import com.slack.circuit.runtime.screen.CircuitSaver
 import com.slack.circuit.runtime.screen.LocalCircuitSaver
 import com.slack.circuit.test.CircuitReceiveTurbine
@@ -81,8 +82,24 @@ class ShellPresenterTest {
   @Test
   fun everyDestinationHasItsRootScreen() {
     assertEquals(
-      listOf(HomeScreen, SearchScreen, InboxScreen, MeScreen),
+      listOf(HomeScreen, SearchScreen, InboxScreen, SettingsScreen),
       Destination.entries.map { it.screen },
+    )
+  }
+
+  /**
+   * AC-46: the fourth tab reads Settings, and its screen names the six sections the settings slices
+   * fill in — Appearance, Library, Sync, Trackers, Backup and About.
+   */
+  @Test
+  fun theFourthTabIsSettingsAndNamesItsSixSections() {
+    val fourth = Destination.entries[3]
+
+    assertEquals("Settings", fourth.label)
+    assertEquals(SettingsScreen, fourth.screen)
+    assertEquals(
+      listOf("Appearance", "Library", "Sync", "Trackers", "Backup", "About"),
+      SettingsSection.entries.map { it.title },
     )
   }
 
@@ -104,9 +121,9 @@ class ShellPresenterTest {
     val state = awaitItem()
     state.navStack.push(ItemScreen("a1"))
 
-    state.eventSink(ShellScreen.Event.Select(Destination.ME))
-    val onMe = awaitState { it.selected == Destination.ME }
-    onMe.eventSink(ShellScreen.Event.Select(Destination.LIBRARY))
+    state.eventSink(ShellScreen.Event.Select(Destination.SETTINGS))
+    val onSettings = awaitState { it.selected == Destination.SETTINGS }
+    onSettings.eventSink(ShellScreen.Event.Select(Destination.LIBRARY))
 
     val back = awaitState { it.selected == Destination.LIBRARY }
     assertEquals(HomeScreen, back.navStack.rootRecord?.screen)
