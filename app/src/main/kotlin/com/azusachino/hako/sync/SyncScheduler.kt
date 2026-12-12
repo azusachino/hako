@@ -95,8 +95,18 @@ interface SyncScheduler {
   }
 }
 
-/** The real scheduler: unique work named for its job, with a network constraint on each request. */
-class WorkManagerSyncScheduler(private val workManager: WorkManager) : SyncScheduler {
+/**
+ * The real scheduler: unique work named for its job, with a network constraint on each request.
+ *
+ * WorkManager is resolved on first use, not at construction: WorkManager initializes on demand from
+ * the application's configuration, whose worker factory needs the repository that holds this
+ * scheduler, so an eager instance would recurse on launch.
+ */
+class WorkManagerSyncScheduler(workManager: Lazy<WorkManager>) : SyncScheduler {
+  constructor(workManager: WorkManager) : this(lazyOf(workManager))
+
+  private val workManager by workManager
+
   override fun enqueueDrain() = scheduleDrain(null)
 
   override fun enqueueDrain(delay: Duration) = scheduleDrain(delay)
