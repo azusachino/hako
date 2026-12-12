@@ -19,9 +19,10 @@ import dev.zacsweers.metro.AssistedInject
 import kotlinx.coroutines.launch
 
 /**
- * AC-1 to AC-4's presenter. The [Navigator] is Circuit's, taken as an assisted parameter because it
- * exists per screen; Metro's Circuit integration bridges it from `Presenter.Factory.create`.
- * Source: <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection> and
+ * AC-1 to AC-4 and AC-40's presenter. The [Navigator] is Circuit's, taken as an assisted parameter
+ * because it exists per screen; Metro's Circuit integration bridges it from
+ * `Presenter.Factory.create`. Source:
+ * <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection> and
  * <https://slackhq.github.io/circuit/docs/code-gen/#assisted-injection>.
  */
 @AssistedInject
@@ -38,6 +39,9 @@ class AccountsPresenter(
   @Composable
   override fun present(): AccountsScreen.State {
     var accounts by remember { mutableStateOf(emptyList<AccountsScreen.Account>()) }
+    // AC-40: what each row's token field holds, keyed by tracker and kept apart from the rows so a
+    // reload after a sign-in does not wipe what the owner typed.
+    var tokenInputs by remember { mutableStateOf(emptyMap<TrackerId, String>()) }
     var message by remember { mutableStateOf<AccountsScreen.SignInMessage?>(null) }
     val changes by accountSignIn.changes.collectAsState()
     val redirect by accountSignIn.redirectResult.collectAsState()
@@ -58,20 +62,30 @@ class AccountsPresenter(
     }
 
     return AccountsScreen.State(
-      accounts = accounts,
+      accounts =
+        accounts.map { account ->
+          account.copy(
+            tokenInput = tokenInputs[account.tracker].orEmpty(),
+            tokenPageUrl = account.tracker.tokenPageUrl(),
+          )
+        },
       aniListOAuth = aniListOAuth(),
       message = message,
       eventSink = { event ->
         when (event) {
+          is AccountsScreen.Event.EditToken ->
+            tokenInputs = tokenInputs + (event.tracker to event.text)
+          // AC-40: a paste fills the field and stops there; only the Sign in tap calls `viewer`.
+          is AccountsScreen.Event.PasteToken -> {
+            val pasted = event.text.pastedToken()
+            if (pasted.isNotEmpty()) tokenInputs = tokenInputs + (event.tracker to pasted)
+          }
           is AccountsScreen.Event.SignInWithToken ->
             scope.launch {
-              message =
-                when (accountSignIn.signIn(event.tracker, event.token)) {
-                  is SignInResult.SignedIn -> null
-                  SignInResult.Rejected -> AccountsScreen.SignInMessage.Rejected(event.tracker)
-                  SignInResult.Unchecked ->
-                    AccountsScreen.SignInMessage.CouldNotCheck(event.tracker)
-                }
+              val result = accountSignIn.signIn(event.tracker, event.token)
+              message = result.message(event.tracker)
+              // AC-4: a signed-in row keeps no token in memory.
+              if (result is SignInResult.SignedIn) tokenInputs = tokenInputs - event.tracker
             }
           is AccountsScreen.Event.SignOut ->
             scope.launch {
@@ -83,6 +97,17 @@ class AccountsPresenter(
       },
     )
   }
+
+  /**
+   * AC-2: a paste that did not sign in says which of the two ways it failed, and a token the viewer
+   * accepted says nothing.
+   */
+  private fun SignInResult.message(tracker: TrackerId): AccountsScreen.SignInMessage? =
+    when (this) {
+      is SignInResult.SignedIn -> null
+      SignInResult.Rejected -> AccountsScreen.SignInMessage.Rejected(tracker)
+      SignInResult.Unchecked -> AccountsScreen.SignInMessage.CouldNotCheck(tracker)
+    }
 
   private fun aniListOAuth(): AccountsScreen.AniListOAuth {
     val url = accountSignIn.aniListAuthorizeUrl
@@ -98,3 +123,16 @@ class AccountsPresenter(
     )
   }
 }
+
+/** AC-40: only Hardcover has no browser grant of its own, so only it offers a token page. */
+private fun TrackerId.tokenPageUrl(): String? =
+  if (this == TrackerId.HARDCOVER) HARDCOVER_TOKEN_PAGE else null
+
+/**
+ * AC-40: the token page shows the token as `Bearer <token>`, and a clipboard carries whatever the
+ * owner copied, so a paste drops the surrounding whitespace and that prefix before filling the
+ * field. `HardcoverTracker` strips the same prefix, so both a copied and a bare token work.
+ */
+private val BEARER_PREFIX = Regex("^Bearer\\s+", RegexOption.IGNORE_CASE)
+
+private fun String.pastedToken(): String = trim().replace(BEARER_PREFIX, "").trim()

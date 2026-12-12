@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,17 +13,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -32,8 +34,11 @@ import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.launch
 
-/** AC-1 to AC-4's screen: one row per tracker, a token field and a sign-out control. */
+/**
+ * AC-1 to AC-4 and AC-40's screen: one settings row per tracker, with its actions and token field.
+ */
 @CircuitInject(AccountsScreen::class, AppScope::class)
 @Inject
 class AccountsUi : Ui<AccountsScreen.State> {
@@ -52,11 +57,22 @@ class AccountsUi : Ui<AccountsScreen.State> {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        val clipboard = LocalClipboard.current
+        val scope = rememberCoroutineScope()
+        val uriHandler = LocalUriHandler.current
         state.accounts.forEach { account ->
           AccountRow(
             account = account,
             aniListOAuth = state.aniListOAuth.takeIf { account.tracker == TrackerId.ANILIST },
             eventSink = state.eventSink,
+            onOpenTokenPage = { account.tokenPageUrl?.let(uriHandler::openUri) },
+            onPaste = {
+              scope.launch {
+                clipboard.text()?.let { text ->
+                  state.eventSink(AccountsScreen.Event.PasteToken(account.tracker, text))
+                }
+              }
+            },
           )
           HorizontalDivider()
         }
@@ -77,20 +93,40 @@ private fun AccountRow(
   account: AccountsScreen.Account,
   aniListOAuth: AccountsScreen.AniListOAuth?,
   eventSink: (AccountsScreen.Event) -> Unit,
+  onOpenTokenPage: () -> Unit,
+  onPaste: () -> Unit,
 ) {
   val tracker = account.tracker
-  Text(text = tracker.label(), style = MaterialTheme.typography.titleMedium)
-  Text(
-    text = account.name ?: "Not signed in",
-    style = MaterialTheme.typography.bodyMedium,
+  ListItem(
+    headlineContent = {
+      Text(text = tracker.label(), style = MaterialTheme.typography.titleMedium)
+    },
+    supportingContent = {
+      Column {
+        Text(text = account.name ?: "Not signed in", style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          // AC-40: Hardcover has no browser grant of its own, so it offers the page to copy from.
+          if (account.tokenPageUrl != null) {
+            TextButton(onClick = onOpenTokenPage) { Text("Get a token") }
+          }
+          TextButton(onClick = onPaste) { Text("Paste") }
+        }
+      }
+    },
+    trailingContent =
+      if (account.signedIn) {
+        {
+          TextButton(onClick = { eventSink(AccountsScreen.Event.SignOut(tracker)) }) {
+            Text("Sign out")
+          }
+        }
+      } else {
+        null
+      },
   )
-  if (account.signedIn) {
-    TextButton(onClick = { eventSink(AccountsScreen.Event.SignOut(tracker)) }) { Text("Sign out") }
-  }
-  var token by remember(tracker) { mutableStateOf("") }
   OutlinedTextField(
-    value = token,
-    onValueChange = { token = it },
+    value = account.tokenInput,
+    onValueChange = { eventSink(AccountsScreen.Event.EditToken(tracker, it)) },
     modifier = Modifier.fillMaxWidth(),
     label = { Text("Personal access token") },
     singleLine = true,
@@ -98,8 +134,8 @@ private fun AccountRow(
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
   )
   Button(
-    onClick = { eventSink(AccountsScreen.Event.SignInWithToken(tracker, token)) },
-    enabled = token.isNotBlank(),
+    onClick = { eventSink(AccountsScreen.Event.SignInWithToken(tracker, account.tokenInput)) },
+    enabled = account.tokenInput.isNotBlank(),
   ) {
     Text("Sign in")
   }
@@ -126,6 +162,18 @@ private fun AniListOAuthButton(oauth: AccountsScreen.AniListOAuth) {
   oauth.explanation?.let { explanation ->
     Text(text = explanation, style = MaterialTheme.typography.bodySmall)
   }
+}
+
+/**
+ * AC-40: the clipboard's text, read with the Compose clipboard API the pinned BOM carries: a
+ * [Clipboard] answers a `ClipEntry` whose `ClipData` holds the copied item. Sources:
+ * <https://developer.android.com/develop/ui/compose/touch-input/copy-and-paste> and
+ * <https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/Clipboard>.
+ */
+private suspend fun Clipboard.text(): String? {
+  val clip = getClipEntry()?.clipData ?: return null
+  if (clip.itemCount == 0) return null
+  return clip.getItemAt(0).text?.toString()
 }
 
 private fun TrackerId.label(): String =

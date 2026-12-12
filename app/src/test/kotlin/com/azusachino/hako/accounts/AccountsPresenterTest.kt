@@ -235,6 +235,107 @@ class AccountsPresenterTest {
       }
   }
 
+  /**
+   * AC-40: a paste fills the row's field with the token the page shows, without its whitespace and
+   * `Bearer ` prefix, and stops there — nothing is saved and `viewer` is never asked.
+   */
+  @Test
+  fun pasteFillsTheFieldWithTheTrimmedTokenAndDoesNotSignIn() = runTest {
+    val tracker =
+      FakeTracker(TrackerId.HARDCOVER, viewerResult = TrackerResult.Ok(Viewer("hardcover-owner")))
+    val tokens = tokenStore()
+
+    presenter(listOf(tracker), tokens).test {
+      // The first state is the empty one the screen starts from; wait for the rows.
+      val signedOut = awaitState { state -> state.accounts.isNotEmpty() }
+
+      signedOut.eventSink(
+        AccountsScreen.Event.PasteToken(
+          TrackerId.HARDCOVER,
+          FakeClipboard("  Bearer hc-token\n").read(),
+        ),
+      )
+
+      val state = awaitState { it.accounts.any { account -> account.tokenInput == "hc-token" } }
+
+      val hardcover = state.accounts.first { it.tracker == TrackerId.HARDCOVER }
+      assertEquals("hc-token", hardcover.tokenInput)
+      assertFalse(hardcover.signedIn)
+      assertTrue(tracker.calls.isEmpty())
+      assertNull(tokens.token(TrackerId.HARDCOVER))
+      assertNull(state.message)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-40: a bare token pastes as it is, and the field's own text signs in only when tapped. */
+  @Test
+  fun pasteKeepsABareTokenAndSignsInOnlyOnTheTap() = runTest {
+    val tracker = FakeTracker(TrackerId.BANGUMI, viewerResult = TrackerResult.Ok(Viewer("owner")))
+    val tokens = tokenStore()
+
+    presenter(listOf(tracker), tokens).test {
+      // The first state is the empty one the screen starts from; wait for the rows.
+      val signedOut = awaitState { state -> state.accounts.isNotEmpty() }
+
+      signedOut.eventSink(
+        AccountsScreen.Event.PasteToken(TrackerId.BANGUMI, FakeClipboard("bgm-token ").read()),
+      )
+
+      val pasted = awaitState { it.accounts.any { account -> account.tokenInput == "bgm-token" } }
+      assertNull(tokens.token(TrackerId.BANGUMI))
+      assertTrue(tracker.calls.isEmpty())
+
+      // AC-2: the tap is what asks `viewer`, and the field is cleared once the token is stored.
+      pasted.eventSink(AccountsScreen.Event.SignInWithToken(TrackerId.BANGUMI, "bgm-token"))
+
+      val signedIn = awaitSignedIn(TrackerId.BANGUMI)
+      assertEquals("bgm-token", tokens.token(TrackerId.BANGUMI))
+      assertTrue(signedIn.accounts.first { it.tracker == TrackerId.BANGUMI }.tokenInput.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-40: a blank clipboard leaves the field alone instead of wiping what was typed. */
+  @Test
+  fun pasteFromABlankClipboardChangesNothing() = runTest {
+    presenter(emptyList(), tokenStore()).test {
+      // The first state is the empty one the screen starts from; wait for the rows.
+      val state = awaitState { state -> state.accounts.isNotEmpty() }
+
+      state.eventSink(AccountsScreen.Event.EditToken(TrackerId.ANILIST, "typed-token"))
+      val typed = awaitState { it.accounts.any { account -> account.tokenInput == "typed-token" } }
+
+      typed.eventSink(
+        AccountsScreen.Event.PasteToken(TrackerId.ANILIST, FakeClipboard("   ").read()),
+      )
+
+      // Nothing changed, so nothing was emitted: the typed token is still in the field.
+      expectNoEvents()
+      assertEquals(
+        "typed-token",
+        typed.accounts.first { account -> account.tracker == TrackerId.ANILIST }.tokenInput,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-40: only Hardcover's row carries the token page to open. */
+  @Test
+  fun onlyTheHardcoverRowCarriesTheTokenPage() = runTest {
+    presenter(emptyList(), tokenStore()).test {
+      val state = awaitState { it.accounts.size == TrackerId.entries.size }
+
+      assertEquals(
+        "https://hardcover.app/account/api",
+        state.accounts.first { it.tracker == TrackerId.HARDCOVER }.tokenPageUrl,
+      )
+      assertNull(state.accounts.first { it.tracker == TrackerId.BANGUMI }.tokenPageUrl)
+      assertNull(state.accounts.first { it.tracker == TrackerId.ANILIST }.tokenPageUrl)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private fun accountSignIn(trackers: List<FakeTracker>, tokens: TokenStore): AccountSignIn {
     val byId = trackers.associateBy { it.id }
     val repository = newRepository(database, FakeScheduler(), byId, tokens)
@@ -316,4 +417,12 @@ class AccountsPresenterTest {
     }
     throw AssertionError("No emitted state matched after 10 items")
   }
+}
+
+/**
+ * AC-40: the fake clipboard source. The screen reads the device clipboard with Compose's API and
+ * hands the text to the presenter, so a test fakes the source rather than the platform.
+ */
+private class FakeClipboard(private val text: String) {
+  fun read(): String = text
 }
