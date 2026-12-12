@@ -1,0 +1,597 @@
+package com.azusachino.hako.trackers
+
+import com.azusachino.hako.core.model.Candidate
+import com.azusachino.hako.core.model.CandidateFacts
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.TrackerFailure
+import com.azusachino.hako.core.model.TrackerResult
+import com.azusachino.hako.core.model.Viewer
+import io.ktor.http.HttpStatusCode
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Every operation against Bangumi v0, on a `MockEngine`: the request it sends and the result it
+ * maps back. The expected requests are written from the OpenAPI document
+ * (`https://github.com/bangumi/api`, `open-api/v0.yaml`), not recorded from a real account.
+ */
+class BangumiTrackerTest {
+  @Test
+  fun viewerAsksForTheAccountBehindTheToken() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("me.json")))
+    val result = runBlocking { fake.tracker.viewer(TOKEN) }
+
+    assertEquals(TrackerResult.Ok(Viewer("测试用户")), result)
+    val request = fake.requests.single()
+    assertEquals("GET", request.method)
+    assertEquals("https://api.bgm.tv/v0/me", request.url)
+    assertEquals("Bearer $TOKEN", request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertEquals("", request.body)
+  }
+
+  @Test
+  fun viewerFallsBackToTheUsernameWhenTheNicknameIsBlank() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("me-no-nickname.json")))
+    val result = runBlocking { fake.tracker.viewer(TOKEN) }
+
+    assertEquals(TrackerResult.Ok(Viewer("test-user")), result)
+  }
+
+  @Test
+  fun viewerMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.viewer(TOKEN) },
+      )
+    }
+  }
+
+  @Test
+  fun searchAsksForAnimeSubjectsAndCarriesBothNames() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("search-anime.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "人形电脑天使心") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate("1001", "中文标题一", "Original Title One"),
+          Candidate("1002", "Original Title Two", null),
+        ),
+      ),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals("POST", request.method)
+    assertEquals("https://api.bgm.tv/v0/search/subjects?limit=20", request.url)
+    assertEquals("Bearer $TOKEN", request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertTrue(request.isJson)
+    assertEquals(
+      json("""{"keyword": "人形电脑天使心", "sort": "match", "filter": {"type": [2]}}"""),
+      json(request.body),
+    )
+  }
+
+  @Test
+  fun searchOfAMangaOrABookAsksForBookSubjects() {
+    listOf(Kind.MANGA, Kind.BOOK).forEach { kind ->
+      val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("search-books.json")))
+      runBlocking { fake.tracker.search(TOKEN, kind, "轻小说") }
+
+      assertEquals(
+        json("""{"keyword": "轻小说", "sort": "match", "filter": {"type": [1]}}"""),
+        json(fake.requests.single().body),
+      )
+    }
+  }
+
+  /** The brief's candidate data: an anime's episode count is the item's `total` when known. */
+  @Test
+  fun searchCarriesAnAnimesEpisodeCount() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("search-anime-episodes.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "人形电脑天使心") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(Candidate("1001", "中文标题一", "Original Title One", total = 12)),
+      ),
+      result,
+    )
+  }
+
+  /** AC-7: a picked book's ISBN and page count come from `getSubjectById`'s infobox. */
+  @Test
+  fun factsReadABooksIsbnAndPagesFromTheInfobox() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book.json")))
+    val result = runBlocking { fake.tracker.facts(TOKEN, "3001") }
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 320, isbn = "9784041000000")),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals("GET", request.method)
+    assertEquals("https://api.bgm.tv/v0/subjects/3001", request.url)
+    assertEquals("Bearer $TOKEN", request.authorization)
+    assertEquals("", request.body)
+  }
+
+  /**
+   * `WikiV0` allows a list of `{k, v}` values, and a book can carry one per edition. The ISBN is
+   * taken per value, so the first valid one names the counterpart search; joining the list first
+   * would concatenate both numbers into a query no edition has (AC-7).
+   */
+  @Test
+  fun factsTakeTheFirstValidIsbnFromAnInfoboxList() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book-isbn-list.json")))
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 288, isbn = "9784041000000")),
+      runBlocking { fake.tracker.facts(TOKEN, "3003") },
+    )
+  }
+
+  /** An infobox value that is not an ISBN is skipped, and the next value is still read. */
+  @Test
+  fun factsSkipAnInfoboxValueThatIsNotAnIsbn() {
+    val fake =
+      FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book-isbn-unvalid-first.json")))
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 264, isbn = "9784041000024")),
+      runBlocking { fake.tracker.facts(TOKEN, "3005") },
+    )
+  }
+
+  /** Bangumi's wiki writes an ISBN with hyphens, and the search takes the bare number. */
+  @Test
+  fun factsReadAHyphenatedIsbn13() {
+    val fake =
+      FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book-isbn-hyphenated.json")))
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 256, isbn = "9784041000000")),
+      runBlocking { fake.tracker.facts(TOKEN, "3004") },
+    )
+  }
+
+  /** An ISBN-10's check digit may be `X`, which is kept as the ISBN's own last character. */
+  @Test
+  fun factsReadAnIsbn10EndingInX() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book-isbn-10-x.json")))
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 240, isbn = "404100001X")),
+      runBlocking { fake.tracker.facts(TOKEN, "3006") },
+    )
+  }
+
+  /** A book whose infobox has no ISBN still names its pages; the second side goes by title. */
+  @Test
+  fun factsWithoutAnIsbnCarryThePageCount() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book-no-isbn.json")))
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 244, isbn = null)),
+      runBlocking { fake.tracker.facts(TOKEN, "3002") },
+    )
+  }
+
+  @Test
+  fun searchMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "query") },
+      )
+    }
+  }
+
+  @Test
+  fun readAsksTheCollectionByTheViewersName() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collection-anime.json")),
+      )
+    val result = runBlocking { fake.tracker.read(TOKEN, "1001") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        RemoteEntry(
+          remoteId = "1001",
+          status = Status.CURRENT,
+          progress = 5,
+          updatedAt = Instant.parse("2026-01-01T19:04:05.1234567Z"),
+          // `SlimSubject`: the Chinese name, which is what the app shows (AC-5).
+          title = "中文动画",
+        ),
+      ),
+      result,
+    )
+    assertEquals(
+      listOf(
+        "https://api.bgm.tv/v0/me",
+        "https://api.bgm.tv/v0/users/test-user/collections/1001",
+      ),
+      fake.requests.map { it.url },
+    )
+    fake.requests.forEach { request ->
+      assertEquals("GET", request.method)
+      assertEquals("Bearer $TOKEN", request.authorization)
+      assertEquals("hako-android/0.1.0", request.userAgent)
+    }
+  }
+
+  @Test
+  fun readAsksTheViewerOncePerToken() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collection-anime.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collection-anime.json")),
+      )
+    runBlocking {
+      fake.tracker.read(TOKEN, "1001")
+      fake.tracker.read(TOKEN, "1001")
+    }
+
+    assertEquals(3, fake.requests.size)
+    assertEquals(1, fake.requests.count { it.url == "https://api.bgm.tv/v0/me" })
+  }
+
+  @Test
+  fun readTreatsAnUncollectedSubjectAsMissing() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.NotFound),
+      )
+
+    assertEquals(TrackerResult.Ok(null), runBlocking { fake.tracker.read(TOKEN, "1001") })
+  }
+
+  @Test
+  fun readTreatsAnUnknownCollectionTypeAsRetryable() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collection-unknown-type.json")),
+      )
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Transient),
+      runBlocking { fake.tracker.read(TOKEN, "1001") },
+    )
+  }
+
+  @Test
+  fun readMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("me.json")), reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.read(TOKEN, "1001") },
+      )
+    }
+  }
+
+  @Test
+  fun writeSendsOnlyTheStatusItWasGiven() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.NoContent))
+    val result = runBlocking { fake.tracker.write(TOKEN, "1001", Kind.ANIME, Status.PAUSED, null) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    val request = fake.requests.single()
+    assertEquals("POST", request.method)
+    assertEquals("https://api.bgm.tv/v0/users/-/collections/1001", request.url)
+    assertEquals("Bearer $TOKEN", request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertTrue(request.isJson)
+    assertEquals(json("""{"type": 4}"""), json(request.body))
+  }
+
+  @Test
+  fun writeMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.write(TOKEN, "1001", Kind.ANIME, Status.CURRENT, null) },
+      )
+      assertEquals(1, fake.requests.size)
+    }
+  }
+
+  @Test
+  fun writeMarksTheFirstMainEpisodesWatchedInOnePatch() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.NoContent),
+        Reply.Http(HttpStatusCode.OK, fixture("episodes.json")),
+        Reply.Http(HttpStatusCode.NoContent),
+      )
+    val result = runBlocking { fake.tracker.write(TOKEN, "1001", Kind.ANIME, Status.CURRENT, 3) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    assertEquals(3, fake.requests.size)
+    assertEquals(
+      listOf(
+        "POST https://api.bgm.tv/v0/users/-/collections/1001",
+        "GET https://api.bgm.tv/v0/users/-/collections/1001/episodes" +
+          "?episode_type=0&limit=1000&offset=0",
+        "PATCH https://api.bgm.tv/v0/users/-/collections/1001/episodes",
+      ),
+      fake.requests.map { "${it.method} ${it.url}" },
+    )
+    assertEquals(json("""{"type": 3}"""), json(fake.requests[0].body))
+    // Episode 4102 (sort 2) is already watched, so the batch skips it and covers the first 3 by
+    // sort.
+    assertEquals(
+      json("""{"episode_id": [4101, 4103], "type": 2}"""),
+      json(fake.requests[2].body),
+    )
+  }
+
+  @Test
+  fun writeNeverUnWatchesAnEpisode() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("episodes-all-watched.json")))
+    val result = runBlocking { fake.tracker.write(TOKEN, "1001", Kind.ANIME, null, 1) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    assertEquals(listOf("GET"), fake.requests.map { it.method })
+  }
+
+  /** The engine says the item is a manga, so its chapters go to `ep_status` with no lookup. */
+  @Test
+  fun writeSendsAMangasProgressAsTheCollectionEpisodeStatus() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.NoContent))
+
+    val result = runBlocking { fake.tracker.write(TOKEN, "2001", Kind.MANGA, Status.CURRENT, 7) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    val request = fake.requests.single()
+    assertEquals("POST", request.method)
+    assertEquals("https://api.bgm.tv/v0/users/-/collections/2001", request.url)
+    assertEquals(json("""{"type": 3, "ep_status": 7}"""), json(request.body))
+  }
+
+  @Test
+  fun writeRefusesAProgressForABookWithoutSendingARequest() {
+    val fake = FakeBangumi()
+
+    val thrown =
+      assertThrows(IllegalArgumentException::class.java) {
+        runBlocking { fake.tracker.write(TOKEN, "3001", Kind.BOOK, null, 5) }
+      }
+
+    assertTrue(thrown.message.orEmpty().contains("book's status only"))
+    assertTrue(fake.requests.isEmpty())
+  }
+
+  @Test
+  fun collectionPagesThroughEveryEntry() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collections-page-1.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collections-page-2.json")),
+      )
+    val result = runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          RemoteEntry(
+            "1001",
+            Status.COMPLETED,
+            12,
+            Instant.parse("2026-01-01T00:00:00Z"),
+            title = "中文动画",
+          ),
+          RemoteEntry(
+            "1002",
+            Status.PLANNING,
+            0,
+            Instant.parse("2025-12-31T00:00:00Z"),
+            title = "中文第二",
+          ),
+          RemoteEntry(
+            "1003",
+            Status.DROPPED,
+            1,
+            Instant.parse("2025-12-30T00:00:00Z"),
+            title = "中文第三",
+          ),
+        ),
+      ),
+      result,
+    )
+    assertEquals(
+      listOf(
+        "GET https://api.bgm.tv/v0/me",
+        "GET https://api.bgm.tv/v0/users/test-user/collections?subject_type=2&limit=50&offset=0",
+        "GET https://api.bgm.tv/v0/users/test-user/collections?subject_type=2&limit=50&offset=2",
+      ),
+      fake.requests.map { "${it.method} ${it.url}" },
+    )
+    fake.requests.forEach { request ->
+      assertEquals("Bearer $TOKEN", request.authorization)
+      assertEquals("hako-android/0.1.0", request.userAgent)
+    }
+  }
+
+  @Test
+  fun collectionOfAMangaOrABookAsksForBookSubjects() {
+    listOf(Kind.MANGA, Kind.BOOK).forEach { kind ->
+      val fake =
+        FakeBangumi(
+          Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+          Reply.Http(HttpStatusCode.OK, fixture("collections-book.json")),
+        )
+      runBlocking { fake.tracker.collection(TOKEN, kind) }
+
+      assertEquals(
+        "https://api.bgm.tv/v0/users/test-user/collections?subject_type=1&limit=50&offset=0",
+        fake.requests.last().url,
+      )
+    }
+  }
+
+  /**
+   * AC-19: the import reads both wiki types, keeps every entry's two names, and takes its state as
+   * the collection page reports it. The anime page is asked first, the book wiki second.
+   */
+  @Test
+  fun collectedReadsBothWikiTypesWithTheirNames() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collections-import-anime.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collections-import-book.json")),
+      )
+    val result = runBlocking { fake.tracker.collected(TOKEN) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Collected(
+            entry =
+              RemoteEntry(
+                remoteId = "5001",
+                status = Status.CURRENT,
+                progress = 12,
+                updatedAt = Instant.parse("2026-01-03T00:00:00Z"),
+                title = "葬送的芙莉莲",
+              ),
+            name = "Sousou no Frieren",
+            nameCn = "葬送的芙莉莲",
+            subjectType = 2,
+          ),
+          Collected(
+            entry =
+              RemoteEntry(
+                remoteId = "5002",
+                status = Status.COMPLETED,
+                progress = 26,
+                updatedAt = Instant.parse("2026-01-04T00:00:00Z"),
+                title = "星际牛仔",
+              ),
+            name = "Cowboy Bebop",
+            nameCn = "星际牛仔",
+            subjectType = 2,
+          ),
+          Collected(
+            entry =
+              RemoteEntry(
+                remoteId = "6001",
+                status = Status.CURRENT,
+                progress = 30,
+                updatedAt = Instant.parse("2026-01-05T00:00:00Z"),
+                title = "小书痴的下克上",
+              ),
+            name = "Honzuki no Gekokujou",
+            nameCn = "小书痴的下克上",
+            subjectType = 1,
+          ),
+        ),
+      ),
+      result,
+    )
+    assertEquals(
+      listOf(
+        "https://api.bgm.tv/v0/me",
+        "https://api.bgm.tv/v0/users/test-user/collections?subject_type=2&limit=50&offset=0",
+        "https://api.bgm.tv/v0/users/test-user/collections?subject_type=1&limit=50&offset=0",
+      ),
+      fake.requests.map { it.url },
+    )
+  }
+
+  /** AC-20: an entry's search name is the original one, so AniList is asked the name it holds. */
+  @Test
+  fun collectedSearchNamePrefersTheOriginal() {
+    val named =
+      Collected(
+        entry = RemoteEntry("6001", Status.PLANNING, 0, Instant.parse("2026-01-05T00:00:00Z")),
+        name = "Honzuki no Gekokujou",
+        nameCn = "小书痴的下克上",
+        subjectType = 1,
+      )
+    assertEquals("Honzuki no Gekokujou", named.searchName)
+    assertEquals(
+      "小书痴的下克上",
+      named.copy(name = "").searchName,
+    )
+  }
+
+  /**
+   * AC-19: an entry the collection page sends without a name is retried, never imported nameless.
+   */
+  @Test
+  fun collectedTreatsANamelessEntryAsRetryable() {
+    val page =
+      """
+      {"total": 1, "limit": 50, "offset": 0, "data": [{"subject_id": 7001, "subject_type": 2,
+        "type": 3, "ep_status": 0, "updated_at": "2026-01-06T00:00:00Z"}]}
+      """
+        .trimIndent()
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, page),
+      )
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Transient),
+      runBlocking { fake.tracker.collected(TOKEN) },
+    )
+  }
+
+  /** AC-19: the platform the manga-or-book rule reads comes from the subject itself. */
+  @Test
+  fun platformReadsTheSubjectsPlatform() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book.json")))
+
+    assertEquals(
+      TrackerResult.Ok("小说"),
+      runBlocking { fake.tracker.platform(TOKEN, "3001") },
+    )
+    assertEquals("https://api.bgm.tv/v0/subjects/3001", fake.requests.single().url)
+  }
+
+  /** AC-19: a book-wiki entry is a manga only when its platform says so; nothing is all-book. */
+  @Test
+  fun kindOfSplitsMangaFromEveryOtherBookPlatform() {
+    assertEquals(Kind.MANGA, BangumiKinds.kindOf("漫画"))
+    assertEquals(Kind.BOOK, BangumiKinds.kindOf("小说"))
+    assertEquals(Kind.BOOK, BangumiKinds.kindOf("书籍"))
+    assertEquals(Kind.BOOK, BangumiKinds.kindOf("画集"))
+    assertEquals(Kind.BOOK, BangumiKinds.kindOf(""))
+  }
+
+  @Test
+  fun collectionMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("me.json")), reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) },
+      )
+    }
+  }
+
+  private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+}

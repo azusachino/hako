@@ -1,0 +1,27 @@
+{
+  "total": 4,
+  "limit": 1000,
+  "offset": 0,
+  "data": [
+    {
+      "episode": { "id": 4103, "type": 0, "name": "3", "name_cn": "", "sort": 3.0 },
+      "type": 0,
+      "updated_at": 0
+    },
+    {
+      "episode": { "id": 4101, "type": 0, "name": "1", "name_cn": "", "sort": 1.0 },
+      "type": 0,
+      "updated_at": 0
+    },
+    {
+      "episode": { "id": 4102, "type": 0, "name": "2", "name_cn": "", "sort": 2.0 },
+      "type": 2,
+      "updated_at": 1700000000
+    },
+    {
+      "episode": { "id": 4104, "type": 0, "name": "4", "name_cn": "", "sort": 4.0 },
+      "type": 0,
+      "updated_at": 0
+    }
+  ]
+}

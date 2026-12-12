@@ -1,0 +1,561 @@
+package com.azusachino.hako.trackers
+
+import com.azusachino.hako.core.mapping.BangumiCollectionType
+import com.azusachino.hako.core.mapping.StatusMapping
+import com.azusachino.hako.core.model.Candidate
+import com.azusachino.hako.core.model.CandidateFacts
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerFailure
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
+import com.azusachino.hako.core.model.Viewer
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
+import io.ktor.http.isSuccess
+import java.io.IOException
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+/**
+ * Bangumi, through its v0 API. Source: <https://bangumi.github.io/api/>, OpenAPI `open-api/v0.yaml`
+ * in <https://github.com/bangumi/api>; each endpoint is named where it is used.
+ *
+ * The client is stateless except for one cache the API forces: collection reads address the user by
+ * name, so a token's username is remembered after `GET /v0/me`.
+ */
+class BangumiTracker(
+  engine: HttpClientEngine,
+  private val appVersion: String = HakoClient.VERSION,
+) : Tracker {
+  override val id: TrackerId = TrackerId.BANGUMI
+
+  private val http = HttpClient(engine) { expectSuccess = false }
+  private val json = Json { ignoreUnknownKeys = true }
+
+  private val usernames = ConcurrentHashMap<String, String>()
+
+  /**
+   * `getMyself`. The name the account shows is its nickname, falling back to the username; the
+   * viewer endpoint is also how a pasted token is checked, so it answers 401 for a bad one.
+   */
+  override suspend fun viewer(token: String): TrackerResult<Viewer> =
+    call(token, HttpMethod.Get, "/v0/me") { body ->
+      val me = json.decodeFromString<BangumiUser>(body)
+      val name = me.nickname.ifBlank { me.username }
+      if (name.isBlank()) malformed("Bangumi returned a user with no name")
+      if (me.username.isNotBlank()) usernames[token] = me.username
+      Viewer(name)
+    }
+
+  /**
+   * `searchSubjects` (the OpenAPI document marks it experimental): a keyword plus the subject type
+   * filter, anime 2 and both book-shaped kinds 1. A candidate's title is the Chinese name and its
+   * alternate the original one, which is what the AniList lookup in AC-6 searches by.
+   */
+  override suspend fun search(
+    token: String,
+    kind: Kind,
+    query: String,
+  ): TrackerResult<List<Candidate>> =
+    call(
+      token,
+      HttpMethod.Post,
+      "/v0/search/subjects?limit=$SEARCH_LIMIT",
+      buildJsonObject {
+        put("keyword", query)
+        put("sort", "match")
+        put(
+          "filter",
+          buildJsonObject { put("type", buildJsonArray { add(JsonPrimitive(subjectType(kind))) }) },
+        )
+      }
+        .toString(),
+    ) { body ->
+      val page = json.decodeFromString<BangumiPage<BangumiSubject>>(body)
+      page.data.map { subject ->
+        val title = subject.nameCn.ifBlank { subject.name }
+        if (title.isBlank()) malformed("Bangumi returned a subject with no name")
+        Candidate(
+          remoteId = subject.id.toString(),
+          title = title,
+          alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
+          total = subject.totalOf(kind),
+        )
+      }
+    }
+
+  /**
+   * `getSubjectById`, which AC-7 reads for a picked book's ISBN and page count. Both live in the
+   * subject's infobox (`WikiV0`): its `ISBN` key and its `页数` key. A subject with neither is not an
+   * error, it is a book whose second side can only be searched by title.
+   */
+  override suspend fun facts(token: String, remoteId: String): TrackerResult<CandidateFacts> =
+    call(token, HttpMethod.Get, "/v0/subjects/${remoteId.encodeURLPathPart()}") { body ->
+      val subject = json.decodeFromString<BangumiSubject>(body)
+      CandidateFacts(
+        total = subject.infoValue(PAGES).toIntOrNull()?.takeIf { it > 0 },
+        isbn = subject.infoValues(ISBN).firstNotNullOfOrNull(::isbnOf),
+      )
+    }
+
+  /**
+   * `getUserCollection`, which answers 404 when the entry is not collected (or is private), the
+   * case rule 11 renders as *missing*. Progress is `ep_status` and the update time `updated_at` (an
+   * offset date-time, so it is turned into the same [Instant] the device clock reads).
+   */
+  override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
+    val username =
+      when (val cached = username(token)) {
+        is TrackerResult.Failed -> return cached
+        is TrackerResult.Ok -> cached.value
+      }
+    val path =
+      "/v0/users/${username.encodeURLPathPart()}/collections/${remoteId.encodeURLPathPart()}"
+    return when (val exchange = exchange(token, HttpMethod.Get, path, null)) {
+      is TrackerResult.Failed -> exchange
+      is TrackerResult.Ok ->
+        when {
+          exchange.value.status == HttpStatusCode.NotFound -> TrackerResult.Ok(null)
+          exchange.value.status.isSuccess() -> readable(exchange.value.body) { entry(it) }
+          else -> TrackerResult.Failed(exchange.value.failure)
+        }
+    }
+  }
+
+  /**
+   * Writes only the fields it is given, in three shapes the API documents:
+   * - the collection type, to `postUserCollection` (creates or modifies, 204);
+   * - a manga's `ep_status`, on the same payload, which the schema allows for book-type subjects
+   *   only — a Bangumi manga is exactly that;
+   * - an anime's progress as per-episode state, never as `ep_status`: the schema says that field is
+   *   for books, and Bangumi derives an anime's completion from its episodes.
+   *
+   * The kind is the engine's ([Kind]), never a guess from a subject type: Bangumi's book type 1
+   * covers both manga and books, so a page count must never reach `ep_status`.
+   */
+  override suspend fun write(
+    token: String,
+    remoteId: String,
+    kind: Kind,
+    status: Status?,
+    progress: Int?,
+  ): TrackerResult<Unit> {
+    if (progress != null && kind == Kind.BOOK) refuseBookProgress(remoteId)
+    val episodeStatus = progress != null && progress > 0 && kind == Kind.MANGA
+    val payload = buildJsonObject {
+      status?.let { put("type", StatusMapping.toBangumi(it).id) }
+      if (episodeStatus) put("ep_status", progress)
+    }
+    if (payload.isNotEmpty()) {
+      val written = call(token, HttpMethod.Post, collectionPath(remoteId), payload.toString()) {}
+      if (written is TrackerResult.Failed) return written
+    }
+    return if (progress != null && progress > 0 && !episodeStatus) {
+      markEpisodesWatched(token, remoteId, progress)
+    } else {
+      TrackerResult.Ok(Unit)
+    }
+  }
+
+  /**
+   * `getUserCollectionsByUsername`, paged with the kind's `subject_type` until the envelope's
+   * `total` is reached, so a pulled entry belongs to the collection its kind was asked for (AC-19,
+   * AC-22).
+   */
+  override suspend fun collection(token: String, kind: Kind): TrackerResult<List<RemoteEntry>> {
+    val username =
+      when (val cached = username(token)) {
+        is TrackerResult.Failed -> return cached
+        is TrackerResult.Ok -> cached.value
+      }
+    val entries = mutableListOf<RemoteEntry>()
+    var offset = 0
+    while (true) {
+      val path =
+        "/v0/users/${username.encodeURLPathPart()}/collections" +
+          "?subject_type=${subjectType(kind)}&limit=$COLLECTION_PAGE&offset=$offset"
+      val page =
+        when (val read = call(token, HttpMethod.Get, path) { collectionPage(it) }) {
+          is TrackerResult.Failed -> return read
+          is TrackerResult.Ok -> read.value
+        }
+      entries += page.data
+      offset += page.data.size
+      if (page.data.isEmpty() || offset >= page.total) return TrackerResult.Ok(entries)
+    }
+  }
+
+  /**
+   * `getUserCollectionsByUsername` over both wiki types AC-19 imports — anime (2) and the book wiki
+   * (1, which holds manga and novels together) — paged the same way [collection] pages one, with
+   * each entry's names and wiki type kept for the import ([Collected]). The kind of a book-wiki
+   * entry is not guessed here: see [platform] and [BangumiKinds.kindOf].
+   */
+  suspend fun collected(token: String): TrackerResult<List<Collected>> {
+    val username =
+      when (val cached = username(token)) {
+        is TrackerResult.Failed -> return cached
+        is TrackerResult.Ok -> cached.value
+      }
+    val all = mutableListOf<Collected>()
+    for (subjectType in IMPORTED_SUBJECT_TYPES) {
+      var offset = 0
+      while (true) {
+        val path =
+          "/v0/users/${username.encodeURLPathPart()}/collections" +
+            "?subject_type=$subjectType&limit=$COLLECTION_PAGE&offset=$offset"
+        val page =
+          when (val read = call(token, HttpMethod.Get, path) { collectedPage(it) }) {
+            is TrackerResult.Failed -> return read
+            is TrackerResult.Ok -> read.value
+          }
+        all += page.data
+        offset += page.data.size
+        if (page.data.isEmpty() || offset >= page.total) break
+      }
+    }
+    return TrackerResult.Ok(all)
+  }
+
+  /**
+   * `getSubjectById`'s `platform`, the one value AC-19's manga-or-book rule reads: the collection
+   * entry itself embeds a `SlimSubject`, which documents no platform.
+   */
+  suspend fun platform(token: String, remoteId: String): TrackerResult<String> =
+    call(token, HttpMethod.Get, "/v0/subjects/${remoteId.encodeURLPathPart()}") { body ->
+      json.decodeFromString<BangumiSubject>(body).platform
+    }
+
+  /**
+   * `patchUserSubjectEpisodeCollection`: one call marks a set of episodes watched, and the endpoint
+   * recomputes the subject's completion, so `ep_status` follows without a write of its own. The
+   * first [progress] main episodes by `sort` are taken and the marked ones skipped, which is why
+   * progress can only ever go up: nothing here un-marks an episode (rule 4).
+   */
+  private suspend fun markEpisodesWatched(
+    token: String,
+    remoteId: String,
+    progress: Int,
+  ): TrackerResult<Unit> {
+    val episodes = mutableListOf<BangumiEpisodeCollection>()
+    var offset = 0
+    while (true) {
+      val path =
+        "/v0/users/-/collections/${remoteId.encodeURLPathPart()}/episodes" +
+          "?episode_type=$MAIN_STORY&limit=$EPISODE_PAGE&offset=$offset"
+      val page =
+        when (
+          val read =
+            call(token, HttpMethod.Get, path) {
+              json.decodeFromString<BangumiPage<BangumiEpisodeCollection>>(it)
+            }
+        ) {
+          is TrackerResult.Failed -> return read
+          is TrackerResult.Ok -> read.value
+        }
+      episodes += page.data
+      offset += page.data.size
+      if (page.data.isEmpty() || offset >= page.total) break
+    }
+    val ids =
+      episodes
+        .sortedBy { it.episode.sort }
+        .take(progress)
+        .filter { it.type != EPISODE_WATCHED }
+        .map { it.episode.id }
+    if (ids.isEmpty()) return TrackerResult.Ok(Unit)
+    val body = buildJsonObject {
+      put("episode_id", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
+      put("type", EPISODE_WATCHED)
+    }
+    return call(
+      token,
+      HttpMethod.Patch,
+      "/v0/users/-/collections/${remoteId.encodeURLPathPart()}/episodes",
+      body.toString(),
+    ) {}
+  }
+
+  /** The name collection reads address, learned once per token from `getMyself`. */
+  private suspend fun username(token: String): TrackerResult<String> =
+    usernames[token]?.let { TrackerResult.Ok(it) }
+      ?: call(token, HttpMethod.Get, "/v0/me") { body ->
+        val me = json.decodeFromString<BangumiUser>(body)
+        if (me.username.isBlank()) malformed("Bangumi returned no username")
+        usernames[token] = me.username
+        me.username
+      }
+
+  private fun entry(body: String): RemoteEntry =
+    entry(json.decodeFromString<BangumiCollection>(body))
+
+  private fun entry(collection: BangumiCollection): RemoteEntry {
+    val type =
+      BangumiCollectionType.entries.firstOrNull { it.id == collection.type }
+        ?: malformed("Bangumi collection type ${collection.type} is not one of 1..5")
+    val subject = collection.subject
+    return RemoteEntry(
+      remoteId = collection.subjectId.toString(),
+      status = StatusMapping.fromBangumi(type),
+      progress = collection.epStatus,
+      updatedAt = offsetDate(collection.updatedAt),
+      // `SlimSubject` carries both names; the Chinese one is what the app shows (AC-5).
+      title = subject?.let { slim -> slim.nameCn.ifBlank { slim.name }.takeIf { it.isNotBlank() } },
+    )
+  }
+
+  /** One collection page kept whole, names and wiki type included, for AC-19's import. */
+  private fun collectedPage(body: String): BangumiPage<Collected> {
+    val parsed = json.decodeFromString<BangumiPage<BangumiCollection>>(body)
+    return BangumiPage(
+      total = parsed.total,
+      limit = parsed.limit,
+      offset = parsed.offset,
+      data = parsed.data.map { collectedOf(it) },
+    )
+  }
+
+  private fun collectedOf(collection: BangumiCollection): Collected {
+    val subject = collection.subject
+    val name = subject?.name.orEmpty()
+    val nameCn = subject?.nameCn.orEmpty()
+    if (name.isBlank() && nameCn.isBlank()) {
+      malformed("Bangumi returned a collection entry with no subject name")
+    }
+    return Collected(
+      entry = entry(collection),
+      name = name,
+      nameCn = nameCn,
+      subjectType = collection.subjectType.takeIf { it != 0 } ?: subject?.type ?: 0,
+    )
+  }
+
+  private fun collectionPage(body: String): BangumiPage<RemoteEntry> {
+    val parsed = json.decodeFromString<BangumiPage<BangumiCollection>>(body)
+    return BangumiPage(
+      total = parsed.total,
+      limit = parsed.limit,
+      offset = parsed.offset,
+      data = parsed.data.map { entry(it) },
+    )
+  }
+
+  /** `docs/spec.md`'s progress mapping: Bangumi takes a book's status and never its page count. */
+  private fun refuseBookProgress(remoteId: String): Nothing =
+    throw IllegalArgumentException(
+      "Bangumi receives a book's status only (docs/spec.md, progress mapping): " +
+        "no endpoint takes a page count for subject $remoteId",
+    )
+
+  private fun collectionPath(remoteId: String): String =
+    "/v0/users/-/collections/${remoteId.encodeURLPathPart()}"
+
+  private fun offsetDate(text: String): Instant =
+    try {
+      OffsetDateTime.parse(text).toInstant()
+    } catch (e: DateTimeParseException) {
+      malformed("Bangumi sent an unreadable update time: $text")
+    }
+
+  /** One exchange, with the failure the engine reacts to already mapped (rule 10). */
+  private suspend fun exchange(
+    token: String,
+    method: HttpMethod,
+    path: String,
+    body: String?,
+  ): TrackerResult<Exchange> =
+    try {
+      val response =
+        http.request("$BASE_URL$path") {
+          this.method = method
+          header(HttpHeaders.Authorization, "Bearer $token")
+          header(HttpHeaders.UserAgent, HakoClient.userAgent(appVersion))
+          if (body != null) {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+          }
+        }
+      TrackerResult.Ok(
+        Exchange(
+          response.status,
+          response.headers[HttpHeaders.RetryAfter],
+          response.bodyAsText(),
+        ),
+      )
+    } catch (e: IOException) {
+      TrackerResult.Failed(TrackerFailure.Transient)
+    }
+
+  private suspend fun <T> call(
+    token: String,
+    method: HttpMethod,
+    path: String,
+    body: String? = null,
+    decode: (String) -> T,
+  ): TrackerResult<T> =
+    when (val exchange = exchange(token, method, path, body)) {
+      is TrackerResult.Failed -> exchange
+      is TrackerResult.Ok ->
+        if (exchange.value.status.isSuccess()) readable(exchange.value.body, decode)
+        else TrackerResult.Failed(exchange.value.failure)
+    }
+
+  /** A body this client cannot read is never a reason to crash: it is retried like a timeout. */
+  private fun <T> readable(body: String, decode: (String) -> T): TrackerResult<T> =
+    try {
+      TrackerResult.Ok(decode(body))
+    } catch (e: SerializationException) {
+      TrackerResult.Failed(TrackerFailure.Transient)
+    } catch (e: MalformedBody) {
+      TrackerResult.Failed(TrackerFailure.Transient)
+    }
+
+  private class Exchange(
+    val status: HttpStatusCode,
+    val retryAfter: String?,
+    val body: String,
+  ) {
+    /** Rule 10's cases, in [HttpFailures]; Bangumi's own body says why a 4xx was rejected. */
+    val failure: TrackerFailure
+      get() = HttpFailures.of(status, retryAfter) { reason(body, status) }
+  }
+
+  companion object {
+    const val BASE_URL: String = "https://api.bgm.tv"
+
+    /** The infobox keys AC-7 needs: a book's ISBN and its page count. */
+    private const val ISBN = "ISBN"
+
+    private const val PAGES = "页数"
+
+    private val ISBN_13 = Regex("\\d{13}")
+
+    private val ISBN_10 = Regex("\\d{9}[\\dX]")
+
+    /** `limit` on `searchSubjects`; the endpoint documents one but no maximum. */
+    private const val SEARCH_LIMIT = 20
+
+    /** `default_query_limit`'s maximum, so a collection page is as large as it can be. */
+    private const val COLLECTION_PAGE = 50
+
+    /** `getUserSubjectEpisodeCollection`'s `limit` maximum. */
+    private const val EPISODE_PAGE = 1000
+
+    /** `SubjectType`: 1 is a book and 2 an anime; there is no 5. */
+    private const val SUBJECT_BOOK = 1
+    private const val SUBJECT_ANIME = 2
+
+    /** AC-19's two collections, read in one import. */
+    private val IMPORTED_SUBJECT_TYPES = listOf(SUBJECT_ANIME, SUBJECT_BOOK)
+
+    /** `EpType`: 0 is a main-story episode. */
+    private const val MAIN_STORY = 0
+
+    /** `EpisodeCollectionType`: 2 is watched (看过). A client never sends 0, so nothing is undone. */
+    private const val EPISODE_WATCHED = 2
+
+    private fun subjectType(kind: Kind): Int =
+      when (kind) {
+        Kind.ANIME -> SUBJECT_ANIME
+        Kind.MANGA,
+        Kind.BOOK -> SUBJECT_BOOK
+      }
+
+    /**
+     * A subject's own count, in the item's unit: an anime's episodes, a manga's chapters. A book's
+     * unit is pages and the API has no page count here, so a book leaves it to [facts].
+     */
+    private fun BangumiSubject.totalOf(kind: Kind): Int? =
+      when (kind) {
+        Kind.ANIME -> totalEpisodes.takeIf { it > 0 } ?: eps.takeIf { it > 0 }
+        Kind.MANGA -> eps.takeIf { it > 0 } ?: volumes.takeIf { it > 0 }
+        Kind.BOOK -> null
+      }
+
+    /**
+     * One infobox value as text: the first the wiki lists for the key. A single-valued key such as
+     * `页数` carries one value, so joining a list would only invent text.
+     */
+    private fun BangumiSubject.infoValue(key: String): String =
+      infoValues(key).firstOrNull { it.isNotBlank() }.orEmpty().trim()
+
+    /** Every value of one infobox key, in wiki order; a missing key has none. */
+    private fun BangumiSubject.infoValues(key: String): List<String> =
+      infobox.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value?.let(::texts).orEmpty()
+
+    /**
+     * The texts a `WikiV0` value holds: the string itself, or each list item's `v` (with or without
+     * a `k`). Each item stays separate, so a key listing several ISBNs never reads as one number.
+     */
+    private fun texts(value: JsonElement): List<String> =
+      when (value) {
+        is JsonPrimitive -> listOfNotNull(value.contentOrNull)
+        is JsonArray -> value.flatMap(::texts)
+        is JsonObject -> listOfNotNull((value["v"] as? JsonPrimitive)?.contentOrNull)
+      }
+
+    /**
+     * One infobox value as an ISBN, or `null` when it is not one. Printed hyphens and spaces are
+     * dropped, the check digit may be `X`, and nothing else is allowed through: a value that is not
+     * an ISBN-10 or ISBN-13 is skipped so the next one is read (AC-7).
+     */
+    private fun isbnOf(value: String): String? {
+      val compact = value.filterNot { it.isWhitespace() || it == '-' }.uppercase()
+      return compact.takeIf { ISBN_13.matches(it) || ISBN_10.matches(it) }
+    }
+
+    /** The `ErrorDetail` the API sends on a 4xx, or the body, or the status' own name. */
+    private fun reason(body: String, status: HttpStatusCode): String {
+      val detail =
+        try {
+          Json.decodeFromString<ErrorDetail>(body)
+        } catch (e: SerializationException) {
+          null
+        }
+      val described =
+        listOfNotNull(
+            detail?.title?.takeIf { it.isNotBlank() },
+            detail?.description?.takeIf {
+              it.isNotBlank()
+            },
+          )
+          .joinToString(": ")
+      return described.ifBlank { body.trim().take(REASON_LIMIT).ifBlank { status.description } }
+    }
+
+    private const val REASON_LIMIT = 200
+  }
+}
+
+/** The `ErrorDetail` the API sends on a 4xx, or the body, or the status' own name. */
+@kotlinx.serialization.Serializable
+private data class ErrorDetail(
+  val title: String = "",
+  val description: String = "",
+  val details: kotlinx.serialization.json.JsonElement? = null,
+)

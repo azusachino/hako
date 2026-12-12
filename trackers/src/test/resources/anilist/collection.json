@@ -1,0 +1,62 @@
+{
+  "data": {
+    "MediaListCollection": {
+      "lists": [
+        {
+          "name": "Reading",
+          "isCustomList": false,
+          "entries": [
+            {
+              "mediaId": 31,
+              "status": "CURRENT",
+              "progress": 4,
+              "updatedAt": 1767225600,
+              "media": {
+                "id": 31,
+                "title": {
+                  "romaji": "Boku no Hero Academia",
+                  "english": null,
+                  "native": "僕のヒーローアカデミア"
+                }
+              }
+            },
+            {
+              "mediaId": 32,
+              "status": "COMPLETED",
+              "progress": 102,
+              "updatedAt": 1767140000,
+              "media": {
+                "id": 32,
+                "title": {
+                  "romaji": "Yotsuba&!",
+                  "english": null,
+                  "native": "よつばと!"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Favourites",
+          "isCustomList": true,
+          "entries": [
+            {
+              "mediaId": 31,
+              "status": "CURRENT",
+              "progress": 4,
+              "updatedAt": 1767225600,
+              "media": {
+                "id": 31,
+                "title": {
+                  "romaji": "Boku no Hero Academia",
+                  "english": null,
+                  "native": "僕のヒーローアカデミア"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

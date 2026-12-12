@@ -1,0 +1,20 @@
+{
+  "id": 3005,
+  "type": 1,
+  "name": "An Edition With A Broken Number Then A Whole One",
+  "name_cn": "先有错误书号后有正确书号",
+  "summary": "",
+  "series": false,
+  "nsfw": false,
+  "locked": false,
+  "infobox": [
+    {
+      "key": "ISBN",
+      "value": [
+        { "k": "ISBN（旧版）", "v": "978404100002" },
+        { "k": "ISBN（新版）", "v": "9784041000024" }
+      ]
+    },
+    { "key": "页数", "value": "264" }
+  ]
+}

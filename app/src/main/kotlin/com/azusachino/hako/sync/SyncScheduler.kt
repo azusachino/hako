@@ -1,0 +1,140 @@
+package com.azusachino.hako.sync
+
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequest
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.TrackerFailure
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * Every WorkManager entry point hako has: the owed-write drain, the periodic pull, and the one-shot
+ * pull app start and pull-to-refresh use.
+ *
+ * Sources: <https://developer.android.com/develop/background-work/background-tasks/persistent>
+ * (unique work, constraints, periodic work) and
+ * <https://developer.android.com/reference/androidx/work/ExistingWorkPolicy>.
+ */
+interface SyncScheduler {
+  /**
+   * A drain after a log action. `APPEND_OR_REPLACE` is the reasoned choice: `KEEP` would drop this
+   * drain when one is already running, and the log action that asked for it would wait for the next
+   * pull; appending it behind the running drain re-reads the state, so nothing is lost and nothing
+   * races.
+   */
+  fun enqueueDrain()
+
+  /** Rule 10's backoff: retry the drain when the earliest owed write is due. */
+  fun enqueueDrain(delay: Duration)
+
+  /** AC-14: a pull now, for app start and pull-to-refresh. */
+  fun enqueuePullNow()
+
+  /** AC-14: register the six-hourly pull once; re-registering keeps the existing one. */
+  fun ensurePeriodicPull()
+
+  companion object {
+    const val DRAIN_WORK: String = "hako-drain"
+    const val PULL_NOW_WORK: String = "hako-pull-now"
+    const val PERIODIC_PULL_WORK: String = "hako-periodic-pull"
+
+    /** AC-14's default period. */
+    val PULL_PERIOD: Duration = 6.hours
+
+    private fun networkConstraint(): Constraints =
+      Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    /** The periodic pull's request, built in one place so a test can read its period back. */
+    fun periodicPullRequest(): PeriodicWorkRequest =
+      PeriodicWorkRequestBuilder<PullWorker>(6, TimeUnit.HOURS)
+        .setConstraints(networkConstraint())
+        .build()
+
+    /**
+     * The delay until the earliest owed write a timer may retry, or `null` when no owed write waits
+     * on a timer. Rule 10: a write never attempted is due now; a transient or rate-limited failure
+     * retries at its `dueAt`. An unauthorized write waits for sign-in, a rejected one for a new log
+     * action and a transient failure past its backoff for the next pull, so none of those is put on
+     * a timer: scheduling them would re-enqueue the drain with no delay and spin.
+     */
+    fun nextRetryDelay(state: SyncState, now: Instant): Duration? {
+      val owed =
+        state.items
+          .flatMap { it.links }
+          .filterNot { it.tracker in state.signedOut }
+          .mapNotNull { it.owed }
+          .filter { it.isTimerRetryable() }
+      if (owed.isEmpty()) return null
+      val earliest = owed.minOf { it.dueAt ?: now }
+      return java.time.Duration.between(now, earliest)
+        .toMillis()
+        .milliseconds
+        .coerceAtLeast(Duration.ZERO)
+    }
+
+    /** Rule 10: the owed writes a timer retries, as opposed to sign-in or a new log action. */
+    private fun OwedWrite.isTimerRetryable(): Boolean =
+      when (failure) {
+        null -> true
+        is TrackerFailure.Transient,
+        is TrackerFailure.RateLimited -> dueAt != null
+        TrackerFailure.Unauthorized,
+        is TrackerFailure.Rejected -> false
+      }
+  }
+}
+
+/** The real scheduler: unique work named for its job, with a network constraint on each request. */
+class WorkManagerSyncScheduler(private val workManager: WorkManager) : SyncScheduler {
+  override fun enqueueDrain() = scheduleDrain(null)
+
+  override fun enqueueDrain(delay: Duration) = scheduleDrain(delay)
+
+  private fun scheduleDrain(delay: Duration?) {
+    val request: OneTimeWorkRequest =
+      OneTimeWorkRequestBuilder<DrainWorker>()
+        .setConstraints(
+          Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+        )
+        .apply {
+          if (delay != null) setInitialDelay(delay.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+        }
+        .build()
+    workManager.enqueueUniqueWork(
+      SyncScheduler.DRAIN_WORK,
+      ExistingWorkPolicy.APPEND_OR_REPLACE,
+      request,
+    )
+  }
+
+  override fun enqueuePullNow() {
+    workManager.enqueueUniqueWork(
+      SyncScheduler.PULL_NOW_WORK,
+      ExistingWorkPolicy.REPLACE,
+      OneTimeWorkRequestBuilder<PullWorker>()
+        .setConstraints(
+          Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+        )
+        .build(),
+    )
+  }
+
+  override fun ensurePeriodicPull() {
+    workManager.enqueueUniquePeriodicWork(
+      SyncScheduler.PERIODIC_PULL_WORK,
+      ExistingPeriodicWorkPolicy.KEEP,
+      SyncScheduler.periodicPullRequest(),
+    )
+  }
+}

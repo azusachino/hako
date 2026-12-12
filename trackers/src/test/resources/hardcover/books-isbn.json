@@ -1,0 +1,24 @@
+{
+  "data": {
+    "books": [
+      {
+        "id": 101,
+        "title": "Dune",
+        "release_year": 1965,
+        "contributions": [
+          {
+            "author": {
+              "name": "Frank Herbert"
+            }
+          }
+        ]
+      },
+      {
+        "id": 103,
+        "title": "A Book With No Author Listed",
+        "release_year": 1974,
+        "contributions": []
+      }
+    ]
+  }
+}

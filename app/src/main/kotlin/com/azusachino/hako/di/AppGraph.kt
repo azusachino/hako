@@ -1,0 +1,74 @@
+package com.azusachino.hako.di
+
+import android.app.Application
+import com.azusachino.hako.accounts.AccountSignIn
+import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.sync.HakoWorkerFactory
+import com.azusachino.hako.sync.SyncScheduler
+import com.slack.circuit.foundation.Circuit
+import com.slack.circuit.runtime.presenter.Presenter
+import com.slack.circuit.runtime.screen.CircuitSaver
+import com.slack.circuit.runtime.ui.Ui
+import com.slack.circuit.serialization.CircuitSerializerRegistration
+import com.slack.circuit.serialization.SerializableCircuitSaver
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.BindingContainer
+import dev.zacsweers.metro.ContributesTo
+import dev.zacsweers.metro.DependencyGraph
+import dev.zacsweers.metro.Multibinds
+import dev.zacsweers.metro.Provides
+import dev.zacsweers.metro.SingleIn
+
+/**
+ * Circuit factories arrive as multibindings: Circuit's KSP code generation contributes one per
+ * `@CircuitInject` declaration, and this container is the empty declaration Metro requires. Source:
+ * https://zacsweers.github.io/metro/latest/circuit/
+ */
+@ContributesTo(AppScope::class)
+@BindingContainer
+interface CircuitProviders {
+  @Multibinds fun presenterFactories(): Set<Presenter.Factory>
+
+  @Multibinds fun uiFactories(): Set<Ui.Factory>
+
+  @Multibinds fun circuitSerializerRegistrations(): Set<CircuitSerializerRegistration>
+
+  companion object {
+    @SingleIn(AppScope::class)
+    @Provides
+    fun provideCircuitSaver(registrations: Set<CircuitSerializerRegistration>): CircuitSaver =
+      SerializableCircuitSaver(registrations)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    fun provideCircuit(
+      presenterFactories: Set<Presenter.Factory>,
+      uiFactories: Set<Ui.Factory>,
+      circuitSaver: CircuitSaver,
+    ): Circuit =
+      Circuit.Builder()
+        .addPresenterFactories(presenterFactories)
+        .addUiFactories(uiFactories)
+        .setCircuitSaver(circuitSaver)
+        .build()
+  }
+}
+
+@DependencyGraph(scope = AppScope::class)
+interface AppGraph {
+  val circuit: Circuit
+
+  val repository: HakoRepository
+
+  val syncScheduler: SyncScheduler
+
+  val accountSignIn: AccountSignIn
+
+  val workerFactory: HakoWorkerFactory
+
+  /** The application is a graph input: Room, the token store and WorkManager need it. */
+  @DependencyGraph.Factory
+  fun interface Factory {
+    fun create(@Provides application: Application): AppGraph
+  }
+}

@@ -1,0 +1,461 @@
+package com.azusachino.hako.trackers
+
+import com.azusachino.hako.core.model.Candidate
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.TrackerFailure
+import com.azusachino.hako.core.model.TrackerResult
+import com.azusachino.hako.core.model.Viewer
+import io.ktor.http.HttpStatusCode
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Every operation against AniList's GraphQL API, on a `MockEngine`: the request it sends and the
+ * result it maps back. The expected queries are written from the schema and the official docs
+ * (`https://docs.anilist.co`), not recorded from a real account.
+ */
+class AniListTrackerTest {
+  @Test
+  fun viewerAsksForTheAccountBehindTheToken() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")))
+    val result = runBlocking { fake.tracker.viewer(TOKEN) }
+
+    assertEquals(TrackerResult.Ok(Viewer("TestViewer")), result)
+    assertRequest(fake.requests.single(), VIEWER_QUERY, "{}")
+  }
+
+  @Test
+  fun viewerMapsEveryFailure() {
+    anilistFailures.forEach { (reply, expected) ->
+      val fake = FakeAniList(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.viewer(TOKEN) },
+      )
+      assertRequest(fake.requests.single(), VIEWER_QUERY, "{}")
+    }
+  }
+
+  @Test
+  fun searchAsksForMediaOfTheKindAndCarriesBothNames() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("search-anime.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "frieren") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate("21", "Frieren: Beyond Journey's End", "葬送のフリーレン"),
+          Candidate("22", "Mushishi", "蟲師"),
+        ),
+      ),
+      result,
+    )
+    assertRequest(
+      fake.requests.single(),
+      SEARCH_QUERY,
+      """{"search": "frieren", "type": "ANIME"}""",
+    )
+  }
+
+  /** The brief's candidate data: an anime's `episodes` is the item's `total`. */
+  @Test
+  fun searchCarriesAnAnimesEpisodeCount() {
+    val fake =
+      FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("search-anime-episodes.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "frieren") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(Candidate("21", "Frieren: Beyond Journey's End", "葬送のフリーレン", total = 28)),
+      ),
+      result,
+    )
+  }
+
+  /** A manga query covers light novels too: AniList's `NOVEL` format is still `type: MANGA`. */
+  @Test
+  fun searchOfMangaCarriesLightNovels() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("search-manga.json")))
+    val result = runBlocking { fake.tracker.search(TOKEN, Kind.MANGA, "kino") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate("31", "Kino's Journey", "キノの旅"),
+          Candidate("32", "Yotsuba to!", "よつばと!"),
+        ),
+      ),
+      result,
+    )
+    assertRequest(fake.requests.single(), SEARCH_QUERY, """{"search": "kino", "type": "MANGA"}""")
+  }
+
+  /** AniList has no books (its `MediaType` is `ANIME` and `MANGA`), so a book search is empty. */
+  @Test
+  fun searchOfABookAsksNothing() {
+    val fake = FakeAniList()
+
+    assertEquals(
+      TrackerResult.Ok(emptyList<Candidate>()),
+      runBlocking { fake.tracker.search(TOKEN, Kind.BOOK, "dune") },
+    )
+    assertTrue(fake.requests.isEmpty())
+  }
+
+  @Test
+  fun searchMapsEveryFailure() {
+    anilistFailures.forEach { (reply, expected) ->
+      val fake = FakeAniList(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "frieren") },
+      )
+      assertRequest(
+        fake.requests.single(),
+        SEARCH_QUERY,
+        """{"search": "frieren", "type": "ANIME"}""",
+      )
+    }
+  }
+
+  @Test
+  fun readAsksTheViewersOwnEntryByMediaId() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("entry.json")),
+      )
+    val result = runBlocking { fake.tracker.read(TOKEN, "21") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        RemoteEntry(
+          remoteId = "21",
+          status = Status.CURRENT,
+          progress = 5,
+          updatedAt = Instant.ofEpochSecond(1767225600),
+          // `Media.title`: English first, which is what the row shows.
+          title = "Frieren: Beyond Journey's End",
+        ),
+      ),
+      result,
+    )
+    assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+    assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
+  }
+
+  @Test
+  fun readAsksTheViewerOncePerToken() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("entry.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("entry.json")),
+      )
+    runBlocking {
+      fake.tracker.read(TOKEN, "21")
+      fake.tracker.read(TOKEN, "21")
+    }
+
+    assertEquals(3, fake.requests.size)
+    assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+    assertEquals(1, fake.requests.count { it.body.contains("Viewer") })
+    assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
+    assertRequest(fake.requests[2], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
+  }
+
+  /** Rule 11: an entry the viewer does not have is `Ok(null)`, not a failure. */
+  @Test
+  fun readOfAnUnlistedMediaIsMissing() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("entry-missing.json")),
+      )
+
+    assertEquals(TrackerResult.Ok(null), runBlocking { fake.tracker.read(TOKEN, "21") })
+    assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+    assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
+  }
+
+  /**
+   * Measured against the live endpoint: a media the account has no entry for answers `404` with
+   * `{"message":"Not Found."}` and `data.MediaList: null`, not a `200` with a null entry.
+   */
+  @Test
+  fun readOfAMediaWithNoEntryIsMissingEvenWhenAniListSays404() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.NotFound, fixtureAniList("error-not-found.json")),
+      )
+
+    assertEquals(TrackerResult.Ok(null), runBlocking { fake.tracker.read(TOKEN, "21") })
+    assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
+  }
+
+  /** `docs/spec.md`: AniList's `REPEATING` reads as `current`, through the core mapping. */
+  @Test
+  fun readReadsRepeatingAsCurrent() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("entry-repeating.json")),
+      )
+    val result = runBlocking { fake.tracker.read(TOKEN, "22") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        RemoteEntry(
+          "22",
+          Status.CURRENT,
+          9,
+          Instant.ofEpochSecond(1767225600),
+          title = "Kimetsu no Yaiba",
+        ),
+      ),
+      result,
+    )
+    assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+    assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 22}""")
+  }
+
+  @Test
+  fun readMapsEveryFailure() {
+    anilistFailures.forEach { (reply, expected) ->
+      val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")), reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.read(TOKEN, "21") },
+      )
+      assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+      assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
+    }
+  }
+
+  /** AniList ids are integers; anything else is a rejected request, never a crash. */
+  @Test
+  fun readRefusesAnIdThatIsNotANumberWithoutARequest() {
+    val fake = FakeAniList()
+
+    val result = runBlocking { fake.tracker.read(TOKEN, "not-a-number") }
+
+    assertEquals(TrackerFailure.Rejected::class.java, result.failureOrNull()?.javaClass)
+    assertTrue(fake.requests.isEmpty())
+  }
+
+  @Test
+  fun writeSendsTheStatusAndAnAnimesEpisodeProgress() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("save.json")))
+    val result = runBlocking { fake.tracker.write(TOKEN, "21", Kind.ANIME, Status.CURRENT, 3) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    assertRequest(
+      fake.requests.single(),
+      SAVE_MUTATION,
+      """{"mediaId": 21, "status": "CURRENT", "progress": 3}""",
+    )
+  }
+
+  /**
+   * A manga's chapters travel in the same `progress` field; a status it was not given is not sent.
+   */
+  @Test
+  fun writeSendsAMangasChaptersWithoutAStatus() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("save.json")))
+    val result = runBlocking { fake.tracker.write(TOKEN, "31", Kind.MANGA, null, 7) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    assertRequest(fake.requests.single(), SAVE_MUTATION, """{"mediaId": 31, "progress": 7}""")
+  }
+
+  @Test
+  fun writeSendsOnlyTheStatusWhenNoProgressIsOwed() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("save.json")))
+    val result = runBlocking { fake.tracker.write(TOKEN, "21", Kind.ANIME, Status.PAUSED, null) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    assertRequest(fake.requests.single(), SAVE_MUTATION, """{"mediaId": 21, "status": "PAUSED"}""")
+  }
+
+  @Test
+  fun writeOfNothingIsNotARequest() {
+    val fake = FakeAniList()
+
+    val result = runBlocking { fake.tracker.write(TOKEN, "21", Kind.ANIME, null, null) }
+
+    assertEquals(TrackerResult.Ok(Unit), result)
+    assertTrue(fake.requests.isEmpty())
+  }
+
+  /** `docs/intent.md`'s tracker table: AniList has anime and manga only, so a book is refused. */
+  @Test
+  fun writeRefusesABookWithoutARequest() {
+    val fake = FakeAniList()
+
+    val thrown =
+      assertThrows(IllegalArgumentException::class.java) {
+        runBlocking { fake.tracker.write(TOKEN, "31", Kind.BOOK, Status.CURRENT, 40) }
+      }
+
+    assertTrue(thrown.message.orEmpty().contains("no books"))
+    assertTrue(fake.requests.isEmpty())
+  }
+
+  @Test
+  fun writeMapsEveryFailure() {
+    anilistFailures.forEach { (reply, expected) ->
+      val fake = FakeAniList(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.write(TOKEN, "21", Kind.ANIME, Status.CURRENT, 3) },
+      )
+      assertRequest(
+        fake.requests.single(),
+        SAVE_MUTATION,
+        """{"mediaId": 21, "status": "CURRENT", "progress": 3}""",
+      )
+    }
+  }
+
+  /** A write AniList did not confirm is a failure, never a silent success. */
+  @Test
+  fun writeWithoutASavedEntryIsRetried() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("save-missing.json")))
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Transient),
+      runBlocking { fake.tracker.write(TOKEN, "21", Kind.ANIME, Status.CURRENT, 3) },
+    )
+    assertRequest(
+      fake.requests.single(),
+      SAVE_MUTATION,
+      """{"mediaId": 21, "status": "CURRENT", "progress": 3}""",
+    )
+  }
+
+  @Test
+  fun collectionFlattensEveryListAndKeepsOneEntryPerMedia() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("collection.json")),
+      )
+    val result = runBlocking { fake.tracker.collection(TOKEN, Kind.MANGA) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          RemoteEntry(
+            "31",
+            Status.CURRENT,
+            4,
+            Instant.ofEpochSecond(1767225600),
+            title = "Boku no Hero Academia",
+          ),
+          RemoteEntry(
+            "32",
+            Status.COMPLETED,
+            102,
+            Instant.ofEpochSecond(1767140000),
+            title = "Yotsuba&!",
+          ),
+        ),
+      ),
+      result,
+    )
+    assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+    assertRequest(fake.requests[1], COLLECTION_QUERY, """{"userId": 1234, "type": "MANGA"}""")
+  }
+
+  @Test
+  fun collectionMapsEveryFailure() {
+    anilistFailures.forEach { (reply, expected) ->
+      val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")), reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) },
+      )
+      assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+      assertRequest(
+        fake.requests[1],
+        COLLECTION_QUERY,
+        """{"userId": 1234, "type": "ANIME"}""",
+      )
+    }
+  }
+
+  @Test
+  fun collectionOfABookIsRefusedWithoutARequest() {
+    val fake = FakeAniList()
+
+    val thrown =
+      assertThrows(IllegalArgumentException::class.java) {
+        runBlocking { fake.tracker.collection(TOKEN, Kind.BOOK) }
+      }
+
+    assertTrue(thrown.message.orEmpty().contains("no books"))
+    assertTrue(fake.requests.isEmpty())
+  }
+
+  /**
+   * The questions every request answers: a `POST` to the GraphQL endpoint, the token, JSON, a
+   * User-Agent without personal data, and the query text and variables the operation documents.
+   */
+  private fun assertRequest(request: Recorded, query: String, variables: String) {
+    assertEquals("POST", request.method)
+    assertEquals("https://graphql.anilist.co", request.url)
+    assertEquals("Bearer $TOKEN", request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertTrue(request.isJson)
+    val body = Json.parseToJsonElement(request.body).jsonObject
+    assertEquals(query.normalized(), body.getValue("query").jsonPrimitive.content.normalized())
+    assertEquals(json(variables), body.getValue("variables"))
+  }
+
+  private fun String.normalized(): String = trim().replace(WHITESPACE, " ")
+
+  private fun TrackerResult<*>.failureOrNull(): TrackerFailure? =
+    (this as? TrackerResult.Failed)?.failure
+}
+
+private val WHITESPACE = Regex("\\s+")
+
+private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+
+/** `Viewer { id name }`, the account a token belongs to; `id` is what `read` addresses. */
+private val VIEWER_QUERY = "query { Viewer { id name } }"
+
+/** `Page.media`, the search: `search` is the keyword and `type` the kind. */
+private val SEARCH_QUERY =
+  "query (\$search: String!, \$type: MediaType!) { Page(perPage: 20) { " +
+    "media(search: \$search, type: \$type) { id title { romaji english native } " +
+    "episodes chapters volumes } } }"
+
+/** `MediaList`: the viewer's own entry for one media; AniList never infers the account. */
+private val ENTRY_QUERY =
+  "query (\$userId: Int!, \$mediaId: Int!) { " +
+    "MediaList(userId: \$userId, mediaId: \$mediaId) { mediaId status progress updatedAt " +
+    "media { title { romaji english native } } } }"
+
+/** `SaveMediaListEntry`: the write, sending only the fields the engine owed (rule 6). */
+private val SAVE_MUTATION =
+  "mutation (\$mediaId: Int!, \$status: MediaListStatus, \$progress: Int) { " +
+    "SaveMediaListEntry(mediaId: \$mediaId, status: \$status, progress: \$progress) { id } }"
+
+/** `MediaListCollection`: every list the account has, the status ones and the custom ones. */
+private val COLLECTION_QUERY =
+  "query (\$userId: Int!, \$type: MediaType!) { " +
+    "MediaListCollection(userId: \$userId, type: \$type) { " +
+    "lists { entries { mediaId status progress updatedAt " +
+    "media { title { romaji english native } } } } } }"

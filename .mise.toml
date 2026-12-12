@@ -1,0 +1,4 @@
+[tools]
+# AGP 9.5 and Gradle 9.9 both support JDK 25.
+java = "corretto-25.0"
+rumdl = "0.3"

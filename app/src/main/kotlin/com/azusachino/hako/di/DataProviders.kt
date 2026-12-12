@@ -1,0 +1,170 @@
+package com.azusachino.hako.di
+
+import android.app.Application
+import androidx.room3.Room
+import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.work.WorkManager
+import com.azusachino.hako.BuildConfig
+import com.azusachino.hako.accounts.AccountSignIn
+import com.azusachino.hako.add.ItemSetup
+import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
+import com.azusachino.hako.core.sync.SyncDriver
+import com.azusachino.hako.data.HakoDatabase
+import com.azusachino.hako.data.HakoMigrations
+import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.importer.ImportJob
+import com.azusachino.hako.importer.ImportSource
+import com.azusachino.hako.sync.HakoWorkerFactory
+import com.azusachino.hako.sync.SyncScheduler
+import com.azusachino.hako.sync.WorkManagerSyncScheduler
+import com.azusachino.hako.trackers.AniListTracker
+import com.azusachino.hako.trackers.BangumiTracker
+import com.azusachino.hako.trackers.Collected
+import com.azusachino.hako.trackers.HardcoverTracker
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.BindingContainer
+import dev.zacsweers.metro.ContributesTo
+import dev.zacsweers.metro.Provides
+import dev.zacsweers.metro.SingleIn
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.okhttp.OkHttp
+import java.io.File
+
+/**
+ * Everything the app's data and sync layers need, in one container so the workers, the screens and
+ * the graph all reach the same instances.
+ */
+@ContributesTo(AppScope::class)
+@BindingContainer
+object DataProviders {
+  private const val DATABASE_NAME = "hako.db"
+
+  /**
+   * Room 3 needs a driver; the framework driver is the documented Android one. Source:
+   * <https://developer.android.com/training/data-storage/room#usage> and
+   * <https://developer.android.com/jetpack/androidx/releases/room3>
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideDatabase(application: Application): HakoDatabase =
+    Room.databaseBuilder<HakoDatabase>(application, DATABASE_NAME)
+      .setDriver(AndroidSQLiteDriver())
+      .addMigrations(*HakoMigrations.ALL.toTypedArray())
+      .build()
+
+  /** AC-4: a token lives in app-private storage the backup rules exclude (see [TokenStore]). */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideTokenStore(application: Application): TokenStore =
+    TokenStore(File(application.filesDir, TokenStore.DIR_NAME))
+
+  @SingleIn(AppScope::class) @Provides fun provideEngine(): HttpClientEngine = OkHttp.create()
+
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideBangumi(engine: HttpClientEngine): BangumiTracker = BangumiTracker(engine)
+
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideAniList(engine: HttpClientEngine): AniListTracker = AniListTracker(engine)
+
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideHardcover(engine: HttpClientEngine): HardcoverTracker = HardcoverTracker(engine)
+
+  @Provides
+  fun provideTrackers(
+    bangumi: BangumiTracker,
+    aniList: AniListTracker,
+    hardcover: HardcoverTracker,
+  ): Map<TrackerId, Tracker> =
+    mapOf(
+      TrackerId.BANGUMI to bangumi,
+      TrackerId.ANILIST to aniList,
+      TrackerId.HARDCOVER to hardcover,
+    )
+
+  @Provides fun provideDriver(trackers: Map<TrackerId, Tracker>): SyncDriver = SyncDriver(trackers)
+
+  @Provides
+  fun provideWorkManager(application: Application): WorkManager =
+    WorkManager.getInstance(application)
+
+  @Provides
+  fun provideSyncScheduler(workManager: WorkManager): SyncScheduler =
+    WorkManagerSyncScheduler(workManager)
+
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideRepository(
+    database: HakoDatabase,
+    driver: SyncDriver,
+    tokenStore: TokenStore,
+    scheduler: SyncScheduler,
+    trackers: Map<TrackerId, Tracker>,
+  ): HakoRepository = HakoRepository(database, driver, tokenStore, scheduler, trackers)
+
+  /**
+   * AC-5 to AC-8: the add journey's searches and its one write, on the same tokens and repository
+   * the sync layer uses.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideItemSetup(
+    trackers: Map<TrackerId, Tracker>,
+    tokenStore: TokenStore,
+    repository: HakoRepository,
+  ): ItemSetup = ItemSetup(trackers, tokenStore, repository)
+
+  /**
+   * AC-19: the Bangumi collection read the import needs is on the client, not on `:core`'s
+   * [com.azusachino.hako.core.model.Tracker] interface (a trackers-only operation), so the import
+   * job takes it through this one adapter.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideImportSource(bangumi: BangumiTracker): ImportSource =
+    object : ImportSource {
+      override suspend fun collected(token: String): TrackerResult<List<Collected>> =
+        bangumi.collected(token)
+
+      override suspend fun platform(token: String, remoteId: String): TrackerResult<String> =
+        bangumi.platform(token, remoteId)
+    }
+
+  /** AC-19 to AC-21: one import run, on the repository and tokens everything else uses. */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideImportJob(
+    source: ImportSource,
+    trackers: Map<TrackerId, Tracker>,
+    tokenStore: TokenStore,
+    repository: HakoRepository,
+  ): ImportJob = ImportJob(source, trackers, tokenStore, repository)
+
+  @Provides
+  fun provideWorkerFactory(repository: HakoRepository): HakoWorkerFactory =
+    HakoWorkerFactory(repository)
+
+  /**
+   * AC-1 to AC-4: the Accounts screen's sign-in logic. The AniList client id is gitignored
+   * `local.properties`'s `hako.anilist.clientId`, which reaches here through `BuildConfig`; absent,
+   * the OAuth button is disabled and token paste still works.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideAccountSignIn(
+    trackers: Map<TrackerId, Tracker>,
+    tokenStore: TokenStore,
+    repository: HakoRepository,
+  ): AccountSignIn =
+    AccountSignIn(
+      trackers = trackers,
+      tokenStore = tokenStore,
+      repository = repository,
+      aniListClientId = BuildConfig.ANILIST_CLIENT_ID,
+    )
+}

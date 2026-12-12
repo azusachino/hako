@@ -1,0 +1,456 @@
+package com.azusachino.hako.data
+
+import android.content.Context
+import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.TrackerFailure
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+/**
+ * The persistence contract: everything the engine can hold survives a save and a load, including
+ * rule 2's exact owed write, rule 10's failure and backoff, rule 9's confirmation and rule 11's
+ * missing flag.
+ */
+@RunWith(RobolectricTestRunner::class)
+class HakoRepositoryTest {
+  private lateinit var context: Context
+  private lateinit var database: HakoDatabase
+  private lateinit var scheduler: FakeScheduler
+
+  @Before
+  fun setUp() {
+    context = RuntimeEnvironment.getApplication()
+    database = newDatabase(context)
+    scheduler = FakeScheduler()
+  }
+
+  @After
+  fun tearDown() {
+    database.close()
+  }
+
+  private fun everyFieldSet(): SyncState {
+    val anilistRemote =
+      RemoteEntry("remote-anilist", Status.PLANNING, progress = null, updatedAt = NOW)
+    return SyncState(
+      items =
+        listOf(
+          Item(
+            id = "a1",
+            kind = Kind.ANIME,
+            status = Status.CURRENT,
+            progress = 5,
+            total = 12,
+            statusChangedAt = NOW,
+            links =
+              listOf(
+                Link(
+                  tracker = TrackerId.BANGUMI,
+                  remoteId = "remote-bangumi",
+                  offset = 2,
+                  confirmed =
+                    RemoteEntry("remote-bangumi", Status.CURRENT, progress = 4, updatedAt = NOW),
+                  owed =
+                    OwedWrite(
+                      status = Status.COMPLETED,
+                      progress = 5,
+                      exact = true,
+                      attempts = 3,
+                      dueAt = NOW.plusSeconds(50),
+                      failure = TrackerFailure.Rejected("400 bad request"),
+                    ),
+                  missing = false,
+                ),
+                Link(
+                  tracker = TrackerId.ANILIST,
+                  remoteId = "remote-anilist",
+                  offset = 0,
+                  confirmed = anilistRemote,
+                  owed = null,
+                  missing = true,
+                ),
+              ),
+          ),
+          Item(
+            id = "b1",
+            kind = Kind.BOOK,
+            status = Status.PAUSED,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW.plusSeconds(3600),
+            links =
+              listOf(
+                Link(
+                  tracker = TrackerId.HARDCOVER,
+                  remoteId = "remote-hardcover",
+                  offset = 0,
+                  confirmed = null,
+                  owed =
+                    OwedWrite(
+                      status = Status.PAUSED,
+                      progress = 40,
+                      exact = false,
+                      attempts = 2,
+                      dueAt = NOW.plusSeconds(600),
+                      failure = TrackerFailure.RateLimited(90.seconds),
+                    ),
+                  missing = false,
+                ),
+              ),
+          ),
+          Item(
+            id = "c1",
+            kind = Kind.MANGA,
+            status = Status.DROPPED,
+            progress = 3,
+            total = 30,
+            statusChangedAt = NOW,
+            links =
+              listOf(
+                Link(
+                  tracker = TrackerId.ANILIST,
+                  remoteId = "remote-anilist-2",
+                  offset = 0,
+                  confirmed = null,
+                  owed =
+                    OwedWrite(
+                      status = Status.DROPPED,
+                      progress = 3,
+                      exact = false,
+                      attempts = 4,
+                      dueAt = null,
+                      failure = TrackerFailure.Transient,
+                    ),
+                  missing = false,
+                ),
+              ),
+          ),
+        ),
+      signedOut = setOf(TrackerId.BANGUMI),
+    )
+  }
+
+  @Test
+  fun syncStateRoundTripsEveryField() = runTest {
+    val repository = newRepository(database, scheduler)
+    val before = everyFieldSet()
+
+    val after = repository.save(before)
+
+    assertEquals(before, after)
+    assertEquals(before, repository.state())
+  }
+
+  /** AC-12 and AC-14: the list the UI reads is the stored items, links and owed writes. */
+  @Test
+  fun itemsAreExposedAsAFlow() = runTest {
+    val repository = newRepository(database, scheduler)
+    val before = everyFieldSet()
+
+    repository.save(before)
+
+    assertEquals(before.items, repository.items().first())
+  }
+
+  /** AC-5 to AC-8: a new item and its confirmed links survive as one stored state. */
+  @Test
+  fun anAddedItemAndItsLinksArePersisted() = runTest {
+    val repository = newRepository(database, scheduler)
+    val confirmed = RemoteEntry("remote-bangumi", Status.CURRENT, progress = 4, updatedAt = NOW)
+
+    val added =
+      repository.addItem(
+        itemId = "a1",
+        title = "Test Title",
+        kind = Kind.ANIME,
+        status = Status.CURRENT,
+        total = 12,
+        links =
+          listOf(
+            Link(tracker = TrackerId.BANGUMI, remoteId = "remote-bangumi", confirmed = confirmed),
+            Link(tracker = TrackerId.ANILIST, remoteId = "remote-anilist"),
+          ),
+        now = NOW,
+      )
+
+    assertEquals(2, added.links.size)
+    val stored = repository.state().item("a1")!!
+    assertEquals(Kind.ANIME, stored.kind)
+    assertEquals(Status.CURRENT, stored.status)
+    assertEquals(12, stored.total)
+    assertEquals(
+      setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+      stored.links.map { it.tracker }.toSet(),
+    )
+    assertEquals(TrackerId.BANGUMI, stored.links.first().tracker)
+    assertEquals(confirmed, stored.link(TrackerId.BANGUMI)!!.confirmed)
+    assertNull(stored.link(TrackerId.BANGUMI)!!.owed)
+    assertEquals(before(), repository.items().first().single())
+  }
+
+  /**
+   * AC-10 and rule 2: +1 replaces the owed write of *every* link, and the drain that will send them
+   * is queued behind it — while the item itself already carries the new progress (rule 1).
+   */
+  @Test
+  fun incrementOwesTheNewProgressToEveryLinkAndQueuesADrain() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "a1",
+      title = "Test Title",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi"),
+          Link(TrackerId.ANILIST, "remote-anilist"),
+        ),
+      now = NOW,
+    )
+
+    repository.increment("a1")
+
+    val item = repository.state().item("a1")!!
+    assertEquals(1, item.progress)
+    assertEquals(2, item.links.size)
+    for (link in item.links) {
+      assertEquals(Status.CURRENT, link.owed?.status)
+      assertEquals(1, link.owed?.progress)
+      assertFalse(link.owed!!.exact)
+    }
+    assertEquals(listOf(Duration.ZERO), scheduler.drains)
+  }
+
+  /** AC-10: a status change owes the new status and the item's progress to every link. */
+  @Test
+  fun aStatusChangeOwesTheNewStatusToEveryLink() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "a1",
+      title = "Test Title",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi"),
+          Link(TrackerId.ANILIST, "remote-anilist"),
+        ),
+      now = NOW,
+    )
+
+    repository.log("a1", status = Status.PAUSED)
+
+    val item = repository.state().item("a1")!!
+    assertEquals(Status.PAUSED, item.status)
+    for (link in item.links) {
+      assertEquals(Status.PAUSED, link.owed?.status)
+      assertEquals(0, link.owed?.progress)
+    }
+    assertEquals(1, scheduler.drains.size)
+  }
+
+  /**
+   * AC-10 and rule 4: *correct progress* owes the exact value — here lower than what is stored — to
+   * every link, and its `exact` flag is what lets the drain write it down.
+   */
+  @Test
+  fun correctProgressOwesTheExactValueToEveryLink() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "a1",
+      title = "Test Title",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi"),
+          Link(TrackerId.ANILIST, "remote-anilist"),
+        ),
+      now = NOW,
+    )
+    repository.increment("a1")
+    repository.increment("a1")
+
+    repository.log("a1", progress = 1, exact = true)
+
+    val item = repository.state().item("a1")!!
+    assertEquals(1, item.progress)
+    assertEquals(Status.CURRENT, item.status)
+    for (link in item.links) {
+      assertEquals(1, link.owed?.progress)
+      assertTrue(link.owed!!.exact)
+    }
+  }
+
+  /** AC-11 and rule 5: +1 that reaches the known total completes the item. */
+  @Test
+  fun incrementToTheKnownTotalCompletesTheItem() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "a1",
+      title = "Test Title",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+      now = NOW,
+    )
+    repository.log("a1", progress = 11, exact = false)
+
+    repository.increment("a1")
+
+    val item = repository.state().item("a1")!!
+    assertEquals(12, item.progress)
+    assertEquals(Status.COMPLETED, item.status)
+    assertEquals(Status.COMPLETED, item.link(TrackerId.BANGUMI)!!.owed?.status)
+    assertTrue(repository.library().first().inProgress().isEmpty())
+  }
+
+  /**
+   * AC-9: the title is the app's own row data, so it has to survive every engine write — a log, a
+   * drain or a pull each rewrite the item row from a state that carries no title.
+   */
+  @Test
+  fun aTitleSurvivesTheEngineWritesThatRewriteTheItem() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "a1",
+      title = "Test Title",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+      now = NOW,
+    )
+
+    repository.increment("a1")
+
+    assertEquals("Test Title", repository.library().first().title("a1"))
+  }
+
+  /** AC-12: the read model pairs each link with its state, including rule 10's signed-out flag. */
+  @Test
+  fun theLibraryPairsEveryLinkWithItsSyncState() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "a1",
+      title = "Test Title",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi"),
+          Link(TrackerId.ANILIST, "remote-anilist", missing = true),
+        ),
+      now = NOW,
+    )
+    repository.save(repository.state().copy(signedOut = setOf(TrackerId.BANGUMI)))
+
+    val trackers = repository.library().first().trackers(repository.state().item("a1")!!)
+
+    assertEquals(listOf(TrackerId.BANGUMI, TrackerId.ANILIST), trackers.map { it.tracker })
+    assertEquals(LinkSync.SignedOut, trackers.first().state)
+    assertEquals(LinkSync.Missing, trackers.last().state)
+  }
+
+  private fun before(): Item =
+    Item(
+      id = "a1",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      progress = 0,
+      total = 12,
+      statusChangedAt = NOW,
+      links =
+        listOf(
+          Link(
+            tracker = TrackerId.BANGUMI,
+            remoteId = "remote-bangumi",
+            confirmed =
+              RemoteEntry("remote-bangumi", Status.CURRENT, progress = 4, updatedAt = NOW),
+          ),
+          Link(tracker = TrackerId.ANILIST, remoteId = "remote-anilist"),
+        ),
+    )
+
+  /**
+   * Rule 10 and the signed-out requirement: a 401 marks the tracker signed out in storage and keeps
+   * the owed write, so nothing is lost while the owner signs in again.
+   */
+  @Test
+  fun unauthorizedMarksTheTrackerSignedOutAndKeepsItsOwedWrites() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        entry = RemoteEntry("remote-bangumi", Status.PLANNING, progress = 0, updatedAt = NOW),
+        writeResult = TrackerResult.Failed(TrackerFailure.Unauthorized),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.BANGUMI to bangumi),
+        tokens = tokens,
+      )
+    repository.save(
+      SyncState(
+        items =
+          listOf(
+            Item(
+              id = "a1",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 4,
+              total = 12,
+              statusChangedAt = NOW,
+              links =
+                listOf(
+                  Link(
+                    tracker = TrackerId.BANGUMI,
+                    remoteId = "remote-bangumi",
+                    offset = 0,
+                    owed = OwedWrite(status = Status.CURRENT, progress = 4),
+                  ),
+                ),
+            ),
+          ),
+      ),
+    )
+
+    val drained = repository.drain()
+    val stored = repository.state()
+
+    assertEquals(drained, stored)
+    assertTrue(stored.signedOut.contains(TrackerId.BANGUMI))
+    val link = stored.item("a1")!!.link(TrackerId.BANGUMI)!!
+    assertEquals(4, link.owed!!.progress)
+    assertEquals(TrackerFailure.Unauthorized, link.owed!!.failure)
+    assertNull(link.owed!!.dueAt)
+  }
+}

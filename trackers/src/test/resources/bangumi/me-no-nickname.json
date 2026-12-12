@@ -1,0 +1,12 @@
+{
+  "id": 9002,
+  "username": "test-user",
+  "nickname": "",
+  "user_group": 1,
+  "sign": "",
+  "avatar": {
+    "large": "https://lain.bgm.tv/pic/user/l/000/00/00/9002.jpg",
+    "medium": "https://lain.bgm.tv/pic/user/m/000/00/00/9002.jpg",
+    "small": "https://lain.bgm.tv/pic/user/s/000/00/00/9002.jpg"
+  }
+}

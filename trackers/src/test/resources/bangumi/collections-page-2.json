@@ -1,0 +1,27 @@
+{
+  "total": 3,
+  "limit": 2,
+  "offset": 2,
+  "data": [
+    {
+      "subject_id": 1003,
+      "subject_type": 2,
+      "rate": 0,
+      "type": 5,
+      "comment": "",
+      "tags": [],
+      "ep_status": 1,
+      "vol_status": 0,
+      "updated_at": "2025-12-30T00:00:00Z",
+      "private": false,
+      "subject": {
+        "id": 1003,
+        "type": 2,
+        "name": "Original Third",
+        "name_cn": "中文第三",
+        "eps": 12,
+        "volumes": 0
+      }
+    }
+  ]
+}

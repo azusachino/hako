@@ -1,0 +1,18 @@
+{
+  "data": {
+    "MediaList": {
+      "mediaId": 21,
+      "status": "CURRENT",
+      "progress": 5,
+      "updatedAt": 1767225600,
+      "media": {
+        "id": 21,
+        "title": {
+          "romaji": "Sousou no Frieren",
+          "english": "Frieren: Beyond Journey's End",
+          "native": "葬送のフリーレン"
+        }
+      }
+    }
+  }
+}

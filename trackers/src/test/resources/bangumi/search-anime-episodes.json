@@ -1,0 +1,18 @@
+{
+  "total": 1,
+  "limit": 20,
+  "offset": 0,
+  "data": [
+    {
+      "id": 1001,
+      "type": 2,
+      "name": "Original Title One",
+      "name_cn": "中文标题一",
+      "series": false,
+      "nsfw": false,
+      "locked": false,
+      "total_episodes": 12,
+      "eps": 12
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "data": {
+    "MediaList": {
+      "mediaId": 22,
+      "status": "REPEATING",
+      "progress": 9,
+      "updatedAt": 1767225600,
+      "media": {
+        "id": 22,
+        "title": {
+          "romaji": "Kimetsu no Yaiba",
+          "english": null,
+          "native": "鬼滅の刃"
+        }
+      }
+    }
+  }
+}

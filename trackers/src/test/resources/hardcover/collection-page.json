@@ -1,0 +1,31 @@
+{
+  "data": {
+    "user_books": [
+      {
+        "id": 9001,
+        "book_id": 101,
+        "status_id": 3,
+        "updated_at": "2026-01-02T03:04:05+00:00",
+        "user_book_reads": [
+          {
+            "id": 77,
+            "progress_pages": 412
+          }
+        ],
+        "book": {
+          "title": "Book 101"
+        }
+      },
+      {
+        "id": 9003,
+        "book_id": 102,
+        "status_id": 1,
+        "updated_at": "2026-01-03T03:04:05+00:00",
+        "user_book_reads": [],
+        "book": {
+          "title": "Book 102"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,143 @@
+package com.azusachino.hako.trackers
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * The GraphQL payloads and answers these operations read. Every type and field is named as
+ * Hardcover's published schema names it (`schema.graphql` in hardcoverapp/hardcover-docs, and the
+ * pages under `docs.hardcover.app/api/`); the client parses with `ignoreUnknownKeys`, so a field
+ * Hardcover adds later is not a break.
+ */
+
+/**
+ * One answer. `data` is the operation's object, `errors` what GraphQL refused; `error` and
+ * `error_description` are the plain body the API documents for its HTTP error codes, which a
+ * rejected request answers instead of an envelope.
+ */
+@Serializable
+internal data class HardcoverEnvelope(
+  val data: JsonElement? = null,
+  val errors: List<HardcoverGraphQLError> = emptyList(),
+  val error: String? = null,
+  @SerialName("error_description") val errorDescription: String? = null,
+)
+
+/** One entry of `errors`; `extensions.code` is where an auth failure says `invalid-jwt`. */
+@Serializable
+internal data class HardcoverGraphQLError(
+  val message: String = "",
+  val extensions: JsonObject? = null,
+)
+
+/** `me` is a function returning `[users!]!`, so the account is the array's one element. */
+@Serializable
+internal data class HardcoverMeData(@SerialName("me") val me: List<HardcoverUser>? = null)
+
+/** `users`: the account a token belongs to. */
+@Serializable internal data class HardcoverUser(val id: Int = 0, val username: String = "")
+
+/** `search` returns `SearchOutput`; `ids` are book ids and `error` is Typesense's refusal. */
+@Serializable
+internal data class HardcoverSearchData(@SerialName("search") val search: HardcoverSearch? = null)
+
+@Serializable
+internal data class HardcoverSearch(
+  val ids: List<Int>? = null,
+  val error: String? = null,
+)
+
+/** `editions`: one row per edition, whose `book_id` is the work a candidate names. */
+@Serializable
+internal data class HardcoverEditionsData(val editions: List<HardcoverEdition>? = null)
+
+@Serializable
+internal data class HardcoverEdition(
+  @SerialName("book_id") val bookId: Int = 0,
+  @SerialName("isbn_13") val isbn13: String? = null,
+  @SerialName("isbn_10") val isbn10: String? = null,
+)
+
+/** `books`: the work a candidate describes, with its first contribution's author. */
+@Serializable internal data class HardcoverBooksData(val books: List<HardcoverBook>? = null)
+
+@Serializable
+internal data class HardcoverBook(
+  val id: Int = 0,
+  val title: String? = null,
+  @SerialName("release_year") val releaseYear: Int? = null,
+  val pages: Int? = null,
+  val contributions: List<HardcoverContribution> = emptyList(),
+)
+
+/** What `facts` reads in one answer: the work's page count and its editions' ISBNs. */
+@Serializable
+internal data class HardcoverFactsData(
+  val books: List<HardcoverBook>? = null,
+  val editions: List<HardcoverEdition>? = null,
+)
+
+@Serializable internal data class HardcoverContribution(val author: HardcoverAuthor? = null)
+
+@Serializable internal data class HardcoverAuthor(val name: String = "")
+
+/** `user_books`: the viewer's shelf row for a book, and the read its pages live on. */
+@Serializable
+internal data class HardcoverUserBooksData(
+  @SerialName("user_books") val userBooks: List<HardcoverUserBook>? = null,
+)
+
+@Serializable
+internal data class HardcoverUserBook(
+  val id: Int,
+  @SerialName("book_id") val bookId: Int? = null,
+  @SerialName("status_id") val statusId: Int? = null,
+  @SerialName("updated_at") val updatedAt: String? = null,
+  @SerialName("user_book_reads") val reads: List<HardcoverRead> = emptyList(),
+  /** The `user_books.book` relationship: asked for only so the entry can carry its own title. */
+  val book: HardcoverBook? = null,
+)
+
+@Serializable
+internal data class HardcoverRead(
+  val id: Int,
+  @SerialName("progress_pages") val progressPages: Int? = null,
+)
+
+/** What `insert_user_book` and `update_user_book` answer: the id, `error`, and the row it wrote. */
+@Serializable
+internal data class HardcoverUserBookIdType(
+  val id: Int? = null,
+  val error: String? = null,
+  @SerialName("user_book") val userBook: HardcoverUserBook? = null,
+)
+
+/** What `insert_user_book_read` and `update_user_book_read` answer. */
+@Serializable
+internal data class HardcoverReadIdType(
+  val id: Int? = null,
+  val error: String? = null,
+  @SerialName("user_book_read") val read: HardcoverRead? = null,
+)
+
+@Serializable
+internal data class HardcoverInsertUserBookData(
+  @SerialName("insert_user_book") val inserted: HardcoverUserBookIdType? = null,
+)
+
+@Serializable
+internal data class HardcoverUpdateUserBookData(
+  @SerialName("update_user_book") val updated: HardcoverUserBookIdType? = null,
+)
+
+@Serializable
+internal data class HardcoverUpdateReadData(
+  @SerialName("update_user_book_read") val updated: HardcoverReadIdType? = null,
+)
+
+@Serializable
+internal data class HardcoverInsertReadData(
+  @SerialName("insert_user_book_read") val inserted: HardcoverReadIdType? = null,
+)

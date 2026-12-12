@@ -1,0 +1,83 @@
+package com.azusachino.hako.trackers
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+/**
+ * The GraphQL payloads and answers these operations read. Every field is named as AniList's schema
+ * names it (introspected from `https://graphql.anilist.co`); the client parses with
+ * `ignoreUnknownKeys`, so a field AniList adds later is not a break.
+ */
+
+/** One answer: `data` is the operation's object (or null), `errors` what AniList refused. */
+@Serializable
+internal data class AniListEnvelope(
+  val data: JsonElement? = null,
+  val errors: List<AniListError> = emptyList(),
+)
+
+/** An entry of `errors`. `status` is the HTTP status AniList means, even when it sent another. */
+@Serializable internal data class AniListError(val message: String = "", val status: Int? = null)
+
+@Serializable
+internal data class AniListViewerData(@SerialName("Viewer") val viewer: AniListViewer? = null)
+
+/** `User`: the account. */
+@Serializable internal data class AniListViewer(val id: Int = 0, val name: String = "")
+
+@Serializable internal data class AniListPageData(@SerialName("Page") val page: AniListPage? = null)
+
+@Serializable internal data class AniListPage(val media: List<AniListMedia> = emptyList())
+
+/**
+ * `Media`: an anime's `episodes`, a manga's `chapters` and `volumes`, which are the item's `total`.
+ */
+@Serializable
+internal data class AniListMedia(
+  val id: Int,
+  val title: AniListMediaTitle? = null,
+  val episodes: Int? = null,
+  val chapters: Int? = null,
+  val volumes: Int? = null,
+)
+
+@Serializable
+internal data class AniListMediaTitle(
+  val romaji: String = "",
+  val english: String? = null,
+  val native: String = "",
+)
+
+@Serializable
+internal data class AniListEntryData(@SerialName("MediaList") val entry: AniListEntry? = null)
+
+/**
+ * `MediaList`: one of the account's entries. `updatedAt` is Unix seconds; `media` is the related
+ * `Media`, asked for only to carry its own title alongside the entry.
+ */
+@Serializable
+internal data class AniListEntry(
+  val mediaId: Int,
+  val status: String? = null,
+  val progress: Int? = null,
+  val updatedAt: Int? = null,
+  val media: AniListMedia? = null,
+)
+
+@Serializable
+internal data class AniListCollectionData(
+  @SerialName("MediaListCollection") val collection: AniListCollection? = null,
+)
+
+/** `MediaListCollection`: the account's lists, the status ones and the custom ones alike. */
+@Serializable internal data class AniListCollection(val lists: List<AniListList> = emptyList())
+
+@Serializable internal data class AniListList(val entries: List<AniListEntry> = emptyList())
+
+@Serializable
+internal data class AniListSaveData(
+  @SerialName("SaveMediaListEntry") val saved: AniListSaved? = null,
+)
+
+@Serializable internal data class AniListSaved(val id: Int = 0)

@@ -1,0 +1,26 @@
+{
+  "data": {
+    "Page": {
+      "media": [
+        {
+          "id": 21,
+          "format": "TV",
+          "title": {
+            "romaji": "Sousou no Frieren",
+            "english": "Frieren: Beyond Journey's End",
+            "native": "葬送のフリーレン"
+          }
+        },
+        {
+          "id": 22,
+          "format": "TV",
+          "title": {
+            "romaji": "Mushishi",
+            "english": null,
+            "native": "蟲師"
+          }
+        }
+      ]
+    }
+  }
+}

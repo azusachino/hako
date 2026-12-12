@@ -1,0 +1,11 @@
+{
+  "data": {
+    "Viewer": null
+  },
+  "errors": [
+    {
+      "message": "Unauthorized.",
+      "status": 401
+    }
+  ]
+}

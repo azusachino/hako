@@ -1,0 +1,12 @@
+{
+  "data": {
+    "search": {
+      "ids": [101, 102],
+      "page": 1,
+      "per_page": 20,
+      "query": "dune",
+      "query_type": "Book",
+      "error": null
+    }
+  }
+}

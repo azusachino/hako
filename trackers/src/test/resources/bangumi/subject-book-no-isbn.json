@@ -1,0 +1,13 @@
+{
+  "id": 3002,
+  "type": 1,
+  "name": "Unnumbered Novel",
+  "name_cn": "无书号小说",
+  "summary": "",
+  "series": false,
+  "nsfw": false,
+  "locked": false,
+  "infobox": [
+    { "key": "页数", "value": "244" }
+  ]
+}

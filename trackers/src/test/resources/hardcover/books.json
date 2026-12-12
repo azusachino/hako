@@ -1,0 +1,30 @@
+{
+  "data": {
+    "books": [
+      {
+        "id": 102,
+        "title": "Dune Messiah",
+        "release_year": 1969,
+        "contributions": [
+          {
+            "author": {
+              "name": "Frank Herbert"
+            }
+          }
+        ]
+      },
+      {
+        "id": 101,
+        "title": "Dune",
+        "release_year": 1965,
+        "contributions": [
+          {
+            "author": {
+              "name": "Frank Herbert"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "data": {
+    "insert_user_book_read": {
+      "id": 79,
+      "error": null,
+      "user_book_read": {
+        "id": 79,
+        "progress_pages": 12
+      }
+    }
+  }
+}

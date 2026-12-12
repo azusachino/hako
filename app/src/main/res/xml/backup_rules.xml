@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The pre-Android-12 form of the same exclusion: devices on API 30 or lower read this file.
+  Source: https://developer.android.com/identity/data/autobackup#include-exclude-android-11
+-->
+<full-backup-content>
+    <exclude domain="file" path="tokens/" />
+</full-backup-content>

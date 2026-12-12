@@ -1,0 +1,83 @@
+package com.azusachino.hako.add
+
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.TrackerId
+import com.slack.circuit.runtime.CircuitUiEvent
+import com.slack.circuit.runtime.CircuitUiState
+import com.slack.circuit.runtime.screen.Screen
+import com.slack.circuit.serialization.CircuitSerializable
+import dev.zacsweers.metro.AppScope
+import kotlinx.serialization.Serializable
+
+/**
+ * AC-5 to AC-8. With [itemId] `null` it is the add journey: pick a kind, search one tracker, pick a
+ * result, then confirm or skip the other side's suggestion. With an [itemId] it is that item's
+ * links: re-search one, remove one, and set an anime link's episode offset (rule 11: removing a
+ * link changes no tracker).
+ */
+@CircuitSerializable(AppScope::class)
+@Serializable
+data class AddScreen(val itemId: String? = null) : Screen {
+  val editing: Boolean
+    get() = itemId != null
+
+  data class State(
+    val kind: Kind,
+    val sources: List<TrackerId>,
+    val source: TrackerId,
+    val query: String,
+    val candidates: List<Row>,
+    val picked: Row?,
+    val counterpart: TrackerId?,
+    val suggestions: List<Row>,
+    val links: List<LinkRow>,
+    val message: String?,
+    val eventSink: (Event) -> Unit,
+  ) : CircuitUiState
+
+  /** AC-5: [title] is the Chinese name and [alternateTitle] the original one, both on the row. */
+  data class Row(
+    val tracker: TrackerId,
+    val remoteId: String,
+    val title: String,
+    val alternateTitle: String?,
+    val total: Int? = null,
+  )
+
+  /** AC-8: one confirmed link, with the offset an anime's is editable through. */
+  data class LinkRow(
+    val tracker: TrackerId,
+    val remoteId: String,
+    val offset: Int,
+    val editableOffset: Boolean,
+    val missing: Boolean,
+  )
+
+  sealed interface Event : CircuitUiEvent {
+    data class ChooseKind(val kind: Kind) : Event
+
+    data class ChooseSource(val tracker: TrackerId) : Event
+
+    data class ChangeQuery(val query: String) : Event
+
+    data object Search : Event
+
+    /** AC-5: one result of the first search. */
+    data class Pick(val remoteId: String) : Event
+
+    /** AC-6 and AC-7: the suggested counterpart is linked. */
+    data class Confirm(val remoteId: String) : Event
+
+    /** AC-6 and AC-7: the owner links nothing else. */
+    data object Skip : Event
+
+    /** AC-8: search this link's tracker again, replacing it on confirm. */
+    data class ReSearch(val tracker: TrackerId) : Event
+
+    data class RemoveLink(val tracker: TrackerId) : Event
+
+    data class SetOffset(val tracker: TrackerId, val offset: Int) : Event
+
+    data object Back : Event
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "total": 2,
+  "limit": 20,
+  "offset": 0,
+  "data": [
+    {
+      "id": 1001,
+      "type": 2,
+      "name": "Original Title One",
+      "name_cn": "中文标题一",
+      "summary": "",
+      "series": false,
+      "nsfw": false,
+      "locked": false
+    },
+    {
+      "id": 1002,
+      "type": 2,
+      "name": "Original Title Two",
+      "name_cn": "",
+      "summary": "",
+      "series": false,
+      "nsfw": false,
+      "locked": false
+    }
+  ]
+}

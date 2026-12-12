@@ -1,0 +1,8 @@
+{
+  "data": {
+    "insert_user_book": {
+      "id": null,
+      "error": "Book 101 could not be added"
+    }
+  }
+}

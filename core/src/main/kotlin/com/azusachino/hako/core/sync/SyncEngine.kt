@@ -1,0 +1,158 @@
+package com.azusachino.hako.core.sync
+
+import com.azusachino.hako.core.mapping.ProgressMapping
+import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.TrackerId
+import java.time.Instant
+
+/** One link's reading from a pull: the entry, or `null` when the tracker no longer has it. */
+data class PullReading(
+  val itemId: String,
+  val tracker: TrackerId,
+  val entry: RemoteEntry?,
+)
+
+/**
+ * The sync rules as pure functions of (state, input, now). No I/O and no clock: the caller supplies
+ * [Instant]s, and every rule that needs a tracker goes through [SyncDriver].
+ */
+object SyncEngine {
+  /**
+   * Rules 1, 2 and 5: the log action lands on the item at once, and every link's owed write is
+   * replaced with the new target. [exact] is *correct progress* (rule 4).
+   */
+  fun log(
+    state: SyncState,
+    itemId: String,
+    now: Instant,
+    progress: Int? = null,
+    status: Status? = null,
+    exact: Boolean = false,
+  ): SyncState {
+    val item = state.item(itemId) ?: return state
+    var next = item
+    if (status != null && status != item.status)
+      next = next.copy(status = status, statusChangedAt = now)
+    if (progress != null) {
+      next = next.copy(progress = progress.coerceAtLeast(0))
+      val total = next.total
+      if (total != null && next.progress >= total && next.status != Status.COMPLETED) {
+        next = next.copy(status = Status.COMPLETED, statusChangedAt = now)
+      }
+    }
+    val owed = OwedWrite(status = next.status, progress = next.progress, exact = exact)
+    return state.withItem(next.copy(links = next.links.map { it.copy(owed = owed) }))
+  }
+
+  /** Rule 1's +1: one more unit, then rule 2. */
+  fun increment(state: SyncState, itemId: String, now: Instant): SyncState {
+    val item = state.item(itemId) ?: return state
+    return log(state, itemId, now, progress = item.progress + 1)
+  }
+
+  fun setStatus(state: SyncState, itemId: String, status: Status, now: Instant): SyncState =
+    log(state, itemId, now, status = status)
+
+  /** Rule 4's escape hatch: write this progress to every link, lowering it when it must. */
+  fun correctProgress(state: SyncState, itemId: String, progress: Int, now: Instant): SyncState =
+    log(state, itemId, now, progress = progress, exact = true)
+
+  /**
+   * Rules 6 to 9 and 11: adopt the highest remote progress, adopt a remote status only when it is
+   * newer than the local change, then owe a write to every link that now differs.
+   */
+  fun mergePull(state: SyncState, readings: List<PullReading>): SyncState {
+    val byItem = readings.groupBy { it.itemId }
+    if (byItem.isEmpty()) return state
+    return state.copy(
+      items = state.items.map { item -> byItem[item.id]?.let { mergeItem(item, it) } ?: item },
+    )
+  }
+
+  /** Rule 11: removing a link touches no tracker. */
+  fun removeLink(state: SyncState, itemId: String, tracker: TrackerId): SyncState {
+    val item = state.item(itemId) ?: return state
+    return state.withItem(item.copy(links = item.links.filterNot { it.tracker == tracker }))
+  }
+
+  /** Rule 11: removing an item writes nothing anywhere. */
+  fun removeItem(state: SyncState, itemId: String): SyncState =
+    state.copy(items = state.items.filterNot { it.id == itemId })
+
+  /** Linking refuses a tracker the kind does not reach, and keeps at most one link per tracker. */
+  fun addLink(state: SyncState, itemId: String, link: Link): SyncState {
+    val item = state.item(itemId) ?: return state
+    if (!item.kind.allows(link.tracker)) return state
+    return state.withItem(
+      item.copy(links = item.links.filterNot { it.tracker == link.tracker } + link),
+    )
+  }
+
+  private fun mergeItem(item: Item, readings: List<PullReading>): Item {
+    val entries = readings.mapNotNull { reading ->
+      item.link(reading.tracker)?.let { reading to it }
+    }
+
+    // Rule 7: a remote status counts as changed against that link's confirmed state, and only the
+    // latest such change beats the local statusChangedAt.
+    val adopted =
+      entries
+        .mapNotNull { (reading, link) ->
+          val entry = reading.entry ?: return@mapNotNull null
+          val changed = entry.status != link.confirmed?.status
+          if (changed && entry.updatedAt.isAfter(item.statusChangedAt)) entry else null
+        }
+        .maxByOrNull { it.updatedAt }
+    val status = adopted?.status ?: item.status
+    val statusChangedAt = adopted?.updatedAt ?: item.statusChangedAt
+
+    // Rule 6: progress is the maximum of local and every linked tracker's, mapped back — except
+    // while a *correct progress* write is owed, when the corrected value stands until it drains.
+    val exactOwed = item.links.any { it.owed?.exact == true }
+    var progress = item.progress
+    if (!exactOwed) {
+      for ((reading, link) in entries) {
+        val remote = reading.entry?.progress ?: continue
+        progress =
+          maxOf(progress, ProgressMapping.toLocal(link.tracker, item.kind, remote, link.offset))
+      }
+    }
+
+    val links =
+      item.links.map { link ->
+        val reading = readings.firstOrNull { it.tracker == link.tracker } ?: return@map link
+        // Rule 11: the tracker no longer has it; nothing is owed to an entry that is gone.
+        val entry = reading.entry ?: return@map link.copy(missing = true)
+        // Rule 6: a pending *correct progress* write keeps its exact progress, while its status
+        // follows the merged status (rule 7) so the drain never writes back a stale status.
+        val owed = link.owed
+        if (owed?.exact == true) {
+          return@map link.copy(
+            confirmed = entry,
+            missing = false,
+            owed = owed.copy(status = status),
+          )
+        }
+        val target = ProgressMapping.toRemote(link.tracker, item.kind, progress, link.offset)
+        // Rules 8 and 9: owe a write only where the tracker's own state differs from the merge.
+        val differs = entry.status != status || (target != null && target != entry.progress)
+        link.copy(
+          confirmed = entry,
+          missing = false,
+          owed = if (differs) OwedWrite(status = status, progress = progress) else null,
+        )
+      }
+
+    return item.copy(
+      status = status,
+      statusChangedAt = statusChangedAt,
+      progress = progress,
+      links = links,
+    )
+  }
+}

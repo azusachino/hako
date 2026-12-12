@@ -1,0 +1,29 @@
+.DEFAULT_GOAL := help
+
+ANDROID := ./gradlew --no-daemon
+
+.PHONY: help setup fmt fmt-check check validate e2e
+
+help: ## Show available commands
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+setup: ## Install the pinned tools with mise
+	mise install
+
+fmt: ## Format Markdown and Kotlin
+	mise exec -- rumdl fmt .
+	$(ANDROID) ktfmtFormat
+
+fmt-check: ## Check Markdown and Kotlin formatting
+	mise exec -- rumdl check .
+	$(ANDROID) ktfmtCheck
+
+check: fmt-check ## Fast checks plus every module's unit tests
+	$(ANDROID) :core:test :trackers:test :app:testDebugUnitTest
+
+validate: check ## Check plus lint and debug APK packaging
+	$(ANDROID) :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+
+e2e: ## Run the instrumented journey on the device named by ANDROID_SERIAL
+	@test -n "$(ANDROID_SERIAL)" || { echo 'Set ANDROID_SERIAL to the task-owned emulator serial' >&2; exit 2; }
+	$(ANDROID) :app:connectedDebugAndroidTest

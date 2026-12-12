@@ -1,0 +1,5 @@
+{
+  "title": "Bad Request",
+  "description": "keyword is required",
+  "details": { "error": "keyword is required", "path": "body.keyword" }
+}

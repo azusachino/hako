@@ -1,0 +1,25 @@
+{
+  "id": 3001,
+  "type": 1,
+  "name": "A Light Novel",
+  "name_cn": "轻小说",
+  "summary": "",
+  "series": false,
+  "nsfw": false,
+  "locked": false,
+  "infobox": [
+    {
+      "key": "ISBN",
+      "value": "9784041000000"
+    },
+    {
+      "key": "页数",
+      "value": "320"
+    },
+    {
+      "key": "出版社",
+      "value": "A Publisher"
+    }
+  ],
+  "platform": "小说"
+}

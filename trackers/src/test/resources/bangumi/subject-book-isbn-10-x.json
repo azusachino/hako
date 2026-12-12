@@ -1,0 +1,17 @@
+{
+  "id": 3006,
+  "type": 1,
+  "name": "An Older Edition",
+  "name_cn": "旧版",
+  "summary": "",
+  "series": false,
+  "nsfw": false,
+  "locked": false,
+  "infobox": [
+    {
+      "key": "ISBN",
+      "value": [{ "k": "ISBN-10", "v": "4-04-100001-X" }]
+    },
+    { "key": "页数", "value": "240" }
+  ]
+}

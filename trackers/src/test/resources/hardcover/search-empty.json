@@ -1,0 +1,12 @@
+{
+  "data": {
+    "search": {
+      "ids": [],
+      "page": 1,
+      "per_page": 20,
+      "query": "no such book",
+      "query_type": "Book",
+      "error": null
+    }
+  }
+}

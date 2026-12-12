@@ -1,0 +1,11 @@
+{
+  "data": {
+    "MediaList": null
+  },
+  "errors": [
+    {
+      "message": "Not Found.",
+      "status": 404
+    }
+  ]
+}

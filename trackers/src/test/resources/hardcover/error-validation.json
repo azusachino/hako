@@ -1,0 +1,7 @@
+{
+  "errors": [
+    {
+      "message": "field 'nope' not found in type: 'query_root'"
+    }
+  ]
+}

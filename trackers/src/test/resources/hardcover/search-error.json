@@ -1,0 +1,12 @@
+{
+  "data": {
+    "search": {
+      "ids": null,
+      "page": 1,
+      "per_page": 20,
+      "query": "a",
+      "query_type": "Book",
+      "error": "query must be at least 2 characters"
+    }
+  }
+}

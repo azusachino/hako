@@ -1,0 +1,14 @@
+{
+  "id": 3004,
+  "type": 1,
+  "name": "Hyphenated",
+  "name_cn": "带连字符的书号",
+  "summary": "",
+  "series": false,
+  "nsfw": false,
+  "locked": false,
+  "infobox": [
+    { "key": "ISBN", "value": "978-4-04-100000-0" },
+    { "key": "页数", "value": "256" }
+  ]
+}

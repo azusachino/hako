@@ -1,0 +1,27 @@
+{
+  "total": 1,
+  "limit": 50,
+  "offset": 0,
+  "data": [
+    {
+      "subject_id": 6001,
+      "subject_type": 1,
+      "rate": 7,
+      "type": 3,
+      "comment": "",
+      "tags": [],
+      "ep_status": 30,
+      "vol_status": 5,
+      "updated_at": "2026-01-05T00:00:00Z",
+      "private": false,
+      "subject": {
+        "id": 6001,
+        "type": 1,
+        "name": "Honzuki no Gekokujou",
+        "name_cn": "小书痴的下克上",
+        "eps": 30,
+        "volumes": 5
+      }
+    }
+  ]
+}

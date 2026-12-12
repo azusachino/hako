@@ -1,0 +1,5 @@
+{
+  "error": "insufficient_scope",
+  "error_description": "This token needs the write:library scope",
+  "scope": "write:library"
+}

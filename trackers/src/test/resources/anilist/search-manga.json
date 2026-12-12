@@ -1,0 +1,26 @@
+{
+  "data": {
+    "Page": {
+      "media": [
+        {
+          "id": 31,
+          "format": "NOVEL",
+          "title": {
+            "romaji": "Kino no Tabi",
+            "english": "Kino's Journey",
+            "native": "キノの旅"
+          }
+        },
+        {
+          "id": 32,
+          "format": "MANGA",
+          "title": {
+            "romaji": "Yotsuba to!",
+            "english": null,
+            "native": "よつばと!"
+          }
+        }
+      ]
+    }
+  }
+}

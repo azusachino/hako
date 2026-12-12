@@ -1,0 +1,115 @@
+package com.azusachino.hako.core.model
+
+import java.time.Instant
+import kotlin.time.Duration
+
+/** The three media kinds, and the trackers each one reaches (intent's table). */
+enum class Kind {
+  ANIME,
+  MANGA,
+  BOOK;
+
+  val trackers: Set<TrackerId>
+    get() =
+      when (this) {
+        ANIME,
+        MANGA -> setOf(TrackerId.BANGUMI, TrackerId.ANILIST)
+        BOOK -> setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER)
+      }
+
+  fun allows(tracker: TrackerId): Boolean = tracker in trackers
+}
+
+enum class Status {
+  PLANNING,
+  CURRENT,
+  COMPLETED,
+  PAUSED,
+  DROPPED,
+}
+
+enum class TrackerId {
+  BANGUMI,
+  ANILIST,
+  HARDCOVER,
+}
+
+/**
+ * One entry as a tracker confirmed it, in the tracker's own progress unit.
+ *
+ * [title] is the name the tracker's own response carried for the entry, when it carried one. It is
+ * display data — the inbox's row, the title of an item made from an inbox entry — and **no sync or
+ * mapping step reads it**: the engine merges status, progress and time only (rules 6 to 9), so a
+ * title that disagrees between trackers changes nothing here.
+ */
+data class RemoteEntry(
+  val remoteId: String,
+  val status: Status,
+  val progress: Int?,
+  val updatedAt: Instant,
+  val title: String? = null,
+)
+
+/** Why a tracker call failed; the engine reacts to the case, not to a message. */
+sealed interface TrackerFailure {
+  data object Transient : TrackerFailure
+
+  data class RateLimited(val retryAfter: Duration) : TrackerFailure
+
+  data object Unauthorized : TrackerFailure
+
+  data class Rejected(val reason: String) : TrackerFailure
+}
+
+/** The pending write for one link: target state, plus rule 10's retry bookkeeping. */
+data class OwedWrite(
+  val status: Status? = null,
+  val progress: Int? = null,
+  /** Rule 4's *correct progress*: write this progress even when it is lower. */
+  val exact: Boolean = false,
+  val attempts: Int = 0,
+  /** When the write may be retried; `null` means now. */
+  val dueAt: Instant? = null,
+  val failure: TrackerFailure? = null,
+)
+
+/** An item's confirmed counterpart on one tracker. */
+data class Link(
+  val tracker: TrackerId,
+  val remoteId: String,
+  val offset: Int = 0,
+  val confirmed: RemoteEntry? = null,
+  val owed: OwedWrite? = null,
+  /** Rule 11: the entry is gone from the tracker's collection; nothing is deleted locally. */
+  val missing: Boolean = false,
+)
+
+data class Item(
+  val id: String,
+  val kind: Kind,
+  val status: Status = Status.PLANNING,
+  val progress: Int = 0,
+  val total: Int? = null,
+  val statusChangedAt: Instant,
+  val links: List<Link> = emptyList(),
+) {
+  fun link(tracker: TrackerId): Link? = links.firstOrNull { it.tracker == tracker }
+}
+
+/** Everything the engine reads and returns; there is no other mutable state. */
+data class SyncState(
+  val items: List<Item> = emptyList(),
+  val signedOut: Set<TrackerId> = emptySet(),
+) {
+  fun item(id: String): Item? = items.firstOrNull { it.id == id }
+
+  fun withItem(item: Item): SyncState =
+    copy(items = items.map { if (it.id == item.id) item else it })
+
+  fun withLink(itemId: String, link: Link): SyncState =
+    withItem(
+      item(itemId)?.let { item ->
+        item.copy(links = item.links.map { if (it.tracker == link.tracker) link else it })
+      } ?: return this,
+    )
+}

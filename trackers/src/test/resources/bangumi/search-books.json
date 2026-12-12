@@ -1,0 +1,17 @@
+{
+  "total": 1,
+  "limit": 20,
+  "offset": 0,
+  "data": [
+    {
+      "id": 3001,
+      "type": 1,
+      "name": "A Light Novel",
+      "name_cn": "轻小说",
+      "summary": "",
+      "series": false,
+      "nsfw": false,
+      "locked": false
+    }
+  ]
+}

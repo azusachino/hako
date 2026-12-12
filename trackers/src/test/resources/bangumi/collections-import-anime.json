@@ -1,0 +1,47 @@
+{
+  "total": 2,
+  "limit": 50,
+  "offset": 0,
+  "data": [
+    {
+      "subject_id": 5001,
+      "subject_type": 2,
+      "rate": 8,
+      "type": 3,
+      "comment": "",
+      "tags": [],
+      "ep_status": 12,
+      "vol_status": 0,
+      "updated_at": "2026-01-03T00:00:00Z",
+      "private": false,
+      "subject": {
+        "id": 5001,
+        "type": 2,
+        "name": "Sousou no Frieren",
+        "name_cn": "葬送的芙莉莲",
+        "eps": 28,
+        "volumes": 0
+      }
+    },
+    {
+      "subject_id": 5002,
+      "subject_type": 2,
+      "rate": 0,
+      "type": 2,
+      "comment": "",
+      "tags": [],
+      "ep_status": 26,
+      "vol_status": 0,
+      "updated_at": "2026-01-04T00:00:00Z",
+      "private": false,
+      "subject": {
+        "id": 5002,
+        "type": 2,
+        "name": "Cowboy Bebop",
+        "name_cn": "星际牛仔",
+        "eps": 26,
+        "volumes": 0
+      }
+    }
+  ]
+}

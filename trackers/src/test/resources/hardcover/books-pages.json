@@ -1,0 +1,19 @@
+{
+  "data": {
+    "books": [
+      {
+        "id": 101,
+        "title": "Dune",
+        "release_year": 1965,
+        "pages": 412,
+        "contributions": [
+          {
+            "author": {
+              "name": "Frank Herbert"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

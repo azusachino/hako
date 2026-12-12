@@ -1,0 +1,11 @@
+{
+  "errors": [
+    {
+      "message": "invalid jwt token",
+      "extensions": {
+        "code": "invalid-jwt",
+        "path": "$"
+      }
+    }
+  ]
+}

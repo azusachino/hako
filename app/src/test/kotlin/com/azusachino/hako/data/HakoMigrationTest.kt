@@ -1,0 +1,124 @@
+package com.azusachino.hako.data
+
+import android.app.Instrumentation
+import androidx.room3.testing.MigrationTestHelper
+import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.sqlite.execSQL
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * Every schema version an install may already have, migrated to the newest one and validated
+ * against the exported schema it has to match. Room 3's helper is the documented way to do that; it
+ * reads `app/schemas/com.azusachino.hako.data.HakoDatabase/<version>.json`, which the KSP argument
+ * `room.schemaLocation` exports.
+ *
+ * Sources:
+ * - https://developer.android.com/training/data-storage/room/migrating-db-versions#test
+ * - https://developer.android.com/reference/androidx/room3/testing/MigrationTestHelper
+ */
+@RunWith(RobolectricTestRunner::class)
+class HakoMigrationTest {
+  private val instrumentation: Instrumentation = InstrumentationRegistry.getInstrumentation()
+
+  @get:Rule
+  val helper =
+    MigrationTestHelper(
+      instrumentation = instrumentation,
+      file = instrumentation.targetContext.getDatabasePath(TEST_DATABASE),
+      driver = AndroidSQLiteDriver(),
+      databaseClass = HakoDatabase::class,
+    )
+
+  /**
+   * v1 → v3: AC-9's title arrives nullable and AC-22's inbox table arrives, with the row intact.
+   */
+  @Test
+  fun v1MigratesToTheNewestVersionAndKeepsItsRows() = runTest {
+    helper.createDatabase(1).use { connection ->
+      connection.execSQL(
+        "INSERT INTO items (id, kind, status, progress, total, statusChangedAt) " +
+          "VALUES ('a1', 'ANIME', 'CURRENT', 5, 12, 0)",
+      )
+    }
+
+    helper.runMigrationsAndValidate(4, HakoMigrations.ALL).use { migrated ->
+      migrated.prepare("SELECT id, title, progress FROM items").use { row ->
+        assertTrue(row.step())
+        assertEquals("a1", row.getText(0))
+        assertTrue(row.isNull(1))
+        assertEquals(5L, row.getLong(2))
+      }
+      // AC-22's table exists and holds nothing on an upgraded install.
+      migrated.prepare("SELECT COUNT(*) FROM inbox").use { count ->
+        assertTrue(count.step())
+        assertEquals(0L, count.getLong(0))
+      }
+    }
+  }
+
+  /** v2 → v4: the inbox arrives, and so does a link's confirmed title; the item keeps its title. */
+  @Test
+  fun v2MigratesToTheNewestVersionWithItsTitle() = runTest {
+    helper.createDatabase(2).use { connection ->
+      connection.execSQL(
+        "INSERT INTO items (id, title, kind, status, progress, total, statusChangedAt) " +
+          "VALUES ('b1', 'A Title', 'MANGA', 'PLANNING', 0, NULL, 0)",
+      )
+    }
+
+    helper.runMigrationsAndValidate(4, HakoMigrations.ALL - HakoMigrations.MIGRATION_1_2).use {
+      migrated ->
+      migrated.prepare("SELECT title FROM items WHERE id = 'b1'").use { row ->
+        assertTrue(row.step())
+        assertEquals("A Title", row.getText(0))
+      }
+      // AC-22: an inbox row round-trips through the v3 schema's own columns.
+      migrated.execSQL(
+        "INSERT INTO inbox (tracker, remoteId, title, kind, status, progress, updatedAt, ignored) " +
+          "VALUES ('ANILIST', '2002', '', 'ANIME', 'PLANNING', 0, 1, 0)",
+      )
+      migrated.prepare("SELECT remoteId, ignored FROM inbox").use { row ->
+        assertTrue(row.step())
+        assertEquals("2002", row.getText(0))
+        assertEquals(0L, row.getLong(1))
+      }
+    }
+  }
+
+  /** v3 → v4: an existing link gains a nullable title column, and a new one may set it. */
+  @Test
+  fun v3GivesEveryLinkRoomForItsConfirmedTitle() = runTest {
+    helper.createDatabase(3).use { connection ->
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, offset, missing) " +
+          "VALUES ('c1', 'ANILIST', '21', 0, 0)",
+      )
+    }
+
+    helper.runMigrationsAndValidate(4, listOf(HakoMigrations.MIGRATION_3_4)).use { migrated ->
+      migrated.prepare("SELECT confirmed_title FROM links WHERE itemId = 'c1'").use { row ->
+        assertTrue(row.step())
+        assertTrue(row.isNull(0))
+      }
+      migrated.execSQL(
+        "UPDATE links SET confirmed_title = 'Sousou no Frieren' WHERE itemId = 'c1'",
+      )
+      migrated.prepare("SELECT confirmed_title FROM links").use { row ->
+        assertTrue(row.step())
+        assertEquals("Sousou no Frieren", row.getText(0))
+      }
+    }
+  }
+
+  private companion object {
+    /** The helper deletes and recreates this file per test. */
+    const val TEST_DATABASE: String = "hako-migration-test.db"
+  }
+}
