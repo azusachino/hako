@@ -52,13 +52,7 @@ class AccountsPresenter(
 
     // AC-2: a redirect the viewer refused says the same thing a refused paste does.
     LaunchedEffect(redirect) {
-      message =
-        when (redirect) {
-          is SignInResult.SignedIn -> null
-          SignInResult.Rejected -> AccountsScreen.SignInMessage.Rejected(TrackerId.ANILIST)
-          SignInResult.Unchecked -> AccountsScreen.SignInMessage.CouldNotCheck(TrackerId.ANILIST)
-          null -> message
-        }
+      redirect?.let { outcome -> message = outcome.result.message(outcome.tracker) }
     }
 
     return AccountsScreen.State(
@@ -67,9 +61,19 @@ class AccountsPresenter(
           account.copy(
             tokenInput = tokenInputs[account.tracker].orEmpty(),
             tokenPageUrl = account.tracker.tokenPageUrl(),
+            browserSignIn = account.tracker.hasBrowserGrant(),
+            browserSignInBlocked = browserSignInBlocked(account.tracker),
           )
         },
-      aniListOAuth = aniListOAuth(),
+      // AC-3 and AC-39: built on the tap, because Bangumi's URL carries a fresh `state` per
+      // attempt.
+      browserAuthorizeUrl = { tracker ->
+        when (tracker) {
+          TrackerId.BANGUMI -> accountSignIn.beginBangumiSignIn()
+          TrackerId.ANILIST -> accountSignIn.aniListAuthorizeUrl
+          TrackerId.HARDCOVER -> null
+        }
+      },
       message = message,
       eventSink = { event ->
         when (event) {
@@ -106,27 +110,36 @@ class AccountsPresenter(
     when (this) {
       is SignInResult.SignedIn -> null
       SignInResult.Rejected -> AccountsScreen.SignInMessage.Rejected(tracker)
+      SignInResult.Mismatched -> AccountsScreen.SignInMessage.Mismatched(tracker)
       SignInResult.Unchecked -> AccountsScreen.SignInMessage.CouldNotCheck(tracker)
     }
 
-  private fun aniListOAuth(): AccountsScreen.AniListOAuth {
-    val url = accountSignIn.aniListAuthorizeUrl
-    return AccountsScreen.AniListOAuth(
-      enabled = url != null,
-      authorizeUrl = url,
-      explanation =
-        if (url == null) {
+  /**
+   * AC-3 and AC-39: a tracker with a browser grant whose client id (and, for Bangumi, secret) is
+   * not configured says so beside a disabled button, and token paste stays the way in.
+   */
+  private fun browserSignInBlocked(tracker: TrackerId): String? =
+    when (tracker) {
+      TrackerId.BANGUMI ->
+        if (accountSignIn.bangumiConfigured) null
+        else
+          "Set hako.bangumi.clientId and hako.bangumi.clientSecret in local.properties to sign in " +
+            "with Bangumi; paste a token instead."
+      TrackerId.ANILIST ->
+        if (accountSignIn.aniListAuthorizeUrl != null) null
+        else
           "Set hako.anilist.clientId in local.properties to sign in with AniList; paste a token instead."
-        } else {
-          null
-        },
-    )
-  }
+      TrackerId.HARDCOVER -> null
+    }
 }
 
 /** AC-40: only Hardcover has no browser grant of its own, so only it offers a token page. */
 private fun TrackerId.tokenPageUrl(): String? =
   if (this == TrackerId.HARDCOVER) HARDCOVER_TOKEN_PAGE else null
+
+/** AC-3 and AC-39: Bangumi and AniList sign in through the browser; Hardcover takes a paste. */
+private fun TrackerId.hasBrowserGrant(): Boolean =
+  this == TrackerId.BANGUMI || this == TrackerId.ANILIST
 
 /**
  * AC-40: the token page shows the token as `Bearer <token>`, and a clipboard carries whatever the

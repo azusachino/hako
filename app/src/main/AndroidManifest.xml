@@ -37,6 +37,20 @@
 
                 <data android:scheme="hako" android:host="anilist-auth" />
             </intent-filter>
+
+            <!--
+              AC-39: Bangumi's authorization code grant redirects here with `code` and `state`.
+              Source: https://github.com/bangumi/api/blob/master/docs-raw/How-to-Auth.md (the
+              redirect URI is the one registered at https://bgm.tv/dev/app and in this filter).
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="hako" android:host="bangumi-auth" />
+            </intent-filter>
         </activity>
 
         <!--

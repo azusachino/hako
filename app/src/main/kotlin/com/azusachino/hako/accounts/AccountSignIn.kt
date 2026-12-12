@@ -6,6 +6,8 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import java.security.SecureRandom
+import java.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,12 +15,16 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Signing in and out of the three trackers, with the order AC-1 to AC-4 require: the tracker's
  * `viewer` endpoint decides whether a token is a token at all, and only then is it stored.
+ *
+ * AC-39's browser grant is here too, because it ends in the same place a paste does: the code is
+ * exchanged for tokens, `viewer` checks the access token, and only then are the tokens stored.
  */
 class AccountSignIn(
   private val trackers: Map<TrackerId, Tracker>,
   private val tokenStore: TokenStore,
   private val repository: HakoRepository,
   aniListClientId: String?,
+  private val bangumi: BangumiSession? = null,
 ) {
   /**
    * AC-3: the implicit grant's authorize URL, or `null` when no client id was configured, which
@@ -27,9 +33,23 @@ class AccountSignIn(
   val aniListAuthorizeUrl: String? =
     aniListClientId?.trim()?.takeIf { it.isNotEmpty() }?.let(AniListAuth::authorizeUrl)
 
+  /**
+   * AC-39: whether Bangumi's browser grant is configured. Without the client id and secret the
+   * button is disabled and a pasted token is the way in; the screen says why ([AccountsScreen]).
+   */
+  val bangumiConfigured: Boolean
+    get() = bangumi?.configured == true
+
+  /**
+   * AC-39: the `state` of the attempt whose authorize page was handed to the browser. It is read
+   * and dropped by [signInWithBangumiRedirect], so one attempt's redirect is answered once, and a
+   * state this app did not generate is refused.
+   */
+  private var pendingState: String? = null
+
   private val _changes = MutableStateFlow(0)
 
-  private val _redirect = MutableStateFlow<SignInResult?>(null)
+  private val _redirect = MutableStateFlow<RedirectOutcome?>(null)
 
   /**
    * AC-1: every sign-in, sign-out and deep-link result bumps this, so a screen reloads its names.
@@ -41,7 +61,7 @@ class AccountSignIn(
    * handled by the activity, not by a screen, so its outcome reaches the screen from here — the
    * same three cases a pasted token has, because [signInWithRedirect] goes through [signIn].
    */
-  val redirectResult: StateFlow<SignInResult?> = _redirect.asStateFlow()
+  val redirectResult: StateFlow<RedirectOutcome?> = _redirect.asStateFlow()
 
   /** AC-1: one row per tracker, carrying the name its `viewer` returned when a token is stored. */
   suspend fun accounts(): List<AccountsScreen.Account> =
@@ -84,10 +104,63 @@ class AccountSignIn(
         is AniListAuth.Redirect.Denied -> SignInResult.Rejected
         AniListAuth.Redirect.Missing -> SignInResult.Unchecked
       }
-    _redirect.value = result
-    _changes.value += 1
+    report(TrackerId.ANILIST, result)
     return result
   }
+
+  /**
+   * AC-39: one browser attempt — a random `state` kept here, and Bangumi's authorize page carrying
+   * it. The page is built per tap so the state belongs to one attempt; `null` when the client is
+   * not configured, which is when the button is disabled.
+   */
+  fun beginBangumiSignIn(): String? {
+    val session = bangumi ?: return null
+    val state = randomState()
+    pendingState = state
+    return session.authorizeUrl(state)
+  }
+
+  /**
+   * AC-39: what Bangumi sent back. Only a code whose `state` is the one this app generated is
+   * exchanged; a denial, a missing code and a state that does not match show an error and store
+   * nothing, so a redirect someone else crafted cannot put a token in the store.
+   */
+  suspend fun signInWithBangumiRedirect(query: String?): SignInResult {
+    val session = bangumi
+    val state = pendingState.also { pendingState = null }
+    val result =
+      when (val redirect = BangumiRedirect.parseRedirect(query)) {
+        is BangumiRedirect.Redirect.Code ->
+          when {
+            session == null || state == null || redirect.state != state -> SignInResult.Mismatched
+            else -> signInWithCode(session, redirect.code)
+          }
+        is BangumiRedirect.Redirect.Denied -> SignInResult.Rejected
+        BangumiRedirect.Redirect.Missing -> SignInResult.Mismatched
+      }
+    report(TrackerId.BANGUMI, result)
+    return result
+  }
+
+  /**
+   * AC-39: the exchange, then `viewer` on the access token it returned, then storage — the refresh
+   * token and expiry only for a token `viewer` accepted, so a refused exchange leaves nothing.
+   */
+  private suspend fun signInWithCode(session: BangumiSession, code: String): SignInResult =
+    when (val exchange = session.exchange(code)) {
+      is TrackerResult.Failed ->
+        when (exchange.failure) {
+          TrackerFailure.Unauthorized,
+          is TrackerFailure.Rejected -> SignInResult.Rejected
+          TrackerFailure.Transient,
+          is TrackerFailure.RateLimited -> SignInResult.Unchecked
+        }
+      is TrackerResult.Ok -> {
+        val signedIn = signIn(TrackerId.BANGUMI, exchange.value.accessToken)
+        if (signedIn is SignInResult.SignedIn) session.remember(exchange.value)
+        signedIn
+      }
+    }
 
   /** AC-4: signing out deletes the token and clears the signed-out flag rule 10 set. */
   suspend fun signOut(tracker: TrackerId) {
@@ -103,13 +176,33 @@ class AccountSignIn(
       is TrackerResult.Failed -> null
     }
   }
+
+  /** AC-2 and AC-39: a browser redirect reaches the screen from here, whichever tracker sent it. */
+  private fun report(tracker: TrackerId, result: SignInResult) {
+    _redirect.value = RedirectOutcome(tracker, result)
+    _changes.value += 1
+  }
+
+  /** AC-39: 256 random bits, base64url, so one attempt's state cannot be guessed from another's. */
+  private fun randomState(): String =
+    Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
+
+  private companion object {
+    val random = SecureRandom()
+  }
 }
 
-/** What one sign-in attempt did, in the three cases AC-2 tells apart. */
+/** AC-2 and AC-39: which tracker a browser redirect was for, and what it did. */
+data class RedirectOutcome(val tracker: TrackerId, val result: SignInResult)
+
+/** What one sign-in attempt did, in the cases AC-2 and AC-39 tell apart. */
 sealed interface SignInResult {
   data class SignedIn(val name: String) : SignInResult
 
   data object Rejected : SignInResult
+
+  /** AC-39: a redirect this app did not start, or one with no code: refused before any exchange. */
+  data object Mismatched : SignInResult
 
   data object Unchecked : SignInResult
 }

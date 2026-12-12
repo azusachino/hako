@@ -145,40 +145,65 @@ class AccountsPresenterTest {
     }
   }
 
-  /** AC-3: with a client id the OAuth button is live and carries the authorize URL. */
+  /** AC-3: with a client id AniList's browser button is live and carries the authorize URL. */
   @Test
-  fun aniListOAuthIsEnabledWithAClientId() = runTest {
+  fun aniListBrowserSignInIsEnabledWithAClientId() = runTest {
     presenter(emptyList(), tokenStore(), clientId = "test-client-id").test {
-      val state = awaitItem()
+      val state = awaitState { it.accounts.size == TrackerId.entries.size }
 
-      assertTrue(state.aniListOAuth.enabled)
+      val aniList = state.accounts.first { it.tracker == TrackerId.ANILIST }
+      assertTrue(aniList.browserSignIn)
+      assertNull(aniList.browserSignInBlocked)
       assertEquals(
         "https://anilist.co/api/v2/oauth/authorize?client_id=test-client-id&response_type=token",
-        state.aniListOAuth.authorizeUrl,
+        state.browserAuthorizeUrl(TrackerId.ANILIST),
       )
-      assertNull(state.aniListOAuth.explanation)
       cancelAndIgnoreRemainingEvents()
     }
   }
 
   /** AC-3: without a client id the button is disabled, explained, and paste still works. */
   @Test
-  fun aniListOAuthIsDisabledWithoutAClientId() = runTest {
+  fun aniListBrowserSignInIsDisabledWithoutAClientId() = runTest {
     presenter(emptyList(), tokenStore(), clientId = null).test {
-      val state = awaitItem()
+      val state = awaitState { it.accounts.size == TrackerId.entries.size }
 
-      assertFalse(state.aniListOAuth.enabled)
-      assertNull(state.aniListOAuth.authorizeUrl)
-      assertNotNull(state.aniListOAuth.explanation)
+      val aniList = state.accounts.first { it.tracker == TrackerId.ANILIST }
+      assertTrue(aniList.browserSignIn)
+      assertNotNull(aniList.browserSignInBlocked)
+      assertNull(state.browserAuthorizeUrl(TrackerId.ANILIST))
       cancelAndIgnoreRemainingEvents()
     }
   }
 
   /** AC-3: a blank client id is no client id, so the build without the key stays usable. */
   @Test
-  fun aniListOAuthIsDisabledWithABlankClientId() = runTest {
+  fun aniListBrowserSignInIsDisabledWithABlankClientId() = runTest {
     presenter(emptyList(), tokenStore(), clientId = " ").test {
-      assertFalse(awaitItem().aniListOAuth.enabled)
+      val state = awaitState { it.accounts.size == TrackerId.entries.size }
+
+      assertNotNull(
+        state.accounts.first { it.tracker == TrackerId.ANILIST }.browserSignInBlocked,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-39: Bangumi's row carries its browser button as well, and without the client id and secret
+   * the button is disabled with the reason while its token field still works.
+   */
+  @Test
+  fun bangumiBrowserSignInIsDisabledWithoutItsClient() = runTest {
+    presenter(emptyList(), tokenStore()).test {
+      val state = awaitState { it.accounts.size == TrackerId.entries.size }
+
+      val bangumi = state.accounts.first { it.tracker == TrackerId.BANGUMI }
+      assertTrue(bangumi.browserSignIn)
+      assertNotNull(bangumi.browserSignInBlocked)
+      assertNull(state.browserAuthorizeUrl(TrackerId.BANGUMI))
+      // AC-40 and AC-3: Hardcover has no browser grant of its own.
+      assertFalse(state.accounts.first { it.tracker == TrackerId.HARDCOVER }.browserSignIn)
       cancelAndIgnoreRemainingEvents()
     }
   }

@@ -18,7 +18,12 @@ import kotlinx.serialization.Serializable
 data object AccountsScreen : Screen {
   data class State(
     val accounts: List<Account>,
-    val aniListOAuth: AniListOAuth,
+    /**
+     * AC-3 and AC-39: the browser URL for a tracker's OAuth, built when the owner taps. Bangumi's
+     * carries a fresh `state` per attempt, so it cannot be a value the state holds; `null` means
+     * the button is disabled and [Account.browserSignInBlocked] says why.
+     */
+    val browserAuthorizeUrl: (TrackerId) -> String?,
     val message: SignInMessage?,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
@@ -35,24 +40,29 @@ data object AccountsScreen : Screen {
     val name: String?,
     val tokenInput: String = "",
     val tokenPageUrl: String? = null,
+    /**
+     * AC-3 and AC-39: this tracker signs in through the browser — AniList through its implicit
+     * grant, Bangumi through the authorization code grant — so its row carries that button.
+     */
+    val browserSignIn: Boolean = false,
+    /**
+     * AC-39: why the browser button is disabled, which is a missing client id or secret in
+     * gitignored `local.properties`; paste stays the way in either way.
+     */
+    val browserSignInBlocked: String? = null,
   ) {
     val signedIn: Boolean
       get() = name != null
   }
 
   /**
-   * AC-3: AniList's implicit grant needs the app's client id, which comes from gitignored
-   * `local.properties`; without it the button is disabled and paste stays available.
+   * AC-2: what the screen says after a paste or a redirect that did not become a signed-in account.
    */
-  data class AniListOAuth(
-    val enabled: Boolean,
-    val authorizeUrl: String?,
-    val explanation: String?,
-  )
-
-  /** AC-2: what the screen says after a paste that did not become a signed-in account. */
   sealed interface SignInMessage {
     data class Rejected(val tracker: TrackerId) : SignInMessage
+
+    /** AC-39: a redirect without the `state` this app generated, or without a code. */
+    data class Mismatched(val tracker: TrackerId) : SignInMessage
 
     data class CouldNotCheck(val tracker: TrackerId) : SignInMessage
   }
