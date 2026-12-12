@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -33,63 +34,69 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-5 to AC-8's screen. The result row is where AC-5's two names show; the suggestion block is
- * AC-6's and AC-7's confirm-or-skip; the link block is AC-8's re-search, remove and offset.
+ * AC-6's and AC-7's confirm-or-skip; the link block is AC-8's re-search, remove and offset. The app
+ * bar carries the title and the back arrow, so the body has neither.
  */
 @CircuitInject(AddScreen::class, AppScope::class)
 @Inject
 class AddUi : Ui<AddScreen.State> {
   @Composable
   override fun Content(state: AddScreen.State, modifier: Modifier) {
-    Column(
-      modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Text(
-        text = if (state.links.isNotEmpty() || state.picked != null) "Add and link" else "Add",
-        style = MaterialTheme.typography.headlineSmall,
-      )
-      if (state.links.isNotEmpty()) LinkBlock(state)
-      KindRow(state)
-      SourceRow(state)
-      OutlinedTextField(
-        value = state.query,
-        onValueChange = { state.eventSink(AddScreen.Event.ChangeQuery(it)) },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text("Title or ISBN") },
-        singleLine = true,
-      )
-      Button(
-        onClick = { state.eventSink(AddScreen.Event.Search) },
-        enabled = state.query.isNotBlank(),
+    HakoScreenScaffold(
+      title = if (state.links.isNotEmpty() || state.picked != null) "Add and link" else "Add",
+      modifier = modifier,
+      onBack = { state.eventSink(AddScreen.Event.Back) },
+    ) { innerPadding ->
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(innerPadding)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Text("Search ${state.source.label()}")
-      }
-      state.message?.let { message ->
-        Text(
-          text = message,
-          color = MaterialTheme.colorScheme.error,
-          style = MaterialTheme.typography.bodyMedium,
+        if (state.links.isNotEmpty()) LinkBlock(state)
+        KindRow(state)
+        SourceRow(state)
+        OutlinedTextField(
+          value = state.query,
+          onValueChange = { state.eventSink(AddScreen.Event.ChangeQuery(it)) },
+          modifier = Modifier.fillMaxWidth(),
+          label = { Text("Title or ISBN") },
+          singleLine = true,
         )
-      }
-      state.candidates.forEach { row ->
-        CandidateRow(row) { state.eventSink(AddScreen.Event.Pick(row.remoteId)) }
-      }
-      if (state.counterpart != null && state.candidates.isNotEmpty()) {
-        HorizontalDivider()
-        Text(
-          text = "On ${state.counterpart.label()}: confirm the counterpart or skip it.",
-          style = MaterialTheme.typography.titleSmall,
-        )
-        state.suggestions.forEach { row ->
-          CandidateRow(row) {
-            state.eventSink(AddScreen.Event.Confirm(row.remoteId))
+        Button(
+          onClick = { state.eventSink(AddScreen.Event.Search) },
+          enabled = state.query.isNotBlank(),
+        ) {
+          Text("Search ${state.source.label()}")
+        }
+        state.message?.let { message ->
+          Text(
+            text = message,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+        state.candidates.forEach { row ->
+          CandidateRow(row) { state.eventSink(AddScreen.Event.Pick(row.remoteId)) }
+        }
+        if (state.counterpart != null && state.candidates.isNotEmpty()) {
+          HorizontalDivider()
+          Text(
+            text = "On ${state.counterpart.label()}: confirm the counterpart or skip it.",
+            style = MaterialTheme.typography.titleSmall,
+          )
+          state.suggestions.forEach { row ->
+            CandidateRow(row) {
+              state.eventSink(AddScreen.Event.Confirm(row.remoteId))
+            }
+          }
+          OutlinedButton(onClick = { state.eventSink(AddScreen.Event.Skip) }) {
+            Text("Skip ${state.counterpart.label()}")
           }
         }
-        OutlinedButton(onClick = { state.eventSink(AddScreen.Event.Skip) }) {
-          Text("Skip ${state.counterpart.label()}")
-        }
       }
-      TextButton(onClick = { state.eventSink(AddScreen.Event.Back) }) { Text("Back") }
     }
   }
 }

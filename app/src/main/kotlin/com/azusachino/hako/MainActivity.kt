@@ -4,14 +4,15 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import com.azusachino.hako.accounts.AniListAuth
 import com.azusachino.hako.di.AppGraph
-import com.azusachino.hako.home.HomeScreen
-import com.slack.circuit.backstack.rememberSaveableBackStack
+import com.azusachino.hako.shell.ShellScreen
+import com.azusachino.hako.ui.theme.HakoTheme
 import com.slack.circuit.foundation.CircuitCompositionLocals
-import com.slack.circuit.foundation.NavigableCircuitContent
-import com.slack.circuit.foundation.rememberCircuitNavigator
+import com.slack.circuit.foundation.CircuitContent
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -22,17 +23,19 @@ class MainActivity : ComponentActivity() {
   private val scope = MainScope()
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // AC-35: the app draws behind the system bars, and every screen pads for them itself.
+    enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // AC-14: the six-hourly pull is registered once here; the one-shot pull for app start lives on
-    // the home screen's presenter, which is where the app opens.
+    // the Library tab's presenter, which is where the app opens.
     graph.syncScheduler.ensurePeriodicPull()
     handleAniListRedirect(intent)
     setContent {
-      MaterialTheme {
+      HakoTheme {
         CircuitCompositionLocals(graph.circuit) {
-          val backStack = rememberSaveableBackStack(HomeScreen)
-          val navigator = rememberCircuitNavigator(backStack)
-          NavigableCircuitContent(navigator = navigator, backStack = backStack)
+          // AC-28: the shell is the app's only screen; it draws the bottom navigation bar over the
+          // selected destination's own back stack.
+          CircuitContent(screen = ShellScreen, modifier = Modifier.fillMaxSize())
         }
       }
     }
