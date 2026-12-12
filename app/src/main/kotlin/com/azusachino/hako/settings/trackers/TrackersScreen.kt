@@ -1,6 +1,7 @@
 package com.azusachino.hako.settings.trackers
 
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.importer.ImportEntry
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
@@ -14,7 +15,9 @@ import kotlinx.serialization.Serializable
  * signed-in row opens its sheet, where Sign out is. Bangumi and AniList sign in with the browser
  * only, so no row carries a token field except Hardcover's (AC-40).
  *
- * AC-51's import keeps its entry here until slice 27 turns this row into a per-tracker one.
+ * AC-50: the first sign-in to Bangumi or AniList carries [State.offer], the one question about that
+ * tracker's own collection, answered once and recorded. AC-51: *Import collection* sits in each of
+ * their signed-in sheets, and runs the import on that tracker's collection.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -24,6 +27,11 @@ data object TrackersScreen : Screen {
     val rows: List<Row>,
     /** AC-49 and AC-40: the open sheet, or `null` when none is. */
     val sheet: Sheet?,
+    /**
+     * AC-50: the first-sign-in offer while it waits for an answer, or `null` once it was answered
+     * or when no sign-in owes one.
+     */
+    val offer: Offer?,
     /** AC-40: what Hardcover's token field holds while its sheet is open. */
     val tokenInput: String,
     val message: Message?,
@@ -62,11 +70,29 @@ data object TrackersScreen : Screen {
 
   /** AC-49: what a row opens once it is tapped, drawn as a sheet over the list. */
   sealed interface Sheet {
-    /** AC-49: a signed-in row: its account name and Sign out. */
-    data class Account(val tracker: TrackerId, val name: String) : Sheet
+    /**
+     * AC-49: a signed-in row: its account name and Sign out. AC-51: [canImport] puts *Import
+     * collection* here, for a tracker whose own collection a run can read.
+     */
+    data class Account(
+      val tracker: TrackerId,
+      val name: String,
+      val canImport: Boolean = false,
+    ) : Sheet
 
     /** AC-40: Hardcover's token, typed or pasted, and the page it is copied from. */
     data class Token(val tracker: TrackerId, val tokenPageUrl: String?) : Sheet
+  }
+
+  /**
+   * AC-50: *Bring in your N titles from <tracker>?*, offered once after the first Bangumi or
+   * AniList sign-in. [count] is that tracker's own collection's size, read before the question is
+   * shown.
+   */
+  data class Offer(val tracker: TrackerId, val count: Int) {
+    /** AC-50: the question, worded as the criterion states it. */
+    val question: String
+      get() = ImportEntry.question(tracker, count)
   }
 
   /** AC-2 and AC-39: what the list says after an attempt that did not become signed in. */
@@ -79,6 +105,12 @@ data object TrackersScreen : Screen {
 
     /** AC-3: this build has no client id for that tracker, so the browser cannot be opened. */
     data class NotConfigured(val tracker: TrackerId) : Message
+
+    /**
+     * AC-50: the import could not start — the tracker whose collection it reads is signed out — so
+     * nothing was recorded and the offer still stands.
+     */
+    data class CannotImport(val tracker: TrackerId) : Message
   }
 
   sealed interface Event : CircuitUiEvent {
@@ -104,8 +136,17 @@ data object TrackersScreen : Screen {
 
     data object DismissSheet : Event
 
-    /** AC-19 to AC-21: the Bangumi import, kept here until slice 27 moves it per tracker. */
-    data object OpenImport : Event
+    /** AC-51: *Import collection* on a signed-in sheet, which runs that tracker's own import. */
+    data class ImportCollection(val tracker: TrackerId) : Event
+
+    /** AC-50: the owner accepted the offer, so the import runs with the best matches ticked. */
+    data object AcceptOffer : Event
+
+    /**
+     * AC-50: the owner declined — by the button or by dismissing the question — so nothing is
+     * imported and that tracker is never offered again.
+     */
+    data object DeclineOffer : Event
 
     data object Back : Event
   }

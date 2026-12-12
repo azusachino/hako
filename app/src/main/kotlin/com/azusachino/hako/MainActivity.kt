@@ -12,7 +12,10 @@ import androidx.compose.ui.Modifier
 import com.azusachino.hako.accounts.AniListAuth
 import com.azusachino.hako.accounts.BangumiRedirect
 import com.azusachino.hako.di.AppGraph
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.shell.ShellScreen
+import com.azusachino.hako.sync.PeriodicPullScheduling
 import com.azusachino.hako.ui.theme.HakoTheme
 import com.azusachino.hako.ui.theme.appearance
 import com.slack.circuit.foundation.CircuitCompositionLocals
@@ -32,14 +35,15 @@ class MainActivity : ComponentActivity() {
     // AC-35: the app draws behind the system bars, and every screen pads for them itself.
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    // AC-14: the six-hourly pull is registered once here; the one-shot pull for app start lives on
-    // the Library tab's presenter, which is where the app opens.
-    graph.syncScheduler.ensurePeriodicPull()
     handleAniListRedirect(intent)
     handleBangumiRedirect(intent)
-    // AC-45: the stored appearance is read before the first composition, so a cold start opens in
-    // the owner's preset and mode instead of drawing the default and switching a frame later.
-    val stored = runBlocking { graph.settingsStore.settings.first() }
+    // AC-48 and AC-45: one read of the settings file, before the activity draws. The stored Sync
+    // settings schedule the periodic pull — an interval the owner chose is kept, and an *off* that
+    // cancelled the request stays cancelled — and the same read is the appearance this cold start
+    // draws with, so it does not flash the default scheme and switch a frame later.
+    val stored = runBlocking {
+      applyStoredSyncSchedule(graph.settingsStore, graph.periodicPullScheduling)
+    }
     setContent {
       // AC-44 and AC-45: and from here on every write reaches this call as a new value, so the
       // preset, the mode and Pure black change without a restart.
@@ -89,4 +93,21 @@ class MainActivity : ComponentActivity() {
     if (data.host != BangumiRedirect.REDIRECT_HOST) return
     scope.launch { graph.accountSignIn.signInWithBangumiRedirect(data.query) }
   }
+}
+
+/**
+ * AC-48: the cold start's periodic pull is the stored Sync settings, applied through the same
+ * [PeriodicPullScheduling] the Sync screen writes through. Without this the start enqueued the
+ * six-hourly default and an *off* the owner chose came back on the next launch.
+ *
+ * It answers the settings it read as well, so the activity reads the file once for both the
+ * schedule and the appearance.
+ */
+internal suspend fun applyStoredSyncSchedule(
+  store: SettingsStore,
+  scheduling: PeriodicPullScheduling,
+): Settings {
+  val stored = store.settings.first()
+  scheduling.apply(stored)
+  return stored
 }

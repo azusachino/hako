@@ -5,6 +5,7 @@ import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.sync.HakoWorkerFactory
+import com.azusachino.hako.sync.PeriodicPullScheduling
 import com.azusachino.hako.sync.SyncScheduler
 import com.slack.circuit.foundation.Circuit
 import com.slack.circuit.runtime.presenter.Presenter
@@ -62,6 +63,12 @@ interface AppGraph {
   val repository: HakoRepository
 
   val syncScheduler: SyncScheduler
+
+  /**
+   * AC-48: the scheduling the Sync screen writes through, and the one a cold start applies the
+   * stored interval and network to, so `off` survives a restart instead of the default coming back.
+   */
+  val periodicPullScheduling: PeriodicPullScheduling
 
   val accountSignIn: AccountSignIn
 

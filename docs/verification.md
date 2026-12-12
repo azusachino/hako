@@ -22,7 +22,7 @@ The local gate is the acceptance; hako has no CI in v0.1.
 | AC-9 to AC-12 | Presenter and Room tests: +1 offline, owed writes per link, completion at total, sync state per link |
 | AC-13, AC-15 to AC-18 | `:core` merge-engine tests, one named test per sync rule, on fake trackers with a controllable clock |
 | AC-14 | WorkManager test (`work-testing`) that the periodic pull is enqueued with a network constraint, plus presenter tests for start and refresh; slice 29 extends it to the interval from the Sync settings and to `off` cancelling the request |
-| AC-19 to AC-22 | Import and inbox tests on fake trackers: counts, idempotence, nothing linked without confirmation; slice 27 adds the entry point and the first-sign-in offer as their own tests |
+| AC-19 to AC-22 | Import and inbox tests on fake trackers: `ImportPresenterTest` for counts, idempotence and nothing linked without confirmation, `AniListImportTest` for an AniList run reading AniList's own collection and suggesting Bangumi, and `ImportOfferPresenterTest` for the first sign-in's offer and the run accepting it starts |
 | AC-23 | `make validate` exit 0 |
 | AC-24 | `make e2e` exit 0 on an API 35 emulator |
 | AC-25 | The owner's live check below |
@@ -64,8 +64,8 @@ The gates and the gate list above do not change; each v0.2 criterion is proved b
 | AC-47 | Slice 28's `make validate` plus a presenter test per option, each showing the Library read model change and the value after a restart |
 | AC-48 | Slice 29's `make check`: the work-testing test asserts the chosen repeat interval, the unmetered constraint when Wi-Fi only is on, and `off` cancelling the request |
 | AC-49 | Slice 26's presenter test: a logo or an initial, the account name or *Sign in*, and sign out behind a signed-in row |
-| AC-50 | Slice 27's `make check`, with the offer once, its acceptance, its decline and a later sign-in offering nothing |
-| AC-51 | Slice 27's `make validate` plus a Robolectric test that the Library and its empty state carry no import control |
+| AC-50 | Slice 27's `make check`, with `ImportOfferPresenterTest`: the offer once, its acceptance on each tracker's own collection, its decline, a failed count showing and recording nothing, and a later sign-in offering nothing |
+| AC-51 | Slice 27's `make validate` plus `TrackersPresenterTest`, which puts *Import collection* on Bangumi's and AniList's sheets and on Hardcover's not, and `HomeUiTest`, which shows the Library and its empty state carry no import control |
 | AC-52 | Slice 30's `make check`: a round trip, the top-level fields, a newer `version` refused and an older one migrated |
 | AC-53 | Slice 31's test that the create intent carries the document type and file name, and that the written document contains no token, client secret or account name |
 | AC-54 | Slice 31's test that the confirm dialog states the item count and that a refused file leaves the library unchanged; the owner's live check picks a real file |

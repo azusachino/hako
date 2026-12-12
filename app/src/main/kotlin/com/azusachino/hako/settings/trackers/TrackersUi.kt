@@ -12,10 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -31,11 +31,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.azusachino.hako.R
 import com.azusachino.hako.accounts.label
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.shell.HakoScreenScaffold
@@ -48,7 +46,11 @@ import kotlinx.coroutines.launch
 /**
  * AC-49: the three trackers as rows, each with a round avatar carrying its initial in that
  * tracker's own color, the tracker's name, and the account name or *Sign in*. A row's sheet holds
- * either the account name and Sign out, or — for Hardcover — the token it signs in with (AC-40).
+ * either the account name and Sign out — with AC-51's *Import collection* on either tracker whose
+ * collection the import can read — or, for Hardcover, the token it signs in with (AC-40).
+ *
+ * AC-50: the first-sign-in offer is a dialog over the list, so answering it is the only way past
+ * it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @CircuitInject(TrackersScreen::class, AppScope::class)
@@ -81,17 +83,8 @@ class TrackersUi : Ui<TrackersScreen.State> {
               },
             )
           }
-          HorizontalDivider()
-          // AC-19 to AC-21: the import the removed Me tab held, one tap from Trackers.
-          ListItem(
-            headlineContent = { Text("Import from Bangumi") },
-            supportingContent = { Text("Bring in your collection, and match it on AniList") },
-            leadingContent = {
-              Icon(painterResource(R.drawable.ic_nav_import), contentDescription = null)
-            },
-            modifier = Modifier.clickable { state.eventSink(TrackersScreen.Event.OpenImport) },
-          )
           state.message?.let { message ->
+            HorizontalDivider()
             Text(
               text = message.text(),
               color = MaterialTheme.colorScheme.error,
@@ -110,6 +103,25 @@ class TrackersUi : Ui<TrackersScreen.State> {
             is TrackersScreen.Sheet.Token -> TokenSheet(sheet, state)
           }
         }
+      }
+      // AC-50: the one question a first sign-in asks; either answer is recorded, and a dismissal
+      // counts as declining rather than as a question waiting to be asked again.
+      state.offer?.let { offer ->
+        AlertDialog(
+          onDismissRequest = { state.eventSink(TrackersScreen.Event.DeclineOffer) },
+          title = { Text("Bring in your collection") },
+          text = { Text(offer.question) },
+          confirmButton = {
+            TextButton(onClick = { state.eventSink(TrackersScreen.Event.AcceptOffer) }) {
+              Text("Bring them in")
+            }
+          },
+          dismissButton = {
+            TextButton(onClick = { state.eventSink(TrackersScreen.Event.DeclineOffer) }) {
+              Text("Not now")
+            }
+          },
+        )
       }
     }
   }
@@ -153,6 +165,15 @@ private fun AccountSheet(
   ) {
     Text(text = sheet.tracker.label(), style = MaterialTheme.typography.titleLarge)
     Text(text = sheet.name, style = MaterialTheme.typography.bodyLarge)
+    // AC-51: the import runs from here, on the tracker whose collection it reads.
+    if (sheet.canImport) {
+      Button(
+        onClick = { eventSink(TrackersScreen.Event.ImportCollection(sheet.tracker)) },
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text("Import collection")
+      }
+    }
     Button(
       onClick = { eventSink(TrackersScreen.Event.SignOut(sheet.tracker)) },
       modifier = Modifier.fillMaxWidth(),
@@ -229,6 +250,8 @@ private fun TrackersScreen.Message.text(): String =
       "Could not check that sign-in with ${tracker.label()}; nothing was saved."
     is TrackersScreen.Message.NotConfigured ->
       "Set this build's ${tracker.label()} client id to sign in with the browser."
+    is TrackersScreen.Message.CannotImport ->
+      "Could not import from ${tracker.label()}: sign in to it first."
   }
 
 /**
