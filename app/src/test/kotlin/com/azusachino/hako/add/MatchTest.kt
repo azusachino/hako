@@ -111,11 +111,23 @@ class MatchTest {
     assertNull(bestMatch(picked, listOf(candidate), Kind.ANIME, isbn = "9784041000000"))
   }
 
-  /** AC-36: a pick with no `Titles` — the Search tab's prefill — matches nothing by name. */
+  /**
+   * AC-36 and AC-34: the Search tab hands a pick over as a title alone, so a pick with an empty
+   * `Titles` still finds its counterpart by the name it displays.
+   */
   @Test
-  fun aPickWithoutTitlesMatchesNoName() {
+  fun aPickWithNoTitlesMatchesByItsDisplayTitle() {
     val picked = Candidate("1", "Sousou no Frieren")
-    val candidate = Candidate("2", "Sousou no Frieren")
+    val candidate = Candidate("2", "ＳＯＵＳＯＵ　ＮＯ　ＦＲＩＥＲＥＮ")
+
+    assertEquals(candidate, bestMatch(picked, listOf(candidate), Kind.ANIME))
+  }
+
+  /** AC-36: a pick with nothing but a display title and no candidate sharing it matches nothing. */
+  @Test
+  fun aPickWithNoTitlesAndNoSharedNameIsNoAnswer() {
+    val picked = Candidate("1", "Sousou no Frieren")
+    val candidate = Candidate("2", "Some Other Show")
 
     assertNull(bestMatch(picked, listOf(candidate), Kind.ANIME))
   }

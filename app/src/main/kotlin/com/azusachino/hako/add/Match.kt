@@ -15,7 +15,9 @@ import com.azusachino.hako.core.model.Titles
  *    its ISBN, so this answers before any name does.
  * 2. **A name in common.** A candidate any of whose names — its [Titles] fields and its display
  *    [Candidate.title] / [Candidate.alternateTitle] — equals, after [normalizedName], any of the
- *    pick's [Titles] fields.
+ *    pick's names, read the same way: its [Titles] fields and its display title and alternate one.
+ *    The pick's display name counts because the Search tab hands a pick over as a title alone
+ *    (AC-34), and a pick nothing else is known about still has to find its counterpart.
  * 3. **None.** `null`, and the owner starts with nothing pre-selected.
  *
  * A tier that more than one candidate satisfies answers `null` rather than a guess: two equally
@@ -38,7 +40,7 @@ fun bestMatch(
     if (byIsbn.isNotEmpty()) return byIsbn.singleOrNull()
   }
 
-  val pickedNames = namesOf(picked.titles)
+  val pickedNames = namesOf(picked)
   if (pickedNames.isEmpty()) return null
   val byName =
     candidates
@@ -64,14 +66,17 @@ internal fun normalizedName(raw: String): String = buildString {
   }
 }
 
-/** The pick's own names, which are the [Titles] fields a tracker reports per language (AC-26). */
+/** The per-language names a tracker reports for one title (AC-26). */
 private fun namesOf(titles: Titles): Set<String> =
   listOfNotNull(titles.original, titles.romaji, titles.english, titles.localized)
     .map(::normalizedName)
     .filter { it.isNotEmpty() }
     .toSet()
 
-/** Every name a candidate carries: its per-language ones and the two its row displays. */
+/**
+ * Every name a candidate carries: its per-language ones and the two its row displays. A pick is a
+ * candidate too, so this is also how its own names are read.
+ */
 private fun namesOf(candidate: Candidate): Set<String> =
   (namesOf(candidate.titles) +
       listOfNotNull(candidate.title, candidate.alternateTitle).map(::normalizedName))

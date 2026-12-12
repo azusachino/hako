@@ -531,15 +531,16 @@ class AddPresenterTest {
   }
 
   /**
-   * AC-34 and AC-36: a prefilled pick goes through the same pre-selection — its suggestion list
-   * carries covers, and because the Search tab hands over no per-language titles nothing is
-   * pre-selected.
+   * AC-34 and AC-36: a prefilled pick goes through the same pre-selection. The Search tab hands
+   * over a title and no per-language titles, and that title still finds its counterpart, so the one
+   * row that shares it is pre-selected with its cover and nothing is linked before Confirm.
    */
   @Test
-  fun aPrefillSkipsTheSearchAndShowsTheCounterpart() = runTest {
+  fun aPrefillPreSelectsTheSuggestionThatSharesItsTitle() = runTest {
+    val repository = repository()
     aniList.searchResults =
       mapOf(
-        "中文标题一" to
+        "Title One" to
           listOf(
             Candidate(
               "21",
@@ -548,24 +549,54 @@ class AddPresenterTest {
               coverUrl = "https://anilist.test/21.jpg",
               titles = Titles(romaji = "Title One", original = "原題一"),
             ),
+            Candidate("22", "Some Other Show", coverUrl = "https://anilist.test/22.jpg"),
           ),
       )
     val screen =
-      AddScreen(prefill = AddScreen.Prefill(TrackerId.BANGUMI, "1001", Kind.ANIME, "中文标题一"))
-    AddPresenter(FakeNavigator(screen), screen, setup()).test {
-      val state = awaitState { it.counterpart != null }
+      AddScreen(prefill = AddScreen.Prefill(TrackerId.BANGUMI, "1001", Kind.ANIME, "Title One"))
+    AddPresenter(FakeNavigator(screen), screen, setup(repository)).test {
+      val state = awaitState { it.counterpart != null && it.suggestions.isNotEmpty() }
 
       assertEquals(Kind.ANIME, state.kind)
       assertEquals(TrackerId.BANGUMI, state.source)
       assertEquals("1001", state.picked?.remoteId)
-      assertEquals("中文标题一", state.picked?.title)
+      assertEquals("Title One", state.picked?.title)
       assertTrue(state.candidates.isEmpty())
       assertEquals(TrackerId.ANILIST, state.counterpart)
-      assertEquals("Title One", state.suggestions.single().title)
-      assertEquals("https://anilist.test/21.jpg", state.suggestions.single().coverUrl)
-      assertFalse(state.suggestions.single().selected)
+      assertEquals(listOf("21", "22"), state.suggestions.map { it.remoteId })
+      assertTrue(state.suggestions.first().selected)
+      assertFalse(state.suggestions[1].selected)
+      assertEquals("https://anilist.test/21.jpg", state.suggestions.first().coverUrl)
       assertTrue(bangumi.searches.isEmpty())
-      assertEquals(listOf(TrackerId.ANILIST to "中文标题一"), aniList.searches)
+      assertEquals(listOf(TrackerId.ANILIST to "Title One"), aniList.searches)
+      assertTrue(repository.state().items.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-36: a prefilled pick's title that two candidates share equally pre-selects neither, so the
+   * owner chooses; both rows are still offered in the tracker's own order.
+   */
+  @Test
+  fun aPrefillWithTwoEqualCandidatesPreSelectsNothing() = runTest {
+    val repository = repository()
+    aniList.searchResults =
+      mapOf(
+        "Title One" to
+          listOf(
+            Candidate("21", "Title One"),
+            Candidate("22", "ＴＩＴＬＥ　ＯＮＥ", titles = Titles(romaji = "Title One")),
+          ),
+      )
+    val screen =
+      AddScreen(prefill = AddScreen.Prefill(TrackerId.BANGUMI, "1001", Kind.ANIME, "Title One"))
+    AddPresenter(FakeNavigator(screen), screen, setup(repository)).test {
+      val state = awaitState { it.counterpart != null && it.suggestions.isNotEmpty() }
+
+      assertEquals(listOf("21", "22"), state.suggestions.map { it.remoteId })
+      assertTrue(state.suggestions.none { it.selected })
+      assertTrue(repository.state().items.isEmpty())
       cancelAndIgnoreRemainingEvents()
     }
   }
