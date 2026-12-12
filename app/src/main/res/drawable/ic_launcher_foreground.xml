@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher icon foreground: a box (箱, "hako") whose lid is wider than its body, so the box reads
+  as seen slightly from above, with one gold check recording a progress entry.
+
+  The 108dp canvas is the layer size; only the central 66dp safe zone (21dp..87dp) is guaranteed to
+  survive an OEM mask, and every shape here stays inside it. Source:
+  https://developer.android.com/develop/ui/views/launch/icon_design_adaptive
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <!-- Lid: a solid slab, x 26..82, y 26..38. -->
+  <path
+      android:fillColor="@color/ic_launcher_foreground"
+      android:pathData="M26,26h56v12h-56z" />
+  <!-- Body: an open box the lid closes onto, x 30..78, y 35..81 including its stroke. -->
+  <path
+      android:fillColor="#00000000"
+      android:pathData="M33,38h42v40h-42z"
+      android:strokeColor="@color/ic_launcher_foreground"
+      android:strokeWidth="6" />
+  <!-- The recorded entry: a check inside the body, x 42.5..65.5, y 47.5..66.5 including caps. -->
+  <path
+      android:fillColor="#00000000"
+      android:pathData="M45,59l5,5l13,-14"
+      android:strokeColor="@color/ic_launcher_accent"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:strokeWidth="5.5" />
+</vector>

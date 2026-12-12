@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!--
+    Launcher icon palette. "hako" is box (箱): a warm box brown, a light box, and one gold mark
+    for a recorded entry. Flat colours only; the layers are drawn in
+    drawable/ic_launcher_foreground.xml and drawable/ic_launcher_monochrome.xml.
+  -->
+  <color name="ic_launcher_background">#7C3A28</color>
+  <color name="ic_launcher_foreground">#F7EFE3</color>
+  <color name="ic_launcher_accent">#E9A73A</color>
+</resources>
