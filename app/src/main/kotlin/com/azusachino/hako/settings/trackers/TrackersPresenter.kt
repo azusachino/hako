@@ -16,7 +16,10 @@ import com.azusachino.hako.accounts.signsInWithBrowser
 import com.azusachino.hako.accounts.takesToken
 import com.azusachino.hako.accounts.tokenPageUrl
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.importer.ImportEntry
+import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
+import com.azusachino.hako.settings.SettingsStore
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -24,12 +27,17 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
  * AC-49 and AC-3: the trackers list. Each row is one tracker's sign-in state; tapping a signed-out
  * row starts that tracker's sign-in, and tapping a signed-in row opens the sheet that holds its
  * account name and Sign out.
+ *
+ * AC-50: the first sign-in to Bangumi or AniList offers that collection once, with its size read
+ * before the question is drawn; the answer is recorded in [SettingsStore], so it never returns for
+ * that tracker. AC-51: the run itself is reached from Bangumi's sheet and nowhere else.
  *
  * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen
  * ([Metro's Circuit
@@ -39,6 +47,8 @@ import kotlinx.coroutines.launch
 class TrackersPresenter(
   @Assisted private val navigator: Navigator,
   private val accountSignIn: AccountSignIn,
+  private val settingsStore: SettingsStore,
+  private val importJob: ImportJob,
 ) : Presenter<TrackersScreen.State> {
   @CircuitInject(TrackersScreen::class, AppScope::class)
   @AssistedFactory
@@ -50,15 +60,19 @@ class TrackersPresenter(
   override fun present(): TrackersScreen.State {
     var rows by remember { mutableStateOf(emptyList<TrackersScreen.Row>()) }
     var sheet by remember { mutableStateOf<TrackersScreen.Sheet?>(null) }
+    var offer by remember { mutableStateOf<TrackersScreen.Offer?>(null) }
     var tokenInput by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<TrackersScreen.Message?>(null) }
     val changes by accountSignIn.changes.collectAsState()
     val redirect by accountSignIn.redirectResult.collectAsState()
     val scope = rememberCoroutineScope()
 
-    // AC-1: the rows reload after every sign-in, sign-out and browser redirect.
+    // AC-1: the rows reload after every sign-in, sign-out and browser redirect, and AC-50's offer
+    // is
+    // asked for on the same pass, so a browser sign-in that lands here is offered as readily as the
+    // token sheet's is not.
     LaunchedEffect(changes) {
-      rows =
+      val loaded =
         accountSignIn.accounts().map { account ->
           val tracker = account.tracker
           TrackersScreen.Row(
@@ -75,6 +89,8 @@ class TrackersPresenter(
               },
           )
         }
+      rows = loaded
+      offer = offer ?: offerDue(loaded)
     }
 
     // AC-2: a redirect the viewer refused says the same thing a refused token does.
@@ -85,6 +101,7 @@ class TrackersPresenter(
     return TrackersScreen.State(
       rows = rows,
       sheet = sheet,
+      offer = offer,
       tokenInput = tokenInput,
       message = message,
       // AC-3 and AC-39: built on the tap, because Bangumi's URL carries a fresh `state` per
@@ -104,7 +121,14 @@ class TrackersPresenter(
               row == null -> Unit
               // AC-49: a signed-in row opens the sheet its sign-out lives behind.
               row.signedIn ->
-                row.name?.let { name -> sheet = TrackersScreen.Sheet.Account(row.tracker, name) }
+                row.name?.let { name ->
+                  sheet =
+                    TrackersScreen.Sheet.Account(
+                      tracker = row.tracker,
+                      name = name,
+                      canImport = ImportEntry.importsCollection(row.tracker),
+                    )
+                }
               // AC-40: Hardcover's token is the one paste left.
               row.takesToken -> {
                 tokenInput = ""
@@ -145,12 +169,56 @@ class TrackersPresenter(
             sheet = null
             tokenInput = ""
           }
-          // AC-19 to AC-21: the entry the removed Me tab held, still one tap away.
-          TrackersScreen.Event.OpenImport -> navigator.goTo(ImportScreen)
+          // AC-51: the import, from the one tracker's collection it reads.
+          TrackersScreen.Event.ImportCollection -> {
+            sheet = null
+            navigator.goTo(ImportScreen)
+          }
+          // AC-50: accepting records the answer and runs the import, whose rows start with AC-36's
+          // best match ticked. The answer is kept before the screen opens, so the offer cannot come
+          // back if the app is closed on the way.
+          TrackersScreen.Event.AcceptOffer ->
+            offer?.let { accepted ->
+              scope.launch {
+                recordAnswer(accepted.tracker)
+                offer = null
+                navigator.goTo(ImportScreen)
+              }
+            }
+          // AC-50: declining creates nothing; only the answer is kept, so it is offered once.
+          TrackersScreen.Event.DeclineOffer ->
+            offer?.let { declined ->
+              scope.launch {
+                recordAnswer(declined.tracker)
+                offer = null
+              }
+            }
           TrackersScreen.Event.Back -> navigator.pop()
         }
       },
     )
+  }
+
+  /**
+   * AC-50: the offer a sign-in owes, or `null` when none is due. A tracker that is signed in, whose
+   * collection can be imported and whose question nobody answered yet owes one; the size is read
+   * only then, because an empty collection has nothing to bring in and is not worth a question.
+   */
+  private suspend fun offerDue(rows: List<TrackersScreen.Row>): TrackersScreen.Offer? {
+    val answered = settingsStore.settings.first().importOfferAnswered
+    val pending =
+      rows.firstOrNull { row ->
+        row.signedIn && ImportEntry.offersAfterSignIn(row.tracker) && row.tracker !in answered
+      } ?: return null
+    val count = importJob.count(pending.tracker) ?: return null
+    return TrackersScreen.Offer(pending.tracker, count).takeIf { count > 0 }
+  }
+
+  /**
+   * AC-50: the answer, stored so the offer is made once per tracker rather than once per session.
+   */
+  private suspend fun recordAnswer(tracker: TrackerId) {
+    settingsStore.update { it.copy(importOfferAnswered = it.importOfferAnswered + tracker) }
   }
 
   /** AC-3 and AC-39: whether this build carries the client id that tracker's grant needs. */

@@ -143,6 +143,39 @@ class ImportJob(
   }
 
   /**
+   * AC-50: the size of that tracker's own collection, which is the N in the first sign-in's *Bring
+   * in your N titles from <tracker>?*
+   *
+   * It is read the way [run] would read it — Bangumi's anime and book wiki together, AniList's
+   * anime and manga lists — so the offer's number is what accepting it would bring in. `null` when
+   * the tracker has no stored token or the read failed: an offer with no number behind it is worse
+   * than no offer, and nothing is recorded, so the next sign-in can offer it properly.
+   */
+  suspend fun count(tracker: TrackerId): Int? {
+    if (!ImportEntry.offersAfterSignIn(tracker)) return null
+    val token = tokens.token(tracker) ?: return null
+    return when (tracker) {
+      TrackerId.BANGUMI ->
+        when (val read = retrying { source.collected(token) }) {
+          is TrackerResult.Failed -> null
+          is TrackerResult.Ok -> read.value.size
+        }
+      TrackerId.ANILIST -> {
+        val aniList = trackers[TrackerId.ANILIST] ?: return null
+        var total = 0
+        for (kind in COLLECTION_KINDS) {
+          when (val read = retrying { aniList.collection(token, kind) }) {
+            is TrackerResult.Failed -> return null
+            is TrackerResult.Ok -> total += read.value.size
+          }
+        }
+        total
+      }
+      TrackerId.HARDCOVER -> null
+    }
+  }
+
+  /**
    * AC-20 and AC-36: the AniList answer the import offers — the best match when there is one, so a
    * matched row starts ticked, otherwise the first candidate, offered but unselected. `null` when
    * AniList matched nothing at all.
@@ -272,6 +305,9 @@ class ImportJob(
 
     /** A tracker that keeps asking to wait is not a wait the owner should sit through. */
     const val MAX_RATE_LIMIT_WAITS: Int = 3
+
+    /** AC-50: the kinds AniList keeps a collection for; its books live nowhere in the import. */
+    val COLLECTION_KINDS: List<Kind> = listOf(Kind.ANIME, Kind.MANGA)
   }
 }
 

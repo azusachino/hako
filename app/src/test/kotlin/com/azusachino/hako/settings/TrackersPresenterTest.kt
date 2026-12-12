@@ -12,6 +12,7 @@ import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.settings.trackers.TrackersPresenter
 import com.azusachino.hako.settings.trackers.TrackersScreen
@@ -35,7 +36,8 @@ import org.robolectric.RuntimeEnvironment
 /**
  * AC-49, AC-3 and AC-40 from the list's side: a row carries a tracker's initial and the account
  * name or *Sign in*, a signed-out row starts that tracker's sign-in, a signed-in row's sheet holds
- * Sign out, and the only token field left is Hardcover's.
+ * Sign out, and the only token field left is Hardcover's. AC-51: *Import collection* is on the one
+ * sheet whose collection the import reads.
  */
 @RunWith(RobolectricTestRunner::class)
 class TrackersPresenterTest {
@@ -67,6 +69,15 @@ class TrackersPresenterTest {
     return TrackersPresenter(
       navigator = navigator,
       accountSignIn = AccountSignIn(byId, tokens, repository, clientId),
+      settingsStore = RecordingSettingsStore(),
+      importJob =
+        ImportJob(
+          source = FakeCollectionSource(),
+          trackers = byId,
+          tokens = tokens,
+          repository = repository,
+          newId = { "item" },
+        ),
     )
   }
 
@@ -223,14 +234,58 @@ class TrackersPresenterTest {
     }
   }
 
-  /** AC-19 to AC-21: the Bangumi import stays one tap from Trackers, where the Me tab held it. */
+  /**
+   * AC-51: *Import collection* is on Bangumi's signed-in sheet — the collection the run reads — and
+   * it opens the existing import.
+   */
   @Test
-  fun theImportStaysOneTapFromTrackers() = runTest {
+  fun theImportRunsFromTheSignedInBangumiRowsSheet() = runTest {
+    val bangumi =
+      FakeTracker(TrackerId.BANGUMI, viewerResult = TrackerResult.Ok(Viewer("test-owner")))
+    val tokens = tokenStore()
+    tokens.save(TrackerId.BANGUMI, "test-token")
     val navigator = FakeNavigator(TrackersScreen)
-    presenter(emptyList(), tokenStore(), navigator = navigator).test {
-      awaitItem().eventSink(TrackersScreen.Event.OpenImport)
+
+    presenter(listOf(bangumi), tokens, navigator = navigator).test {
+      val signedIn = awaitState { state ->
+        state.rows.any { it.tracker == TrackerId.BANGUMI && it.signedIn }
+      }
+
+      signedIn.eventSink(TrackersScreen.Event.Tap(TrackerId.BANGUMI))
+
+      val sheet = awaitState { it.sheet != null }
+      assertEquals(
+        TrackersScreen.Sheet.Account(TrackerId.BANGUMI, "test-owner", canImport = true),
+        sheet.sheet,
+      )
+
+      sheet.eventSink(TrackersScreen.Event.ImportCollection)
 
       assertEquals(ImportScreen, navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-51: no other tracker's sheet carries it, because no other collection can be read. */
+  @Test
+  fun onlyBangumisSheetCarriesTheImport() = runTest {
+    val aniList =
+      FakeTracker(TrackerId.ANILIST, viewerResult = TrackerResult.Ok(Viewer("test-owner")))
+    val tokens = tokenStore()
+    tokens.save(TrackerId.ANILIST, "test-token")
+
+    presenter(listOf(aniList), tokens).test {
+      val signedIn = awaitState { state ->
+        state.rows.any { it.tracker == TrackerId.ANILIST && it.signedIn }
+      }
+
+      signedIn.eventSink(TrackersScreen.Event.Tap(TrackerId.ANILIST))
+
+      val sheet = awaitState { it.sheet != null }
+      assertEquals(
+        TrackersScreen.Sheet.Account(TrackerId.ANILIST, "test-owner", canImport = false),
+        sheet.sheet,
+      )
       cancelAndIgnoreRemainingEvents()
     }
   }
