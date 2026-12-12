@@ -5,6 +5,7 @@ import com.azusachino.hako.accounts.AccountsScreen
 import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.settings.about.AboutScreen
 import com.azusachino.hako.settings.appearance.AppearanceScreen
+import com.azusachino.hako.settings.backup.BackupScreen
 import com.azusachino.hako.settings.sync.SyncSettingsScreen
 import com.azusachino.hako.settings.trackers.TrackersScreen
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -35,15 +36,16 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
       sections = SettingsSection.entries.toList(),
       eventSink = { event ->
         when (event) {
-          // AC-46, AC-48, AC-56 and AC-49: Appearance, Sync, About and Trackers are built, so their
-          // rows open their own screens; every other section still opens the placeholder its own
-          // slice replaces.
+          // AC-46, AC-48, AC-56, AC-49 and AC-53: Appearance, Sync, About, Trackers and Backup are
+          // built, so their rows open their own screens; every other section still opens the
+          // placeholder its own slice replaces.
           is SettingsScreen.Event.Open ->
             navigator.goTo(
               when (event.section) {
                 SettingsSection.APPEARANCE -> AppearanceScreen
                 SettingsSection.SYNC -> SyncSettingsScreen
                 SettingsSection.TRACKERS -> TrackersScreen
+                SettingsSection.BACKUP -> BackupScreen
                 SettingsSection.ABOUT -> AboutScreen
                 else -> SettingsSectionScreen(event.section)
               },
