@@ -1,0 +1,20 @@
+{
+  "data": {
+    "MediaListCollection": {
+      "lists": [
+        {
+          "name": "Watching",
+          "isCustomList": false,
+          "entries": [
+            {
+              "mediaId": 41,
+              "status": "CURRENT",
+              "progress": 2,
+              "updatedAt": 1767225600
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

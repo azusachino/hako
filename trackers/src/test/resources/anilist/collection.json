@@ -17,6 +17,10 @@
                   "romaji": "Boku no Hero Academia",
                   "english": null,
                   "native": "僕のヒーローアカデミア"
+                },
+                "coverImage": {
+                  "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha-xl.jpg",
+                  "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha.jpg"
                 }
               }
             },
@@ -31,6 +35,10 @@
                   "romaji": "Yotsuba&!",
                   "english": null,
                   "native": "よつばと!"
+                },
+                "coverImage": {
+                  "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx32-yotsuba-xl.jpg",
+                  "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx32-yotsuba.jpg"
                 }
               }
             }
@@ -51,6 +59,10 @@
                   "romaji": "Boku no Hero Academia",
                   "english": null,
                   "native": "僕のヒーローアカデミア"
+                },
+                "coverImage": {
+                  "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha-xl.jpg",
+                  "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha.jpg"
                 }
               }
             }

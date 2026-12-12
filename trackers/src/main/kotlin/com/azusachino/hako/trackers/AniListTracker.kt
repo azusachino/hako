@@ -6,6 +6,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
@@ -88,7 +89,7 @@ class AniListTracker(
   /**
    * A candidate's title is the English name or, untranslated, the romaji one; the alternate the
    * native title (AC-6 searches AniList by a Bangumi subject's original name). `total` is the
-   * media's own count in the item's unit.
+   * media's own count in the item's unit. AC-26 adds the cover and every title it has.
    */
   private fun AniListMedia.candidate(kind: Kind): Candidate {
     val titles = title ?: malformed("AniList returned media $id with no title")
@@ -104,8 +105,26 @@ class AniListTracker(
           Kind.MANGA,
           Kind.BOOK -> chapters ?: volumes
         }?.takeIf { it > 0 },
+      coverUrl = coverUrl(),
+      titles = titles.perLanguage(),
     )
   }
+
+  /**
+   * `coverImage`: `extraLarge`, the largest size, falling back to the `large` AniList sends when it
+   * has no `extraLarge`; a media with neither is a null cover, not a failure.
+   */
+  private fun AniListMedia.coverUrl(): String? =
+    coverImage?.extraLarge?.takeIf { it.isNotBlank() }
+      ?: coverImage?.large?.takeIf { it.isNotBlank() }
+
+  /** `title`: AC-26's three names; a blank one is absent, as if AniList had sent nothing. */
+  private fun AniListMediaTitle.perLanguage(): Titles =
+    Titles(
+      original = native.takeIf { it.isNotBlank() },
+      romaji = romaji.takeIf { it.isNotBlank() },
+      english = english?.takeIf { it.isNotBlank() },
+    )
 
   /**
    * `MediaList(userId:, mediaId:)`, the viewer's own entry: AniList never infers the account from
@@ -156,6 +175,8 @@ class AniListTracker(
         listOfNotNull(titles?.english, titles?.romaji, titles?.native).firstOrNull {
           it.isNotBlank()
         },
+      coverUrl = entry.media?.coverUrl(),
+      titles = titles?.perLanguage() ?: Titles(),
     )
   }
 
@@ -355,6 +376,10 @@ class AniListTracker(
               english
               native
             }
+            coverImage {
+              extraLarge
+              large
+            }
             episodes
             chapters
             volumes
@@ -377,6 +402,10 @@ class AniListTracker(
               romaji
               english
               native
+            }
+            coverImage {
+              extraLarge
+              large
             }
           }
         }
@@ -409,6 +438,10 @@ class AniListTracker(
                   romaji
                   english
                   native
+                }
+                coverImage {
+                  extraLarge
+                  large
                 }
               }
             }
