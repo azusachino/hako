@@ -17,6 +17,8 @@ import com.azusachino.hako.trackers.BangumiAuth
 import com.azusachino.hako.trackers.BangumiTokens
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * AC-39 in the app: Bangumi's client id and secret, its code exchange, and the refresh that keeps
@@ -46,6 +48,13 @@ class BangumiSession(
    */
   val configured: Boolean
     get() = clientId.isNotEmpty() && clientSecret.isNotEmpty()
+
+  /**
+   * AC-39 and hako#23: the refresh is serialized, so two calls that reach the window together make
+   * one request and the second uses the grant the first stored. Every decision inside the lock is
+   * taken on the store as it is *then*, never on what the caller read before it waited.
+   */
+  private val refreshGate: Mutex = Mutex()
 
   /** AC-39: the authorize page for one attempt, carrying the [state] this app generated. */
   fun authorizeUrl(state: String): String? =
@@ -96,23 +105,36 @@ class BangumiSession(
     if (requested != stored) return requested
     val grant = store.grant(TrackerId.BANGUMI) ?: return stored
     if (clock().isBefore(grant.expiresAt.minus(REFRESH_MARGIN))) return stored
-    return when (val renewal = refresh(grant)) {
-      is TrackerResult.Ok -> renewal.value
-      is TrackerResult.Failed ->
-        if (
-          renewal.failure == TrackerFailure.Unauthorized ||
-            renewal.failure is TrackerFailure.Rejected
-        )
-          null
-        else stored
+    return refreshGate.withLock {
+      // hako#23: another call may have refreshed while this one waited, so the grant and the token
+      // are read again. A grant that changed is that call's answer, used as it stands.
+      val current = store.grant(TrackerId.BANGUMI)
+      val settled = store.token(TrackerId.BANGUMI) ?: stored
+      if (current == null || current != grant) return@withLock settled
+      if (clock().isBefore(current.expiresAt.minus(REFRESH_MARGIN))) return@withLock settled
+      when (val renewal = refresh(current)) {
+        is TrackerResult.Ok -> renewal.value
+        is TrackerResult.Failed ->
+          if (
+            renewal.failure == TrackerFailure.Unauthorized ||
+              renewal.failure is TrackerFailure.Rejected
+          )
+            null
+          else stored
+      }
     }
   }
 
-  /** AC-39: the one retry after a 401, on the stored token that 401 was about. */
-  private suspend fun renew(used: String): String? {
-    if (store.token(TrackerId.BANGUMI) != used) return null
-    val grant = store.grant(TrackerId.BANGUMI) ?: return null
-    return (refresh(grant) as? TrackerResult.Ok)?.value
+  /**
+   * AC-39: the one retry after a 401, on the stored token that 401 was about. hako#23: serialized
+   * with the refresh above, and a pair another call replaced in the meantime is used instead of
+   * refreshed a second time.
+   */
+  private suspend fun renew(used: String): String? = refreshGate.withLock {
+    val stored = store.token(TrackerId.BANGUMI) ?: return@withLock null
+    if (stored != used) return@withLock stored
+    val grant = store.grant(TrackerId.BANGUMI) ?: return@withLock null
+    (refresh(grant) as? TrackerResult.Ok)?.value
   }
 
   /**
