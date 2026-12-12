@@ -329,7 +329,10 @@ class HakoRepository(
 
   /** Rules 3, 4 and 10: drain every owed write that is due, with the stored tokens. */
   suspend fun drain(now: Instant = clock()): SyncState = database.withWriteTransaction {
-    val next = driver.drain(dao.readState(), tokenStore.all(), now)
+    val stored = dao.readState()
+    // AC-26: a drained write stores the entry it re-read whole, so what that read did not carry is
+    // put back before the result is saved, exactly as a pull puts it back.
+    val next = driver.drain(stored, tokenStore.all(), now).keepingDisplayDataOf(stored)
     dao.save(next)
     next
   }
@@ -344,7 +347,9 @@ class HakoRepository(
       // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
       // read did not carry is put back before anything is saved or the drain sees it.
       val pulled = driver.pull(stored, tokenStore.all()).keepingDisplayDataOf(stored)
-      val drained = driver.drain(pulled, tokenStore.all(), now)
+      // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the
+      // merged one, so the same step runs again on what the drain produced, from the state it saw.
+      val drained = driver.drain(pulled, tokenStore.all(), now).keepingDisplayDataOf(pulled)
       dao.save(drained)
       drained
     }
@@ -407,10 +412,10 @@ class HakoRepository(
 }
 
 /**
- * AC-26: the merged state a pull produces, with the display data the pull did not carry put back
- * from [stored]. The engine merges status, progress and time only, so a reading that arrived
- * without a cover or without one of the names would otherwise blank what is already on screen; a
- * reading that did carry one always wins.
+ * AC-26: the state a pull or a drain produces, with the display data its reading did not carry put
+ * back from [stored]. The engine merges status, progress and time only, and a drain's write stores
+ * the entry it re-read whole, so a reading that arrived without a cover or without one of the names
+ * would otherwise blank what is already on screen; a reading that did carry one always wins.
  */
 private fun SyncState.keepingDisplayDataOf(stored: SyncState): SyncState =
   copy(

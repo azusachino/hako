@@ -4,6 +4,7 @@ import android.content.Context
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
@@ -11,9 +12,11 @@ import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -143,7 +146,12 @@ class CoverPersistenceTest {
     assertEquals(Titles(), stored.titles)
   }
 
-  private fun stateConfirmedBy(confirmed: RemoteEntry?): SyncState =
+  /** A stored item at [progress] — 4 matches what the tracker already had — and one link. */
+  private fun stateConfirmedBy(
+    confirmed: RemoteEntry?,
+    owed: OwedWrite? = null,
+    progress: Int = 4,
+  ): SyncState =
     SyncState(
       items =
         listOf(
@@ -151,17 +159,98 @@ class CoverPersistenceTest {
             id = A1,
             kind = Kind.ANIME,
             status = Status.CURRENT,
-            progress = 4,
+            progress = progress,
             total = 12,
             statusChangedAt = NOW,
-            links = listOf(Link(TrackerId.BANGUMI, REMOTE_BANGUMI, confirmed = confirmed)),
+            links =
+              listOf(Link(TrackerId.BANGUMI, REMOTE_BANGUMI, confirmed = confirmed, owed = owed)),
           ),
         ),
     )
 
+  /**
+   * AC-26 and rule 10: a pull that drains an owed write re-reads the entry and stores that fresh
+   * reading, so a reading without a cover must not blank the cover and names already on screen.
+   */
+  @Test
+  fun aPullThatOwesAWriteKeepsTheStoredCoverAndTitles() = runTest {
+    bangumi.entry = COVERLESS_READ
+    val repository =
+      newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    // A log the owner has not drained yet: local progress ahead, the write still owed.
+    repository.save(stateConfirmedBy(CONFIRMED, owed = OWED_PROGRESS, progress = 6))
+
+    repository.pull()
+
+    val stored = repository.state().item(A1)!!.link(TrackerId.BANGUMI)!!.confirmed!!
+    assertEquals(CONFIRMED.coverUrl, stored.coverUrl)
+    assertEquals(CONFIRMED.titles, stored.titles)
+    // The drain really did write, so this reads the drained state and not a skipped drain.
+    assertEquals(1, bangumi.writes.size)
+    assertEquals(6, bangumi.writes.single().third)
+    assertEquals(6, stored.progress)
+  }
+
+  /**
+   * AC-26: the standalone drain has the same exposure as the pull's — it stores the entry it
+   * re-read, so an owed write whose reading carries no cover keeps the stored one there too.
+   */
+  @Test
+  fun aDrainThatOwesAWriteKeepsTheStoredCoverAndTitles() = runTest {
+    bangumi.entry = COVERLESS_READ
+    val repository =
+      newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    repository.save(stateConfirmedBy(CONFIRMED, owed = OWED_PROGRESS, progress = 6))
+
+    repository.drain()
+
+    val stored = repository.state().item(A1)!!.link(TrackerId.BANGUMI)!!.confirmed!!
+    assertEquals(CONFIRMED.coverUrl, stored.coverUrl)
+    assertEquals(CONFIRMED.titles, stored.titles)
+    assertEquals(1, bangumi.writes.size)
+    assertEquals(6, stored.progress)
+  }
+
+  /**
+   * AC-22 and AC-29: an item born from the inbox starts from the collection entry, which carries no
+   * cover; the first pull whose read has one gives the Library a cover to draw.
+   */
+  @Test
+  fun anItemBornFromTheInboxGetsTheCoverTheNextPullReads() = runTest {
+    bangumi.collectionEntries = listOf(COVERLESS_READ)
+    val repository =
+      newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    repository.pull()
+
+    val born = repository.newItemFromInbox(TrackerId.BANGUMI, REMOTE_BANGUMI, itemId = A1)
+    assertNotNull(born)
+    assertNull(repository.library().first().cover(A1))
+
+    bangumi.entry = PULLED
+    repository.pull()
+
+    assertEquals(PULLED.coverUrl, repository.library().first().cover(A1))
+  }
+
   private companion object {
     const val A1 = "a1"
     const val REMOTE_BANGUMI = "remote-bangumi"
+
+    /** An owed progress write: rule 3 turns it into a real write against [COVERLESS_READ]. */
+    val OWED_PROGRESS: OwedWrite = OwedWrite(progress = 6)
+
+    /**
+     * What a drain re-reads for the same link: the same state its tracker already had, and no cover
+     * or per-language names at all.
+     */
+    val COVERLESS_READ: RemoteEntry =
+      RemoteEntry(
+        remoteId = REMOTE_BANGUMI,
+        status = Status.CURRENT,
+        progress = 4,
+        updatedAt = NOW,
+        title = "葬送のフリーレン",
+      )
 
     /** AC-26: the entry an add or an import confirms, with what Bangumi's own response carried. */
     val CONFIRMED: RemoteEntry =
