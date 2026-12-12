@@ -94,7 +94,7 @@ object DataProviders {
     WorkManager.getInstance(application)
 
   @Provides
-  fun provideSyncScheduler(workManager: WorkManager): SyncScheduler =
+  fun provideSyncScheduler(workManager: Lazy<WorkManager>): SyncScheduler =
     WorkManagerSyncScheduler(workManager)
 
   @SingleIn(AppScope::class)
