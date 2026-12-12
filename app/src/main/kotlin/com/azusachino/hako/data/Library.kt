@@ -3,6 +3,7 @@ package com.azusachino.hako.data
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 
@@ -22,6 +23,31 @@ data class Library(
 
   fun item(itemId: String): Item? = items.firstOrNull { it.id == itemId }
 
+  /**
+   * AC-29: the cover the grid draws for one item — the first cover any of its links confirmed, read
+   * in the trackers' own order ([DISPLAY_ORDER]), so the same item always shows the same cover. An
+   * item with no confirmed cover, or with no links at all, answers `null` and the grid draws its
+   * placeholder.
+   */
+  fun cover(itemId: String): String? =
+    item(itemId)?.displayLinks()?.firstNotNullOfOrNull { it.confirmed?.coverUrl }
+
+  /**
+   * AC-29: the names the grid and an item's detail can show, merged field by field across the
+   * item's links in [DISPLAY_ORDER]: a field the first tracker did not send falls back to the next
+   * one that did, so a Bangumi item still shows its English name when only AniList has one. Every
+   * field stays `null` when no link carries it, exactly as [Titles] defaults.
+   */
+  fun titles(itemId: String): Titles {
+    val confirmed = item(itemId)?.displayLinks().orEmpty().mapNotNull { it.confirmed?.titles }
+    return Titles(
+      original = confirmed.firstNotNullOfOrNull { it.original },
+      localized = confirmed.firstNotNullOfOrNull { it.localized },
+      romaji = confirmed.firstNotNullOfOrNull { it.romaji },
+      english = confirmed.firstNotNullOfOrNull { it.english },
+    )
+  }
+
   /** AC-12: one row per linked tracker, in the order the links were stored. */
   fun trackers(item: Item): List<TrackedRow> =
     item.links.map { TrackedRow(it.tracker, it.sync(signedOut)) }
@@ -30,6 +56,17 @@ data class Library(
     const val UNTITLED = "(untitled)"
   }
 }
+
+/**
+ * AC-29's display order: Bangumi, AniList, Hardcover. It is not the storage order — a link is
+ * stored in the order it was confirmed — so reading a cover or a name out of it is a lookup by
+ * tracker, never by position.
+ */
+private val DISPLAY_ORDER: List<TrackerId> =
+  listOf(TrackerId.BANGUMI, TrackerId.ANILIST, TrackerId.HARDCOVER)
+
+/** One item's links in [DISPLAY_ORDER], each tracker at most once. */
+private fun Item.displayLinks(): List<Link> = DISPLAY_ORDER.mapNotNull { link(it) }
 
 /** AC-9: `n / total` when the total is known, else `n`. */
 fun Item.progressLabel(): String = if (total == null) "$progress" else "$progress / $total"

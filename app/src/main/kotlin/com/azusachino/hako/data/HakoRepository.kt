@@ -4,8 +4,10 @@ import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
@@ -338,7 +340,10 @@ class HakoRepository(
    */
   suspend fun pull(now: Instant = clock()): SyncState {
     val merged = database.withWriteTransaction {
-      val pulled = driver.pull(dao.readState(), tokenStore.all())
+      val stored = dao.readState()
+      // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
+      // read did not carry is put back before anything is saved or the drain sees it.
+      val pulled = driver.pull(stored, tokenStore.all()).keepingDisplayDataOf(stored)
       val drained = driver.drain(pulled, tokenStore.all(), now)
       dao.save(drained)
       drained
@@ -400,3 +405,44 @@ class HakoRepository(
     dao.readState()
   }
 }
+
+/**
+ * AC-26: the merged state a pull produces, with the display data the pull did not carry put back
+ * from [stored]. The engine merges status, progress and time only, so a reading that arrived
+ * without a cover or without one of the names would otherwise blank what is already on screen; a
+ * reading that did carry one always wins.
+ */
+private fun SyncState.keepingDisplayDataOf(stored: SyncState): SyncState =
+  copy(
+    items =
+      items.map { item ->
+        val before = stored.item(item.id)
+        item.copy(
+          links =
+            item.links.map { link ->
+              val confirmed = link.confirmed ?: return@map link
+              link.copy(
+                confirmed = confirmed.keepingDisplayDataOf(before?.link(link.tracker)?.confirmed),
+              )
+            },
+        )
+      },
+  )
+
+/** One confirmed entry, as the pull read it plus whatever only [stored] still had. */
+private fun RemoteEntry.keepingDisplayDataOf(stored: RemoteEntry?): RemoteEntry =
+  stored?.let { stored ->
+    copy(
+      coverUrl = coverUrl ?: stored.coverUrl,
+      titles = titles.keepingDisplayDataOf(stored.titles),
+    )
+  } ?: this
+
+/** AC-26's names, field by field: a field the pull sent answers, otherwise the stored one stays. */
+private fun Titles.keepingDisplayDataOf(stored: Titles): Titles =
+  Titles(
+    original = original ?: stored.original,
+    localized = localized ?: stored.localized,
+    romaji = romaji ?: stored.romaji,
+    english = english ?: stored.english,
+  )
