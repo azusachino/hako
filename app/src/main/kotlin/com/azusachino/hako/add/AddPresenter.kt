@@ -114,6 +114,19 @@ class AddPresenter(
       }
     }
 
+    // AC-34: a search result arrives as a pick already made, so this journey skips the search the
+    // owner just ran in the other tab and goes straight to the step a pick inside it leads to.
+    LaunchedEffect(screen.prefill) {
+      val prefill = screen.prefill ?: return@LaunchedEffect
+      if (screen.editing || !prefill.kind.allows(prefill.tracker)) return@LaunchedEffect
+      kind = prefill.kind
+      source = prefill.tracker
+      query = prefill.title
+      val candidate = Candidate(remoteId = prefill.remoteId, title = prefill.title)
+      picked = candidate
+      suggest(candidate)
+    }
+
     /** Everything the owner confirmed, the source pick first, so its status is the item's. */
     fun create(extra: Candidate?) {
       scope.launch {
