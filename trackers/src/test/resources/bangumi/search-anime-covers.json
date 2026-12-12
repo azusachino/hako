@@ -1,0 +1,58 @@
+{
+  "total": 3,
+  "limit": 20,
+  "offset": 0,
+  "data": [
+    {
+      "id": 1001,
+      "type": 2,
+      "name": "Original Title One",
+      "name_cn": "中文标题一",
+      "summary": "",
+      "series": false,
+      "nsfw": false,
+      "locked": false,
+      "images": {
+        "large": "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+        "common": "https://lain.bgm.tv/pic/cover/c/aa/bb/1001.jpg",
+        "medium": "https://lain.bgm.tv/pic/cover/m/aa/bb/1001.jpg",
+        "small": "https://lain.bgm.tv/pic/cover/s/aa/bb/1001.jpg",
+        "grid": "https://lain.bgm.tv/pic/cover/g/aa/bb/1001.jpg"
+      }
+    },
+    {
+      "id": 1002,
+      "type": 2,
+      "name": "Original Title Two",
+      "name_cn": "",
+      "summary": "",
+      "series": false,
+      "nsfw": false,
+      "locked": false,
+      "images": {
+        "large": "",
+        "common": "https://lain.bgm.tv/pic/cover/c/cc/dd/1002.jpg",
+        "medium": "https://lain.bgm.tv/pic/cover/m/cc/dd/1002.jpg",
+        "small": "",
+        "grid": ""
+      }
+    },
+    {
+      "id": 1003,
+      "type": 2,
+      "name": "Original Title Three",
+      "name_cn": "中文标题三",
+      "summary": "",
+      "series": false,
+      "nsfw": false,
+      "locked": false,
+      "images": {
+        "large": "",
+        "common": "",
+        "medium": "https://lain.bgm.tv/pic/cover/m/ee/ff/1003.jpg",
+        "small": "",
+        "grid": ""
+      }
+    }
+  ]
+}

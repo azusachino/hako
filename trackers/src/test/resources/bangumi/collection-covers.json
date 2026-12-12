@@ -1,0 +1,27 @@
+{
+  "subject_id": 1001,
+  "subject_type": 2,
+  "rate": 7,
+  "type": 3,
+  "comment": "",
+  "tags": [],
+  "ep_status": 5,
+  "vol_status": 0,
+  "updated_at": "2026-01-02T03:04:05.1234567+08:00",
+  "private": false,
+  "subject": {
+    "id": 1001,
+    "type": 2,
+    "name": "Original Anime",
+    "name_cn": "中文动画",
+    "eps": 12,
+    "volumes": 0,
+    "images": {
+      "large": "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+      "common": "https://lain.bgm.tv/pic/cover/c/aa/bb/1001.jpg",
+      "medium": "https://lain.bgm.tv/pic/cover/m/aa/bb/1001.jpg",
+      "small": "https://lain.bgm.tv/pic/cover/s/aa/bb/1001.jpg",
+      "grid": "https://lain.bgm.tv/pic/cover/g/aa/bb/1001.jpg"
+    }
+  }
+}

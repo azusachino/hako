@@ -1,0 +1,39 @@
+{
+  "total": 2,
+  "limit": 50,
+  "offset": 0,
+  "data": [
+    {
+      "subject_id": 1001,
+      "subject_type": 2,
+      "rate": 8,
+      "type": 2,
+      "comment": "",
+      "tags": [],
+      "ep_status": 12,
+      "vol_status": 0,
+      "updated_at": "2026-01-01T00:00:00Z",
+      "private": false,
+      "subject": {
+        "id": 1001,
+        "type": 2,
+        "name": "Original Anime",
+        "name_cn": "中文动画",
+        "eps": 12,
+        "volumes": 0
+      }
+    },
+    {
+      "subject_id": 1002,
+      "subject_type": 2,
+      "rate": 0,
+      "type": 3,
+      "comment": "",
+      "tags": [],
+      "ep_status": 0,
+      "vol_status": 0,
+      "updated_at": "2026-01-02T00:00:00Z",
+      "private": false
+    }
+  ]
+}
