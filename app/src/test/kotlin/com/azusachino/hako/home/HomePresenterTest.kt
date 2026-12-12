@@ -12,7 +12,6 @@ import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
-import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
@@ -27,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,8 +35,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-9 to AC-12 and AC-14 from the list's side: which items the screen lists, what +1 does to them,
- * where each tap navigates, and that a pull runs on app start and on pull-to-refresh.
+ * AC-29, AC-30 and AC-38 from the grid's side: which cards the selected tab shows, what the kind
+ * filter and the tab counts say, where a card's cover and title come from, what a long-press and a
+ * tap do, and that a pull runs on app start and on pull-to-refresh.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomePresenterTest {
@@ -59,10 +60,241 @@ class HomePresenterTest {
   /** No tracker is wired and no token is stored: every test here runs without a network. */
   private fun repository(): HakoRepository = newRepository(database, scheduler)
 
+  /** AC-30: the grid opens on *Current*, unfiltered, with every tab counting nothing. */
   @Test
-  fun presenterReturnsInitialState() = runTest {
+  fun theGridOpensOnCurrentWithNothingToShow() = runTest {
     presenter(repository()).test {
-      assertEquals("hako", awaitItem().title)
+      val state = awaitItem()
+
+      assertEquals(Status.CURRENT, state.status)
+      assertNull(state.kind)
+      assertEquals(Status.entries.toSet(), state.counts.keys)
+      assertTrue(state.counts.values.all { it == 0 })
+      assertTrue(state.cards.isEmpty())
+      assertTrue(state.emptyLibrary)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-30: each tab's count is how many of its status the library holds, whatever the tabs' order.
+   */
+  @Test
+  fun everyTabCountsWhatItHolds() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
+    add(repository, "b1", "Second Title", Status.CURRENT, total = null, progress = 7)
+    add(repository, "c1", "Third Title", Status.PAUSED, total = 30, progress = 3)
+
+    presenter(repository).test {
+      val state = awaitState { it.cards.size == 2 }
+
+      assertEquals(2, state.counts[Status.CURRENT])
+      assertEquals(1, state.counts[Status.PAUSED])
+      assertEquals(0, state.counts[Status.PLANNING])
+      assertEquals(0, state.counts[Status.COMPLETED])
+      assertEquals(0, state.counts[Status.DROPPED])
+      // AC-9: the card's progress is `n / total` when the total is known, else `n`.
+      assertEquals(listOf("5 / 12", "7"), state.cards.map { it.progressLabel })
+      assertEquals(false, state.emptyLibrary)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-30: a tab shows its own status's items, and only those. */
+  @Test
+  fun switchingStatusShowsThatStatusItems() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
+    add(repository, "c1", "Third Title", Status.PAUSED, total = 30, progress = 3)
+    add(repository, "d1", "Fourth Title", Status.PLANNING, total = 8)
+
+    presenter(repository).test {
+      awaitState { it.cards.size == 1 }.eventSink(HomeScreen.Event.SelectStatus(Status.PLANNING))
+
+      val planning = awaitState { it.status == Status.PLANNING }
+
+      assertEquals(listOf("Fourth Title"), planning.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-30: the kind chips narrow the grid, and the counts narrow with it. */
+  @Test
+  fun theKindFilterNarrowsTheTabAndItsCounts() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
+    add(repository, "m1", "Manga Title", Status.CURRENT, total = 24, kind = Kind.MANGA)
+    add(repository, "c1", "Third Title", Status.PAUSED, total = 30, progress = 3)
+
+    presenter(repository).test {
+      awaitState { it.cards.size == 2 }.eventSink(HomeScreen.Event.SelectKind(Kind.MANGA))
+
+      val manga = awaitState { it.cards.size == 1 }
+
+      assertEquals(Kind.MANGA, manga.kind)
+      assertEquals(listOf("Manga Title"), manga.cards.map { it.title })
+      assertEquals(1, manga.counts[Status.CURRENT])
+      assertEquals(0, manga.counts[Status.PAUSED])
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-30: *All* is the filter with no kind, and it brings the other kinds back. */
+  @Test
+  fun choosingAllRemovesTheKindFilter() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
+    add(repository, "m1", "Manga Title", Status.CURRENT, total = 24, kind = Kind.MANGA)
+
+    presenter(repository).test {
+      awaitState { it.cards.size == 2 }.eventSink(HomeScreen.Event.SelectKind(Kind.MANGA))
+      awaitState { it.cards.size == 1 }.eventSink(HomeScreen.Event.SelectKind(null))
+
+      val all = awaitState { it.cards.size == 2 }
+
+      assertNull(all.kind)
+      assertEquals(2, all.counts[Status.CURRENT])
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-29: the card's cover is the one a link confirmed, read through the library's display order.
+   */
+  @Test
+  fun theCoverComesFromTheLinkTheTrackerConfirmed() = runTest {
+    val repository = repository()
+    add(
+      repository,
+      "a1",
+      "First Title",
+      Status.CURRENT,
+      total = 12,
+      links =
+        listOf(
+          Link(
+            TrackerId.BANGUMI,
+            "remote-bangumi",
+            confirmed = entry(TrackerId.BANGUMI, coverUrl = "https://example.test/bangumi.jpg"),
+          ),
+          Link(
+            TrackerId.ANILIST,
+            "remote-anilist",
+            confirmed = entry(TrackerId.ANILIST, coverUrl = "https://example.test/anilist.jpg"),
+          ),
+        ),
+    )
+
+    presenter(repository).test {
+      val card = awaitState { it.cards.isNotEmpty() }.cards.single()
+
+      assertEquals("https://example.test/bangumi.jpg", card.coverUrl)
+      assertEquals("First Title", card.title)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-29: an item whose trackers sent no cover still has a card; it draws its placeholder. */
+  @Test
+  fun anItemWithNoConfirmedCoverHasNoCoverUrl() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
+
+    presenter(repository).test {
+      val card = awaitState { it.cards.isNotEmpty() }.cards.single()
+
+      assertNull(card.coverUrl)
+      assertEquals(Kind.ANIME, card.kind)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-9 and rule 1: a card's long-press lands at once, with no tracker reachable and no network.
+   */
+  @Test
+  fun incrementUpdatesTheCardAtOnceWithNoTrackerReachable() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
+
+    presenter(repository).test {
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
+
+      val after = awaitState { it.cards.single().progress == 6 }
+
+      assertEquals("6 / 12", after.cards.single().progressLabel)
+      assertEquals(6, repository.state().item("a1")!!.progress)
+      assertEquals(listOf(kotlin.time.Duration.ZERO), scheduler.drains)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-11 and rule 5: the +1 that reaches the total completes the item, so it leaves this tab. */
+  @Test
+  fun reachingTheKnownTotalLeavesTheTab() = runTest {
+    val repository = repository()
+    add(
+      repository,
+      "a1",
+      "First Title",
+      Status.CURRENT,
+      total = 12,
+      progress = 11,
+      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+    )
+
+    presenter(repository).test {
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
+
+      val after = awaitState { it.cards.isEmpty() }
+
+      assertTrue(after.cards.isEmpty())
+      assertEquals(1, after.counts[Status.COMPLETED])
+      assertEquals(0, after.counts[Status.CURRENT])
+      assertEquals(Status.COMPLETED, repository.state().item("a1")!!.status)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-12 and AC-37: a card says so while a link still owes its write, and stops once it is synced.
+   */
+  @Test
+  fun aCardWarnsWhileALinkOwesAWrite() = runTest {
+    val repository = repository()
+    add(
+      repository,
+      "a1",
+      "First Title",
+      Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+    )
+
+    presenter(repository).test {
+      val synced = awaitState { it.cards.isNotEmpty() }
+      assertEquals(false, synced.cards.single().needsAttention)
+
+      synced.eventSink(HomeScreen.Event.Increment("a1"))
+
+      val owed = awaitState { it.cards.single().needsAttention }
+
+      assertTrue(owed.cards.single().needsAttention)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-9 to AC-12: a card opens the item's own screen. */
+  @Test
+  fun openItemNavigatesToTheItemScreen() = runTest {
+    val repository = repository()
+    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
+    val navigator = FakeNavigator(HomeScreen)
+    HomePresenter(navigator, repository, scheduler).test {
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.OpenItem("a1"))
+
+      assertEquals(ItemScreen("a1"), navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -79,7 +311,7 @@ class HomePresenterTest {
     }
   }
 
-  /** AC-5 to AC-8: Home links to Add, through the same navigator. */
+  /** AC-5 to AC-8: the app bar's Add opens the add journey, through the same navigator. */
   @Test
   fun openAddNavigatesToTheAddScreen() = runTest {
     val navigator = FakeNavigator(HomeScreen)
@@ -91,146 +323,7 @@ class HomePresenterTest {
     }
   }
 
-  /** AC-9 to AC-12: a row opens the item's own screen. */
-  @Test
-  fun openItemNavigatesToTheItemScreen() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
-    val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository, scheduler).test {
-      val state = awaitState { it.items.isNotEmpty() }
-      state.eventSink(HomeScreen.Event.OpenItem("a1"))
-
-      assertEquals(ItemScreen("a1"), navigator.awaitNextScreen())
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /**
-   * AC-9: only `current` items are listed, each with `n / total` or `n` when the total is unknown.
-   */
-  @Test
-  fun theListShowsCurrentItemsWithTheirProgress() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
-    add(repository, "b1", "Second Title", Status.PAUSED, total = 30, progress = 3)
-    add(repository, "c1", "Third Title", Status.CURRENT, total = null, progress = 7)
-
-    presenter(repository).test {
-      val state = awaitState { it.items.size == 2 }
-
-      assertEquals(listOf("First Title", "Third Title"), state.items.map { it.title })
-      assertEquals(listOf("5 / 12", "7"), state.items.map { it.progress })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-9 and rule 1: +1 shows at once, with no tracker reachable and no network. */
-  @Test
-  fun incrementUpdatesTheListAtOnceWithNoTrackerReachable() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
-
-    presenter(repository).test {
-      awaitState { it.items.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
-
-      val after = awaitState { it.items.single().progress == "6 / 12" }
-
-      assertEquals("First Title", after.items.single().title)
-      assertEquals(6, repository.state().item("a1")!!.progress)
-      assertEquals(listOf(kotlin.time.Duration.ZERO), scheduler.drains)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-11 and rule 5: the +1 that reaches the total completes the item, so it leaves this list. */
-  @Test
-  fun reachingTheKnownTotalLeavesTheList() = runTest {
-    val repository = repository()
-    add(
-      repository,
-      "a1",
-      "First Title",
-      Status.CURRENT,
-      total = 12,
-      progress = 11,
-      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
-    )
-
-    presenter(repository).test {
-      awaitState { it.items.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
-
-      val after = awaitState { it.items.isEmpty() }
-
-      assertTrue(after.items.isEmpty())
-      assertEquals(Status.COMPLETED, repository.state().item("a1")!!.status)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-12: each row carries what every linked tracker last did. */
-  @Test
-  fun aRowCarriesEachTrackersState() = runTest {
-    val repository = repository()
-    add(
-      repository,
-      "a1",
-      "First Title",
-      Status.CURRENT,
-      total = 12,
-      progress = 5,
-      links =
-        listOf(
-          Link(TrackerId.BANGUMI, "remote-bangumi"),
-          Link(TrackerId.ANILIST, "remote-anilist"),
-        ),
-    )
-    repository.increment("a1")
-
-    presenter(repository).test {
-      // Room's three observed tables settle in their own order, so the settled row is awaited.
-      val row = awaitState { state ->
-        state.items.isNotEmpty() &&
-          state.items.single().trackers.all { it.state is LinkSync.Pending }
-      }
-        .items
-        .single()
-
-      assertEquals(
-        listOf(TrackerId.BANGUMI, TrackerId.ANILIST),
-        row.trackers.map { it.tracker },
-      )
-      assertTrue(row.trackers.all { it.state is LinkSync.Pending })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-14: the app opens on this screen, so opening it asks for one pull. */
-  @Test
-  fun appStartEnqueuesOnePull() = runTest {
-    presenter(repository()).test {
-      awaitItem()
-
-      assertEquals(1, pullsAfter(1))
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-14: pull-to-refresh asks for a second one-shot pull, through the same scheduler. */
-  @Test
-  fun pullToRefreshEnqueuesOnePull() = runTest {
-    presenter(repository()).test {
-      val events = awaitItem().eventSink
-      assertEquals(1, pullsAfter(1))
-
-      events(HomeScreen.Event.Refresh)
-
-      assertEquals(2, pullsAfter(2))
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-19 to AC-21: the import entry point is the home screen's own button. */
+  /** AC-19 to AC-21: the app bar's Import, and AC-22's inbox, are both one event away. */
   @Test
   fun homeOpensTheImportAndTheInbox() = runTest {
     val repository = repository()
@@ -248,7 +341,34 @@ class HomePresenterTest {
     }
   }
 
-  /** AC-22: the inbox's count is on the home state, so the button can show the badge. */
+  /** AC-14: the app opens on this screen, so opening it asks for one pull. */
+  @Test
+  fun appStartEnqueuesOnePull() = runTest {
+    presenter(repository()).test {
+      awaitItem()
+
+      assertEquals(1, pullsAfter(1))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-14 and AC-38: pull-to-refresh asks for a second one-shot pull, through the same scheduler.
+   */
+  @Test
+  fun pullToRefreshEnqueuesOnePull() = runTest {
+    presenter(repository()).test {
+      val events = awaitItem().eventSink
+      assertEquals(1, pullsAfter(1))
+
+      events(HomeScreen.Event.Refresh)
+
+      assertEquals(2, pullsAfter(2))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-22: the inbox's count is on the state, so the shell's badge can show it. */
   @Test
   fun homeCountsTheInbox() = runTest {
     val tokens = newTokenStore(context)
@@ -286,12 +406,13 @@ class HomePresenterTest {
     status: Status,
     total: Int?,
     progress: Int = 0,
+    kind: Kind = Kind.ANIME,
     links: List<Link> = emptyList(),
   ) {
     repository.addItem(
       itemId = id,
       title = title,
-      kind = Kind.ANIME,
+      kind = kind,
       status = status,
       total = total,
       links = links,
@@ -301,6 +422,17 @@ class HomePresenterTest {
     // Only the action under test should owe a drain.
     scheduler.drains.clear()
   }
+
+  /** One tracker's own answer for a link, which is where a card's cover comes from. */
+  private fun entry(tracker: TrackerId, coverUrl: String? = null): RemoteEntry =
+    RemoteEntry(
+      remoteId = "remote-${tracker.name.lowercase()}",
+      status = Status.CURRENT,
+      progress = 0,
+      updatedAt = NOW,
+      title = "First Title",
+      coverUrl = coverUrl,
+    )
 
   private fun presenter(repository: HakoRepository): HomePresenter =
     HomePresenter(FakeNavigator(HomeScreen), repository, scheduler)

@@ -1,44 +1,84 @@
 package com.azusachino.hako.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.azusachino.hako.R
 import com.azusachino.hako.add.label
-import com.azusachino.hako.data.TrackedRow
-import com.azusachino.hako.shell.HakoScreenScaffold
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.CoverImageTag
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.launch
 
 /**
- * AC-9's list as AC-28's Library tab: each `current` item with its title, its progress and a +1
- * control; AC-12's per-tracker states are on the row itself; AC-14's pull-to-refresh is the list's
- * own gesture. Add is the one button left, in the scaffold's floating action button; Inbox,
- * Accounts and Import are the destination and the Me tab now. PullToRefreshBox source:
- * <https://developer.android.com/develop/ui/compose/components/pull-to-refresh>.
+ * AC-29 and AC-30's Library: the app bar's Add and Import, the status tabs with their counts, the
+ * kind chips, and the items as a cover grid. A cover opens the item; a long press logs one more and
+ * says which one it logged, so the grid needs no other control. AC-38's pull-to-refresh is the
+ * grid's own gesture, over the same one-shot pull the app start asks for (AC-14).
+ *
+ * The app bar is drawn here rather than through `HakoScreenScaffold` because this screen's bar
+ * carries actions, which that scaffold has no parameter for; the insets are handled the same way —
+ * the bar pads for the status bar, the shell pads for the navigation bar, and the scaffold adds
+ * neither twice (AC-35).
  */
 @CircuitInject(HomeScreen::class, AppScope::class)
 @Inject
@@ -46,42 +86,206 @@ class HomeUi : Ui<HomeScreen.State> {
   @OptIn(ExperimentalMaterial3Api::class)
   @Composable
   override fun Content(state: HomeScreen.State, modifier: Modifier) {
-    HakoScreenScaffold(
-      title = "Library",
-      modifier = modifier,
-      largeTitle = true,
-      floatingActionButton = {
-        ExtendedFloatingActionButton(
-          onClick = { state.eventSink(HomeScreen.Event.OpenAdd) },
-          icon = { Icon(painterResource(R.drawable.ic_nav_add), contentDescription = null) },
-          text = { Text("Add") },
-        )
-      },
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    Scaffold(
+      modifier = modifier.fillMaxSize(),
+      contentWindowInsets = WindowInsets(0, 0, 0, 0),
+      topBar = { LibraryBar(state) },
+      snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
       PullToRefreshBox(
         isRefreshing = state.refreshing,
         onRefresh = { state.eventSink(HomeScreen.Event.Refresh) },
         modifier = Modifier.fillMaxSize().padding(innerPadding),
       ) {
-        LazyColumn(
+        LazyVerticalGrid(
+          columns = GridCells.Adaptive(minSize = CARD_MIN_WIDTH),
           modifier = Modifier.fillMaxSize(),
-          // The last row clears the floating action button rather than sitting under it.
-          contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          contentPadding = PaddingValues(GRID_PADDING),
+          verticalArrangement = Arrangement.spacedBy(CARD_SPACING),
+          horizontalArrangement = Arrangement.spacedBy(CARD_SPACING),
         ) {
-          if (state.items.isEmpty()) {
-            item { EmptyLibrary { state.eventSink(HomeScreen.Event.OpenAdd) } }
+          if (state.cards.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { EmptyTab(state) }
+          } else {
+            items(state.cards, key = { it.id }) { card ->
+              CoverCard(
+                card = card,
+                onOpen = { state.eventSink(HomeScreen.Event.OpenItem(card.id)) },
+                onIncrement = {
+                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  state.eventSink(HomeScreen.Event.Increment(card.id))
+                  val logged = "${card.kind.unit()} ${card.progress + 1}"
+                  scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar(logged)
+                  }
+                },
+              )
+            }
           }
-          items(state.items, key = { it.id }) { row -> InProgressRow(row, state.eventSink) }
         }
       }
     }
   }
 }
 
-/** AC-9: nothing in progress yet — one line, one icon, and the one action that starts a list. */
+/** AC-29 and AC-30: the title, the two ways into the app's own actions, then the tabs and chips. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EmptyLibrary(onAdd: () -> Unit) {
+private fun LibraryBar(state: HomeScreen.State) {
+  Column {
+    TopAppBar(
+      title = { Text("Library") },
+      actions = {
+        IconButton(onClick = { state.eventSink(HomeScreen.Event.OpenAdd) }) {
+          Icon(painterResource(R.drawable.ic_nav_add), contentDescription = "Add")
+        }
+        IconButton(onClick = { state.eventSink(HomeScreen.Event.OpenImport) }) {
+          Icon(painterResource(R.drawable.ic_nav_import), contentDescription = "Import")
+        }
+      },
+    )
+    // AC-30: the five statuses in the order the owner reads them, each with what it holds now.
+    PrimaryScrollableTabRow(
+      selectedTabIndex = TABS.indexOf(state.status).coerceAtLeast(0),
+      edgePadding = 16.dp,
+    ) {
+      TABS.forEach { status ->
+        Tab(
+          selected = status == state.status,
+          onClick = { state.eventSink(HomeScreen.Event.SelectStatus(status)) },
+          text = { Text("${status.label()} ${state.counts[status] ?: 0}") },
+        )
+      }
+    }
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      FilterChip(
+        selected = state.kind == null,
+        onClick = { state.eventSink(HomeScreen.Event.SelectKind(null)) },
+        label = { Text("All") },
+      )
+      Kind.entries.forEach { kind ->
+        FilterChip(
+          selected = state.kind == kind,
+          onClick = { state.eventSink(HomeScreen.Event.SelectKind(kind)) },
+          label = { Text(kind.label()) },
+        )
+      }
+    }
+  }
+}
+
+/**
+ * AC-29's card: the cover under a scrim that carries the title, the progress as a tonal badge, and
+ * the warning dot when a link still owes something (AC-12). Tapping opens the item and holding logs
+ * one more, which is the whole of the card's own control.
+ *
+ * The cover is drawn here rather than with `CoverImage` for two reasons: this card's corners are
+ * 10.dp where that composable clips to the theme's medium shape, and a card with no cover shows the
+ * title's first letter where that one shows a generic icon. Coil's loading and error slots are the
+ * same ones `CoverImage` uses: <https://coil-kt.github.io/coil/compose/>.
+ */
+@Composable
+private fun CoverCard(
+  card: HomeScreen.Card,
+  onOpen: () -> Unit,
+  onIncrement: () -> Unit,
+) {
+  val context = LocalContext.current
+  Box(
+    modifier =
+      Modifier.fillMaxWidth()
+        .aspectRatio(COVER_ASPECT_RATIO)
+        .clip(RoundedCornerShape(CARD_CORNER))
+        .background(MaterialTheme.colorScheme.surfaceVariant)
+        .combinedClickable(onClick = onOpen, onLongClick = onIncrement)
+        .testTag(CoverImageTag),
+  ) {
+    if (card.coverUrl.isNullOrBlank()) {
+      Placeholder(card.title)
+    } else {
+      SubcomposeAsyncImage(
+        model = ImageRequest.Builder(context).data(card.coverUrl).crossfade(true).build(),
+        contentDescription = card.title,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+        loading = { Placeholder(card.title) },
+        error = { Placeholder(card.title) },
+      )
+    }
+    Box(
+      modifier =
+        Modifier.align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .background(Brush.verticalGradient(SCRIM))
+          .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+      Text(
+        text = card.title,
+        style = MaterialTheme.typography.labelLarge,
+        color = Color.White,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    Text(
+      text = card.progressLabel,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSecondaryContainer,
+      modifier =
+        Modifier.align(Alignment.TopStart)
+          .padding(6.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(MaterialTheme.colorScheme.secondaryContainer)
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+    if (card.needsAttention) {
+      Box(
+        modifier =
+          Modifier.align(Alignment.TopEnd)
+            .padding(8.dp)
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.error)
+            .testTag(AttentionDotTag)
+            .semantics { contentDescription = "waiting to sync" },
+      )
+    }
+  }
+}
+
+/**
+ * AC-29: a card with no art still reads as a card — the work's first letter on its own surface,
+ * never a hole in the grid.
+ */
+@Composable
+private fun Placeholder(title: String) {
+  Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+    Text(
+      text = title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
+      style = MaterialTheme.typography.displaySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.testTag(CoverImagePlaceholderTag),
+    )
+  }
+}
+
+/**
+ * AC-29's empty states: one icon and one line per tab, plus the two ways to start a library when
+ * there is nothing at all yet.
+ */
+@Composable
+private fun EmptyTab(state: HomeScreen.State) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -93,36 +297,47 @@ private fun EmptyLibrary(onAdd: () -> Unit) {
       modifier = Modifier.size(48.dp),
       tint = MaterialTheme.colorScheme.primary,
     )
-    Text(text = "Nothing in progress yet.", style = MaterialTheme.typography.bodyLarge)
-    Button(onClick = onAdd) { Text("Add a title") }
-  }
-}
-
-/** AC-9's row: the title opens the detail, the progress and +1 are the log action. */
-@Composable
-private fun InProgressRow(row: HomeScreen.Row, sink: (HomeScreen.Event) -> Unit) {
-  Column(modifier = Modifier.fillMaxWidth()) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      TextButton(
-        onClick = { sink(HomeScreen.Event.OpenItem(row.id)) },
-        modifier = Modifier.weight(1f),
-      ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-          Text(text = row.title, style = MaterialTheme.typography.bodyLarge)
-          Text(text = row.progress, style = MaterialTheme.typography.bodyMedium)
-          Text(text = row.trackers.describe(), style = MaterialTheme.typography.bodySmall)
-        }
+    Text(
+      text = "Nothing in ${state.status.label()}",
+      style = MaterialTheme.typography.bodyLarge,
+    )
+    if (state.emptyLibrary) {
+      Button(onClick = { state.eventSink(HomeScreen.Event.OpenAdd) }) { Text("Add a title") }
+      OutlinedButton(onClick = { state.eventSink(HomeScreen.Event.OpenImport) }) {
+        Text("Import from Bangumi")
       }
-      Button(onClick = { sink(HomeScreen.Event.Increment(row.id)) }) { Text("+1") }
     }
-    HorizontalDivider()
   }
 }
 
-/** AC-12: one short line per linked tracker, e.g. `Bangumi synced · AniList pending`. */
-internal fun List<TrackedRow>.describe(): String =
-  joinToString(" · ") { row -> "${row.tracker.label()} ${row.state.label}" }
+/** AC-30: the tabs in the owner's order, which is not [Status]'s declaration order. */
+private val TABS: List<Status> =
+  listOf(Status.CURRENT, Status.PLANNING, Status.COMPLETED, Status.PAUSED, Status.DROPPED)
+
+/** AC-30 and AC-9: the tab's name, then the unit a long press logs for that kind of item. */
+private fun Status.label(): String =
+  when (this) {
+    Status.CURRENT -> "Current"
+    Status.PLANNING -> "Planning"
+    Status.COMPLETED -> "Completed"
+    Status.PAUSED -> "Paused"
+    Status.DROPPED -> "Dropped"
+  }
+
+private fun Kind.unit(): String =
+  when (this) {
+    Kind.ANIME -> "Episode"
+    Kind.MANGA -> "Chapter"
+    Kind.BOOK -> "Page"
+  }
+
+/** The tag the grid's warning dot carries, for the tests that read sync state off a card. */
+const val AttentionDotTag: String = "card-needs-attention"
+
+private val SCRIM: List<Color> = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
+
+private val CARD_MIN_WIDTH = 108.dp
+private val CARD_SPACING = 8.dp
+private val GRID_PADDING = 12.dp
+private val CARD_CORNER = 10.dp
+private const val COVER_ASPECT_RATIO: Float = 2f / 3f
