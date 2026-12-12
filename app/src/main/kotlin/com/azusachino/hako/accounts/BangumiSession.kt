@@ -43,8 +43,7 @@ class BangumiSession(
   /**
    * AC-39: both halves of the OAuth client are needed — Bangumi documents no public-client or
    * PKCE-only exchange (`docs/decisions/0003-coil-and-the-bangumi-oauth-client.md`). Absent either,
-   * the browser button is disabled and a pasted token still works, because a paste has no grant to
-   * renew.
+   * the browser button is disabled, and AC-3 leaves no paste to fall back to.
    */
   val configured: Boolean
     get() = clientId.isNotEmpty() && clientSecret.isNotEmpty()
@@ -68,8 +67,8 @@ class BangumiSession(
 
   /**
    * AC-39: the refresh token and the access token's expiry, kept beside the access token once
-   * `viewer` has accepted it. A pasted token carries no refresh token, so nothing is stored for it
-   * and the pasted token simply works until Bangumi stops accepting it, as it always did.
+   * `viewer` has accepted it. A token stored without a grant carries no refresh token, so nothing
+   * is stored for it and it simply works until the tracker stops accepting it.
    */
   fun remember(tokens: BangumiTokens) {
     if (tokens.refreshToken.isBlank()) return

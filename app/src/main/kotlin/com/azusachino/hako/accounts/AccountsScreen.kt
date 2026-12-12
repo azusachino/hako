@@ -9,9 +9,9 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-1 to AC-4 and AC-40: Settings → Accounts. Each tracker has one settings row: its name, the
- * name its `viewer` returned when signed in (or "Not signed in"), its actions, and the token field
- * it signs in with.
+ * AC-1 to AC-4 and AC-40: Settings → Accounts. Each tracker has one row: its name, the name its
+ * `viewer` returned when signed in (or "Not signed in"), its actions, and — for Hardcover only —
+ * the token field it signs in with.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -31,13 +31,15 @@ data object AccountsScreen : Screen {
   /**
    * AC-1: [name] is the tracker's `viewer` answer; it is `null` while that tracker is signed out.
    *
-   * AC-40: [tokenInput] is what the row's token field shows. The presenter owns it rather than the
-   * composable, so a paste and a sign-in share one value and a unit test can read it.
-   * [tokenPageUrl] is set where the tracker has a page to copy a token from — Hardcover only.
+   * AC-3 and AC-40: [tokenField] is set for the one tracker that still takes a pasted token —
+   * Hardcover — and [tokenInput] is what its field holds. Bangumi and AniList sign in through the
+   * browser only, so their rows carry no token field and keep no text. [tokenPageUrl] is set where
+   * that token is copied from, which is Hardcover's page.
    */
   data class Account(
     val tracker: TrackerId,
     val name: String?,
+    val tokenField: Boolean = false,
     val tokenInput: String = "",
     val tokenPageUrl: String? = null,
     /**
@@ -47,7 +49,8 @@ data object AccountsScreen : Screen {
     val browserSignIn: Boolean = false,
     /**
      * AC-39: why the browser button is disabled, which is a missing client id or secret in
-     * gitignored `local.properties`; paste stays the way in either way.
+     * gitignored `local.properties`. AC-3 leaves the browser as Bangumi's and AniList's only way
+     * in, so a build without that id cannot sign either of them in.
      */
     val browserSignInBlocked: String? = null,
   ) {
@@ -71,7 +74,7 @@ data object AccountsScreen : Screen {
     /** AC-2: a sign-in attempt with whatever the row's field holds; `viewer` decides first. */
     data class SignInWithToken(val tracker: TrackerId, val token: String) : Event
 
-    /** AC-40: the owner typed in the row's token field. */
+    /** AC-40: the owner typed in Hardcover's token field. */
     data class EditToken(val tracker: TrackerId, val text: String) : Event
 
     /**

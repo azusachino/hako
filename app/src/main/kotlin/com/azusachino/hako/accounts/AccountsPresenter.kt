@@ -59,9 +59,13 @@ class AccountsPresenter(
       accounts =
         accounts.map { account ->
           account.copy(
-            tokenInput = tokenInputs[account.tracker].orEmpty(),
+            // AC-3 and AC-40: only Hardcover still takes a pasted token; Bangumi and AniList keep
+            // none, so nothing typed for them survives into the screen's state.
+            tokenField = account.tracker.takesToken(),
+            tokenInput =
+              if (account.tracker.takesToken()) tokenInputs[account.tracker].orEmpty() else "",
             tokenPageUrl = account.tracker.tokenPageUrl(),
-            browserSignIn = account.tracker.hasBrowserGrant(),
+            browserSignIn = account.tracker.signsInWithBrowser(),
             browserSignInBlocked = browserSignInBlocked(account.tracker),
           )
         },
@@ -77,19 +81,27 @@ class AccountsPresenter(
       message = message,
       eventSink = { event ->
         when (event) {
+          // AC-3: Bangumi and AniList have no token field, so a token event for either does
+          // nothing.
           is AccountsScreen.Event.EditToken ->
-            tokenInputs = tokenInputs + (event.tracker to event.text)
+            if (event.tracker.takesToken()) {
+              tokenInputs = tokenInputs + (event.tracker to event.text)
+            }
           // AC-40: a paste fills the field and stops there; only the Sign in tap calls `viewer`.
           is AccountsScreen.Event.PasteToken -> {
             val pasted = event.text.pastedToken()
-            if (pasted.isNotEmpty()) tokenInputs = tokenInputs + (event.tracker to pasted)
+            if (event.tracker.takesToken() && pasted.isNotEmpty()) {
+              tokenInputs = tokenInputs + (event.tracker to pasted)
+            }
           }
           is AccountsScreen.Event.SignInWithToken ->
-            scope.launch {
-              val result = accountSignIn.signIn(event.tracker, event.token)
-              message = result.message(event.tracker)
-              // AC-4: a signed-in row keeps no token in memory.
-              if (result is SignInResult.SignedIn) tokenInputs = tokenInputs - event.tracker
+            if (event.tracker.takesToken()) {
+              scope.launch {
+                val result = accountSignIn.signIn(event.tracker, event.token)
+                message = result.message(event.tracker)
+                // AC-4: a signed-in row keeps no token in memory.
+                if (result is SignInResult.SignedIn) tokenInputs = tokenInputs - event.tracker
+              }
             }
           is AccountsScreen.Event.SignOut ->
             scope.launch {
@@ -116,30 +128,17 @@ class AccountsPresenter(
 
   /**
    * AC-3 and AC-39: a tracker with a browser grant whose client id (and, for Bangumi, secret) is
-   * not configured says so beside a disabled button, and token paste stays the way in.
+   * not configured says so beside a disabled button; there is no paste fallback left for either.
    */
   private fun browserSignInBlocked(tracker: TrackerId): String? =
     when (tracker) {
       TrackerId.BANGUMI ->
-        if (accountSignIn.bangumiConfigured) null
-        else
-          "Set hako.bangumi.clientId and hako.bangumi.clientSecret in local.properties to sign in " +
-            "with Bangumi; paste a token instead."
+        if (accountSignIn.bangumiConfigured) null else tracker.browserSignInBlocked()
       TrackerId.ANILIST ->
-        if (accountSignIn.aniListAuthorizeUrl != null) null
-        else
-          "Set hako.anilist.clientId in local.properties to sign in with AniList; paste a token instead."
+        if (accountSignIn.aniListAuthorizeUrl != null) null else tracker.browserSignInBlocked()
       TrackerId.HARDCOVER -> null
     }
 }
-
-/** AC-40: only Hardcover has no browser grant of its own, so only it offers a token page. */
-private fun TrackerId.tokenPageUrl(): String? =
-  if (this == TrackerId.HARDCOVER) HARDCOVER_TOKEN_PAGE else null
-
-/** AC-3 and AC-39: Bangumi and AniList sign in through the browser; Hardcover takes a paste. */
-private fun TrackerId.hasBrowserGrant(): Boolean =
-  this == TrackerId.BANGUMI || this == TrackerId.ANILIST
 
 /**
  * AC-40: the token page shows the token as `Bearer <token>`, and a clipboard carries whatever the

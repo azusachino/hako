@@ -1,0 +1,244 @@
+package com.azusachino.hako.settings.trackers
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.azusachino.hako.R
+import com.azusachino.hako.accounts.label
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.shell.HakoScreenScaffold
+import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.runtime.ui.Ui
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.launch
+
+/**
+ * AC-49: the three trackers as rows, each with a round avatar carrying its initial in that
+ * tracker's own color, the tracker's name, and the account name or *Sign in*. A row's sheet holds
+ * either the account name and Sign out, or — for Hardcover — the token it signs in with (AC-40).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@CircuitInject(TrackersScreen::class, AppScope::class)
+@Inject
+class TrackersUi : Ui<TrackersScreen.State> {
+  @Composable
+  override fun Content(state: TrackersScreen.State, modifier: Modifier) {
+    val uriHandler = LocalUriHandler.current
+    Box(modifier = modifier.fillMaxSize()) {
+      HakoScreenScaffold(
+        title = "Trackers",
+        modifier = modifier,
+        onBack = { state.eventSink(TrackersScreen.Event.Back) },
+      ) { innerPadding ->
+        Column(
+          modifier =
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(innerPadding),
+        ) {
+          state.rows.forEachIndexed { index, row ->
+            if (index > 0) HorizontalDivider()
+            TrackerRowItem(
+              row = row,
+              onClick = {
+                state.eventSink(TrackersScreen.Event.Tap(row.tracker))
+                // AC-3: a signed-out browser row opens the tracker's authorize page; the row's
+                // explanation covers the build that has no client id.
+                if (!row.signedIn && row.browserSignIn && row.browserSignInBlocked == null) {
+                  state.browserAuthorizeUrl(row.tracker)?.let(uriHandler::openUri)
+                }
+              },
+            )
+          }
+          HorizontalDivider()
+          // AC-19 to AC-21: the import the removed Me tab held, one tap from Trackers.
+          ListItem(
+            headlineContent = { Text("Import from Bangumi") },
+            supportingContent = { Text("Bring in your collection, and match it on AniList") },
+            leadingContent = {
+              Icon(painterResource(R.drawable.ic_nav_import), contentDescription = null)
+            },
+            modifier = Modifier.clickable { state.eventSink(TrackersScreen.Event.OpenImport) },
+          )
+          state.message?.let { message ->
+            Text(
+              text = message.text(),
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.padding(16.dp),
+            )
+          }
+        }
+      }
+      state.sheet?.let { sheet ->
+        ModalBottomSheet(
+          onDismissRequest = { state.eventSink(TrackersScreen.Event.DismissSheet) },
+        ) {
+          when (sheet) {
+            is TrackersScreen.Sheet.Account -> AccountSheet(sheet, state.eventSink)
+            is TrackersScreen.Sheet.Token -> TokenSheet(sheet, state)
+          }
+        }
+      }
+    }
+  }
+}
+
+/** AC-49: the avatar, the tracker's name and the account name or *Sign in*. */
+@Composable
+private fun TrackerRowItem(row: TrackersScreen.Row, onClick: () -> Unit) {
+  ListItem(
+    headlineContent = { Text(row.tracker.label()) },
+    supportingContent = { Text(row.supporting) },
+    leadingContent = { TrackerAvatar(tracker = row.tracker, initial = row.initial) },
+    modifier = Modifier.clickable(onClick = onClick),
+  )
+}
+
+/** AC-49: the initial in the tracker's own color, so a row is recognizable without a logo. */
+@Composable
+private fun TrackerAvatar(tracker: TrackerId, initial: Char) {
+  Surface(
+    shape = CircleShape,
+    color = tracker.avatarColor(),
+    contentColor = Color.White,
+    modifier = Modifier.size(40.dp),
+  ) {
+    Box(contentAlignment = Alignment.Center) {
+      Text(text = initial.toString(), style = MaterialTheme.typography.titleMedium)
+    }
+  }
+}
+
+/** AC-49: a signed-in row's sheet: the account it is signed in as, and the way out. */
+@Composable
+private fun AccountSheet(
+  sheet: TrackersScreen.Sheet.Account,
+  eventSink: (TrackersScreen.Event) -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(24.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(text = sheet.tracker.label(), style = MaterialTheme.typography.titleLarge)
+    Text(text = sheet.name, style = MaterialTheme.typography.bodyLarge)
+    Button(
+      onClick = { eventSink(TrackersScreen.Event.SignOut(sheet.tracker)) },
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text("Sign out")
+    }
+  }
+}
+
+/**
+ * AC-40: Hardcover's sheet. The token is typed or pasted, the page it comes from opens in a
+ * browser, and only the Sign in tap asks Hardcover's `viewer` whether it is a token.
+ */
+@Composable
+private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.State) {
+  val clipboard = LocalClipboard.current
+  val scope = rememberCoroutineScope()
+  val uriHandler = LocalUriHandler.current
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(24.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(text = sheet.tracker.label(), style = MaterialTheme.typography.titleLarge)
+    Text(
+      text = "Paste the personal token this account issues.",
+      style = MaterialTheme.typography.bodyMedium,
+    )
+    OutlinedTextField(
+      value = state.tokenInput,
+      onValueChange = { state.eventSink(TrackersScreen.Event.EditToken(it)) },
+      modifier = Modifier.fillMaxWidth(),
+      label = { Text("Personal access token") },
+      singleLine = true,
+      visualTransformation = PasswordVisualTransformation(),
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    )
+    sheet.tokenPageUrl?.let { url ->
+      TextButton(onClick = { uriHandler.openUri(url) }) { Text("Get a token") }
+    }
+    TextButton(
+      onClick = {
+        scope.launch {
+          clipboard.text()?.let { text -> state.eventSink(TrackersScreen.Event.PasteToken(text)) }
+        }
+      },
+    ) {
+      Text("Paste")
+    }
+    Button(
+      onClick = { state.eventSink(TrackersScreen.Event.SignInWithToken(sheet.tracker)) },
+      enabled = state.tokenInput.isNotBlank(),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text("Sign in")
+    }
+  }
+}
+
+/** AC-49: one color per tracker, so two rows' avatars are told apart at a glance. */
+private fun TrackerId.avatarColor(): Color =
+  when (this) {
+    TrackerId.BANGUMI -> Color(0xFFF48FB1)
+    TrackerId.ANILIST -> Color(0xFF02A9FF)
+    TrackerId.HARDCOVER -> Color(0xFF7B5E3B)
+  }
+
+private fun TrackersScreen.Message.text(): String =
+  when (this) {
+    is TrackersScreen.Message.Rejected ->
+      "${tracker.label()} rejected that sign-in; nothing was saved."
+    is TrackersScreen.Message.Mismatched ->
+      "That ${tracker.label()} sign-in could not be verified; nothing was saved."
+    is TrackersScreen.Message.CouldNotCheck ->
+      "Could not check that sign-in with ${tracker.label()}; nothing was saved."
+    is TrackersScreen.Message.NotConfigured ->
+      "Set this build's ${tracker.label()} client id to sign in with the browser."
+  }
+
+/**
+ * AC-40: the clipboard's text, read with the Compose clipboard API the pinned BOM carries: a
+ * [Clipboard] answers a `ClipEntry` whose `ClipData` holds the copied item. Sources:
+ * <https://developer.android.com/develop/ui/compose/touch-input/copy-and-paste> and
+ * <https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/Clipboard>.
+ */
+private suspend fun Clipboard.text(): String? {
+  val clip = getClipEntry()?.clipData ?: return null
+  if (clip.itemCount == 0) return null
+  return clip.getItemAt(0).text?.toString()
+}
