@@ -10,3 +10,9 @@ Status: v0.1 in development.
 - [Verification](docs/verification.md): the gates and the owner's live check.
 - [Plan](docs/plan.md): the slice queue.
 - [Decisions](docs/decisions/).
+
+## Project files
+
+- [LICENSE](LICENSE): MIT.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, the gates, the commit convention.
+- [SECURITY.md](SECURITY.md): reporting a vulnerability privately, and what is in scope.
