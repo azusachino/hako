@@ -10,19 +10,37 @@ plugins {
 }
 
 /**
- * AC-3: AniList's implicit grant needs this app's client id, which is machine-specific and lives in
- * gitignored `local.properties` as `hako.anilist.clientId`. Absent, the build still succeeds and
- * the OAuth button is disabled; token paste is the fallback.
+ * Machine-specific build properties from gitignored `local.properties`, which an owner's checkout
+ * fills in; a checkout without them still builds. `local.properties` is never committed, so no
+ * value read here reaches the repository, a test, a fixture or a log.
  */
-val aniListClientId: String =
+fun localProperty(name: String): String =
   Properties()
     .apply {
       val file = rootProject.file("local.properties")
       if (file.exists()) file.inputStream().use { load(it) }
     }
-    .getProperty("hako.anilist.clientId")
+    .getProperty(name)
     .orEmpty()
     .trim()
+
+/**
+ * AC-3: AniList's implicit grant needs this app's client id, which is machine-specific and lives in
+ * gitignored `local.properties` as `hako.anilist.clientId`. Absent, the build still succeeds and
+ * the OAuth button is disabled; token paste is the fallback.
+ */
+val aniListClientId: String = localProperty("hako.anilist.clientId")
+
+/**
+ * AC-39: Bangumi's authorization code grant needs both halves of its OAuth client, read from the
+ * same untracked file (`docs/decisions/0003-coil-and-the-bangumi-oauth-client.md`). Absent, the
+ * build still succeeds and the Bangumi button is disabled; token paste is the fallback.
+ */
+val bangumiClientId: String = localProperty("hako.bangumi.clientId")
+
+val bangumiClientSecret: String = localProperty("hako.bangumi.clientSecret")
+
+fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
   namespace = "com.azusachino.hako"
@@ -35,11 +53,9 @@ android {
     versionCode = 1
     versionName = "0.1.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    buildConfigField(
-      "String",
-      "ANILIST_CLIENT_ID",
-      "\"${aniListClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
-    )
+    buildConfigField("String", "ANILIST_CLIENT_ID", quoted(aniListClientId))
+    buildConfigField("String", "BANGUMI_CLIENT_ID", quoted(bangumiClientId))
+    buildConfigField("String", "BANGUMI_CLIENT_SECRET", quoted(bangumiClientSecret))
   }
 
   buildFeatures {
@@ -112,6 +128,12 @@ dependencies {
 
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)
+  /**
+   * AC-39: the token exchange and the refresh are checked against a fake Bangumi engine, so no test
+   * reaches the network or needs a real client id and secret. Source:
+   * <https://ktor.io/docs/client-testing.html>.
+   */
+  testImplementation(libs.ktor.client.mock)
   testImplementation(libs.coroutines.test)
   testImplementation(libs.circuit.test)
   testImplementation(libs.work.testing)

@@ -3,6 +3,7 @@ package com.azusachino.hako.data
 import com.azusachino.hako.core.model.TrackerId
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 
 /**
  * Tracker tokens, one file per tracker in an app-private directory that the backup rules exclude.
@@ -36,6 +37,48 @@ class TokenStore(private val directory: File) {
   /** AC-4: signing out deletes the token rather than marking it. */
   fun delete(tracker: TrackerId) {
     file(tracker).delete()
+    grantFile(tracker).delete()
+  }
+
+  /**
+   * AC-39: the refresh half of a grant, stored beside the access token in the same private,
+   * backup-excluded directory, or `null` when the token was pasted and nothing can renew it. The
+   * file is `<tracker>.grant`: the refresh token on the first line, the access token's expiry on
+   * the second, so neither value depends on a parser this store would have to version.
+   */
+  fun grant(tracker: TrackerId): TokenGrant? {
+    val file = grantFile(tracker)
+    if (!file.isFile) return null
+    val lines = runCatching { file.readLines() }.getOrNull() ?: return null
+    val refreshToken = lines.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val expiresAt =
+      lines.getOrNull(1)?.trim()?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    return expiresAt?.let { TokenGrant(refreshToken, it) }
+  }
+
+  /**
+   * AC-39: the refresh token and the expiry are written together, so one is never half of the
+   * other.
+   */
+  fun saveGrant(tracker: TrackerId, grant: TokenGrant) {
+    require(grant.refreshToken.isNotBlank()) {
+      "Refusing to store an empty refresh token for $tracker"
+    }
+    if (!directory.isDirectory && !directory.mkdirs()) {
+      throw IOException("Could not create the token directory")
+    }
+    val target = grantFile(tracker)
+    val temporary = File(directory, "${target.name}.tmp")
+    temporary.writeText("${grant.refreshToken}\n${grant.expiresAt}\n")
+    if (!temporary.renameTo(target)) {
+      target.writeText("${grant.refreshToken}\n${grant.expiresAt}\n")
+      temporary.delete()
+    }
+  }
+
+  /** AC-39: a refresh the token endpoint rejected leaves nothing to renew with. */
+  fun deleteGrant(tracker: TrackerId) {
+    grantFile(tracker).delete()
   }
 
   /** Every stored token, which is what the driver is handed on a drain or a pull. */
@@ -44,8 +87,16 @@ class TokenStore(private val directory: File) {
 
   private fun file(tracker: TrackerId) = File(directory, tracker.name.lowercase())
 
+  private fun grantFile(tracker: TrackerId) = File(directory, "${tracker.name.lowercase()}.grant")
+
   companion object {
     /** The directory under `getFilesDir()`; the backup rules name this exact path. */
     const val DIR_NAME: String = "tokens"
   }
 }
+
+/**
+ * AC-39: what a stored OAuth grant keeps beside the access token — the refresh token that renews it
+ * and when that access token stops working.
+ */
+data class TokenGrant(val refreshToken: String, val expiresAt: Instant)

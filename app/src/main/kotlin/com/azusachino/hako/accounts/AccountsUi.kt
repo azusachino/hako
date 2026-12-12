@@ -63,7 +63,7 @@ class AccountsUi : Ui<AccountsScreen.State> {
         state.accounts.forEach { account ->
           AccountRow(
             account = account,
-            aniListOAuth = state.aniListOAuth.takeIf { account.tracker == TrackerId.ANILIST },
+            browserAuthorizeUrl = state.browserAuthorizeUrl,
             eventSink = state.eventSink,
             onOpenTokenPage = { account.tokenPageUrl?.let(uriHandler::openUri) },
             onPaste = {
@@ -91,7 +91,7 @@ class AccountsUi : Ui<AccountsScreen.State> {
 @Composable
 private fun AccountRow(
   account: AccountsScreen.Account,
-  aniListOAuth: AccountsScreen.AniListOAuth?,
+  browserAuthorizeUrl: (TrackerId) -> String?,
   eventSink: (AccountsScreen.Event) -> Unit,
   onOpenTokenPage: () -> Unit,
   onPaste: () -> Unit,
@@ -139,27 +139,31 @@ private fun AccountRow(
   ) {
     Text("Sign in")
   }
-  if (aniListOAuth != null) AniListOAuthButton(aniListOAuth)
+  if (account.browserSignIn) BrowserSignInButton(account, browserAuthorizeUrl)
 }
 
 /**
- * AC-3: the implicit grant opens AniList's authorize page in the browser; the manifest's
- * `hako://anilist-auth` filter brings the fragment back.
+ * AC-3 and AC-39: both browser grants open the tracker's authorize page in the browser, which comes
+ * back to the manifest's filter. The URL is built on the tap, because Bangumi's carries a fresh
+ * `state`; a disabled button says which build property is missing.
  */
 @Composable
-private fun AniListOAuthButton(oauth: AccountsScreen.AniListOAuth) {
+private fun BrowserSignInButton(
+  account: AccountsScreen.Account,
+  browserAuthorizeUrl: (TrackerId) -> String?,
+) {
   val context = LocalContext.current
   Button(
     onClick = {
-      oauth.authorizeUrl?.let { url ->
+      browserAuthorizeUrl(account.tracker)?.let { url ->
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
       }
     },
-    enabled = oauth.enabled,
+    enabled = account.browserSignInBlocked == null,
   ) {
-    Text("Sign in with AniList")
+    Text("Sign in with ${account.tracker.label()}")
   }
-  oauth.explanation?.let { explanation ->
+  account.browserSignInBlocked?.let { explanation ->
     Text(text = explanation, style = MaterialTheme.typography.bodySmall)
   }
 }
@@ -186,7 +190,9 @@ private fun TrackerId.label(): String =
 private fun AccountsScreen.SignInMessage.text(): String =
   when (this) {
     is AccountsScreen.SignInMessage.Rejected ->
-      "${tracker.label()} rejected that token; nothing was saved."
+      "${tracker.label()} rejected that sign-in; nothing was saved."
+    is AccountsScreen.SignInMessage.Mismatched ->
+      "That ${tracker.label()} sign-in could not be verified; nothing was saved."
     is AccountsScreen.SignInMessage.CouldNotCheck ->
-      "Could not check that token with ${tracker.label()}; nothing was saved."
+      "Could not check that sign-in with ${tracker.label()}; nothing was saved."
   }

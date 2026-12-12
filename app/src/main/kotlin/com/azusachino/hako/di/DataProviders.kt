@@ -6,6 +6,8 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.work.WorkManager
 import com.azusachino.hako.BuildConfig
 import com.azusachino.hako.accounts.AccountSignIn
+import com.azusachino.hako.accounts.BangumiSession
+import com.azusachino.hako.accounts.RefreshingBangumi
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
@@ -21,6 +23,7 @@ import com.azusachino.hako.sync.HakoWorkerFactory
 import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.sync.WorkManagerSyncScheduler
 import com.azusachino.hako.trackers.AniListTracker
+import com.azusachino.hako.trackers.BangumiAuth
 import com.azusachino.hako.trackers.BangumiTracker
 import com.azusachino.hako.trackers.Collected
 import com.azusachino.hako.trackers.HardcoverTracker
@@ -75,14 +78,36 @@ object DataProviders {
   @Provides
   fun provideHardcover(engine: HttpClientEngine): HardcoverTracker = HardcoverTracker(engine)
 
+  /**
+   * AC-39: Bangumi's OAuth client and the renewal of its tokens, on the engine every client here
+   * shares. The id and secret are gitignored `local.properties`'s `hako.bangumi.clientId` and
+   * `hako.bangumi.clientSecret`, which reach here through `BuildConfig`; absent, the browser button
+   * is disabled and a pasted token still works.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideBangumiSession(engine: HttpClientEngine, tokenStore: TokenStore): BangumiSession =
+    BangumiSession(
+      auth = BangumiAuth(engine),
+      store = tokenStore,
+      clientId = BuildConfig.BANGUMI_CLIENT_ID,
+      clientSecret = BuildConfig.BANGUMI_CLIENT_SECRET,
+    )
+
+  /**
+   * AC-39: Bangumi's entry is the one client wrapped by [RefreshingBangumi], so every call — the
+   * driver's pull and drain, a search, the add flow's facts — reads its token through [TokenStore]
+   * and renews it there, with no caller knowing a token can expire.
+   */
   @Provides
   fun provideTrackers(
     bangumi: BangumiTracker,
     aniList: AniListTracker,
     hardcover: HardcoverTracker,
+    bangumiSession: BangumiSession,
   ): Map<TrackerId, Tracker> =
     mapOf(
-      TrackerId.BANGUMI to bangumi,
+      TrackerId.BANGUMI to RefreshingBangumi(bangumi, bangumiSession),
       TrackerId.ANILIST to aniList,
       TrackerId.HARDCOVER to hardcover,
     )
@@ -126,13 +151,16 @@ object DataProviders {
    */
   @SingleIn(AppScope::class)
   @Provides
-  fun provideImportSource(bangumi: BangumiTracker): ImportSource =
+  fun provideImportSource(
+    bangumi: BangumiTracker,
+    bangumiSession: BangumiSession,
+  ): ImportSource =
     object : ImportSource {
       override suspend fun collected(token: String): TrackerResult<List<Collected>> =
-        bangumi.collected(token)
+        bangumiSession.withToken(token) { bangumi.collected(it) }
 
       override suspend fun platform(token: String, remoteId: String): TrackerResult<String> =
-        bangumi.platform(token, remoteId)
+        bangumiSession.withToken(token) { bangumi.platform(it, remoteId) }
     }
 
   /** AC-19 to AC-21: one import run, on the repository and tokens everything else uses. */
@@ -152,7 +180,8 @@ object DataProviders {
   /**
    * AC-1 to AC-4: the Accounts screen's sign-in logic. The AniList client id is gitignored
    * `local.properties`'s `hako.anilist.clientId`, which reaches here through `BuildConfig`; absent,
-   * the OAuth button is disabled and token paste still works.
+   * the OAuth button is disabled and token paste still works. AC-39: Bangumi's flow arrives whole,
+   * as [BangumiSession].
    */
   @SingleIn(AppScope::class)
   @Provides
@@ -160,11 +189,13 @@ object DataProviders {
     trackers: Map<TrackerId, Tracker>,
     tokenStore: TokenStore,
     repository: HakoRepository,
+    bangumiSession: BangumiSession,
   ): AccountSignIn =
     AccountSignIn(
       trackers = trackers,
       tokenStore = tokenStore,
       repository = repository,
       aniListClientId = BuildConfig.ANILIST_CLIENT_ID,
+      bangumi = bangumiSession,
     )
 }

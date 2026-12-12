@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import com.azusachino.hako.accounts.AniListAuth
+import com.azusachino.hako.accounts.BangumiRedirect
 import com.azusachino.hako.di.AppGraph
 import com.azusachino.hako.shell.ShellScreen
 import com.azusachino.hako.ui.theme.HakoTheme
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
     // the Library tab's presenter, which is where the app opens.
     graph.syncScheduler.ensurePeriodicPull()
     handleAniListRedirect(intent)
+    handleBangumiRedirect(intent)
     setContent {
       HakoTheme {
         CircuitCompositionLocals(graph.circuit) {
@@ -46,6 +48,7 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     handleAniListRedirect(intent)
+    handleBangumiRedirect(intent)
   }
 
   override fun onDestroy() {
@@ -62,5 +65,17 @@ class MainActivity : ComponentActivity() {
     if (data.scheme != AniListAuth.REDIRECT_SCHEME) return
     if (data.host != AniListAuth.REDIRECT_HOST) return
     scope.launch { graph.accountSignIn.signInWithRedirect(data.fragment) }
+  }
+
+  /**
+   * AC-39: Bangumi's authorization code grant returns `hako://bangumi-auth?code=...&state=...`; the
+   * code is exchanged, and the `state` decides whether it is exchanged at all. The tokens are
+   * stored by `AccountSignIn` only after Bangumi's `viewer` accepted the access token.
+   */
+  private fun handleBangumiRedirect(intent: Intent?) {
+    val data = intent?.data ?: return
+    if (data.scheme != BangumiRedirect.REDIRECT_SCHEME) return
+    if (data.host != BangumiRedirect.REDIRECT_HOST) return
+    scope.launch { graph.accountSignIn.signInWithBangumiRedirect(data.query) }
   }
 }
