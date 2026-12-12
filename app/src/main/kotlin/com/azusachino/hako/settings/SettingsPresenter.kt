@@ -5,6 +5,7 @@ import com.azusachino.hako.accounts.AccountsScreen
 import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.settings.about.AboutScreen
 import com.azusachino.hako.settings.sync.SyncSettingsScreen
+import com.azusachino.hako.settings.trackers.TrackersScreen
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -33,12 +34,13 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
       sections = SettingsSection.entries.toList(),
       eventSink = { event ->
         when (event) {
-          // AC-48 and AC-56: Sync and About are built, so their rows open their own screens;
-          // every other section still opens the placeholder its own slice replaces.
+          // AC-48, AC-56 and AC-49: Sync, About and Trackers are built, so their rows open their
+          // own screens; every other section still opens the placeholder its own slice replaces.
           is SettingsScreen.Event.Open ->
             navigator.goTo(
               when (event.section) {
                 SettingsSection.SYNC -> SyncSettingsScreen
+                SettingsSection.TRACKERS -> TrackersScreen
                 SettingsSection.ABOUT -> AboutScreen
                 else -> SettingsSectionScreen(event.section)
               },
@@ -51,9 +53,12 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
 /**
  * AC-46: one section's screen, and the routes that were already built staying reachable from it.
  * The section's own content is the slice that owns it; until then the screen is the placeholder its
- * Ui draws, and Trackers still opens Accounts (AC-1 to AC-4) and the Bangumi import (AC-19 to
- * AC-21), the two rows the removed Me tab held. AC-48's Sync section is its own screen, so the
- * index opens [SyncSettingsScreen] for it.
+ * Ui draws. AC-48's Sync section and AC-56's About section are their own screens, so the index
+ * opens [SyncSettingsScreen] and [AboutScreen] for them.
+ *
+ * AC-49: the index now routes Trackers to its own `TrackersScreen`, which is where the trackers'
+ * rows live, so this screen's Trackers rows are the ones a later slice removes: slice 27 replaces
+ * the import entry, and the accounts row with it.
  */
 @AssistedInject
 class SettingsSectionPresenter(

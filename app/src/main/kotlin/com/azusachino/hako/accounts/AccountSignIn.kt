@@ -28,14 +28,15 @@ class AccountSignIn(
 ) {
   /**
    * AC-3: the implicit grant's authorize URL, or `null` when no client id was configured, which
-   * disables the OAuth button and leaves token paste as the way in.
+   * disables the OAuth button — and that button is AniList's only way in.
    */
   val aniListAuthorizeUrl: String? =
     aniListClientId?.trim()?.takeIf { it.isNotEmpty() }?.let(AniListAuth::authorizeUrl)
 
   /**
    * AC-39: whether Bangumi's browser grant is configured. Without the client id and secret the
-   * button is disabled and a pasted token is the way in; the screen says why ([AccountsScreen]).
+   * button is disabled — and AC-3 leaves the browser as Bangumi's only way in — so the screens say
+   * which property is missing ([AccountsScreen]).
    */
   val bangumiConfigured: Boolean
     get() = bangumi?.configured == true

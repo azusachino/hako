@@ -31,9 +31,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-1 to AC-3 from the screen's side: the row shows what each tracker's `viewer` answered, a
- * refused token is neither saved nor shown as signed in, and AniList's OAuth button follows the
- * configured client id.
+ * AC-1 to AC-3 and AC-40 from the screen's side: the row shows what each tracker's `viewer`
+ * answered, a refused token is neither saved nor shown as signed in, each browser button follows
+ * the configured client id, and the one token field left is Hardcover's.
  */
 @RunWith(RobolectricTestRunner::class)
 class AccountsPresenterTest {
@@ -74,55 +74,71 @@ class AccountsPresenterTest {
 
   @Test fun hardcoverRowShowsTheViewerName() = assertRowShowsName(TrackerId.HARDCOVER)
 
-  /** AC-2: an unauthorized paste on each tracker is refused and never reaches the token store. */
-  @Test
-  fun bangumiRefusesAnUnauthorizedToken() =
-    assertTokenRefused(TrackerId.BANGUMI, TrackerFailure.Unauthorized)
-
-  @Test
-  fun aniListRefusesAnUnauthorizedToken() =
-    assertTokenRefused(TrackerId.ANILIST, TrackerFailure.Unauthorized)
-
+  /**
+   * AC-2 and AC-40: the one token field left — Hardcover's — refuses an unauthorized token and
+   * saves nothing. Bangumi and AniList have no field to paste into, so the refusal they can reach
+   * is the browser's redirect (the two tests below).
+   */
   @Test
   fun hardcoverRefusesAnUnauthorizedToken() =
     assertTokenRefused(TrackerId.HARDCOVER, TrackerFailure.Unauthorized)
 
-  /** AC-2: a rejected paste on each tracker is refused the same way. */
-  @Test
-  fun bangumiRefusesARejectedToken() =
-    assertTokenRefused(TrackerId.BANGUMI, TrackerFailure.Rejected("400 invalid token"))
-
-  @Test
-  fun aniListRefusesARejectedToken() =
-    assertTokenRefused(TrackerId.ANILIST, TrackerFailure.Rejected("400 invalid token"))
-
+  /** AC-2: a rejected paste is refused the same way. */
   @Test
   fun hardcoverRefusesARejectedToken() =
     assertTokenRefused(TrackerId.HARDCOVER, TrackerFailure.Rejected("400 invalid token"))
 
   /** AC-2: a transient failure could not check the token, says so, and saves nothing. */
-  @Test fun bangumiCouldNotCheckAToken() = assertTokenUnchecked(TrackerId.BANGUMI)
-
-  @Test fun aniListCouldNotCheckAToken() = assertTokenUnchecked(TrackerId.ANILIST)
-
   @Test fun hardcoverCouldNotCheckAToken() = assertTokenUnchecked(TrackerId.HARDCOVER)
 
-  /** AC-1 and AC-3's fallback: a pasted AniList token is checked and then shown as signed in. */
+  /**
+   * AC-3: Bangumi's and AniList's token fields are gone, and a token event that names either is
+   * ignored: no field, no stored token, and `viewer` is never asked.
+   */
   @Test
-  fun pastedAniListTokenSignsIn() = runTest {
+  fun bangumiAndAniListCarryNoTokenField() = runTest {
+    val trackers =
+      listOf(
+        FakeTracker(TrackerId.BANGUMI, viewerResult = TrackerResult.Ok(Viewer("owner"))),
+        FakeTracker(TrackerId.ANILIST, viewerResult = TrackerResult.Ok(Viewer("owner"))),
+        FakeTracker(TrackerId.HARDCOVER, viewerResult = TrackerResult.Ok(Viewer("owner"))),
+      )
+    val tokens = tokenStore()
+
+    presenter(trackers, tokens).test {
+      val state = awaitState { it.accounts.size == TrackerId.entries.size }
+
+      assertFalse(state.accounts.first { it.tracker == TrackerId.BANGUMI }.tokenField)
+      assertFalse(state.accounts.first { it.tracker == TrackerId.ANILIST }.tokenField)
+      assertTrue(state.accounts.first { it.tracker == TrackerId.HARDCOVER }.tokenField)
+
+      state.eventSink(AccountsScreen.Event.EditToken(TrackerId.ANILIST, "test-token"))
+      state.eventSink(AccountsScreen.Event.SignInWithToken(TrackerId.ANILIST, "test-token"))
+
+      // Nothing changed, so nothing was emitted, and no token reached the store or the tracker.
+      expectNoEvents()
+      assertNull(tokens.token(TrackerId.ANILIST))
+      assertTrue(trackers.flatMap { it.calls }.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-2 and AC-40: the token the one remaining field carries is checked, then shown signed in. */
+  @Test
+  fun pastedHardcoverTokenSignsIn() = runTest {
     val tracker =
-      FakeTracker(TrackerId.ANILIST, viewerResult = TrackerResult.Ok(Viewer("anilist-owner")))
+      FakeTracker(TrackerId.HARDCOVER, viewerResult = TrackerResult.Ok(Viewer("hardcover-owner")))
     val tokens = tokenStore()
     presenter(listOf(tracker), tokens).test {
-      awaitItem().eventSink(AccountsScreen.Event.SignInWithToken(TrackerId.ANILIST, "test-token"))
+      awaitItem().eventSink(AccountsScreen.Event.SignInWithToken(TrackerId.HARDCOVER, "test-token"))
 
-      val signedIn = awaitSignedIn(TrackerId.ANILIST)
+      val signedIn = awaitSignedIn(TrackerId.HARDCOVER)
 
       assertEquals(
-        "anilist-owner",
-        signedIn.accounts.first { it.tracker == TrackerId.ANILIST }.name,
+        "hardcover-owner",
+        signedIn.accounts.first { it.tracker == TrackerId.HARDCOVER }.name,
       )
-      assertEquals("test-token", tokens.token(TrackerId.ANILIST))
+      assertEquals("test-token", tokens.token(TrackerId.HARDCOVER))
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -190,8 +206,9 @@ class AccountsPresenterTest {
   }
 
   /**
-   * AC-39: Bangumi's row carries its browser button as well, and without the client id and secret
-   * the button is disabled with the reason while its token field still works.
+   * AC-39 and AC-3: Bangumi's row carries its browser button as well, and without the client id and
+   * secret the button is disabled with the reason; it has no token field to fall back to, so the
+   * browser grant is its only way in.
    */
   @Test
   fun bangumiBrowserSignInIsDisabledWithoutItsClient() = runTest {
@@ -296,7 +313,7 @@ class AccountsPresenterTest {
   /** AC-40: a bare token pastes as it is, and the field's own text signs in only when tapped. */
   @Test
   fun pasteKeepsABareTokenAndSignsInOnlyOnTheTap() = runTest {
-    val tracker = FakeTracker(TrackerId.BANGUMI, viewerResult = TrackerResult.Ok(Viewer("owner")))
+    val tracker = FakeTracker(TrackerId.HARDCOVER, viewerResult = TrackerResult.Ok(Viewer("owner")))
     val tokens = tokenStore()
 
     presenter(listOf(tracker), tokens).test {
@@ -304,19 +321,21 @@ class AccountsPresenterTest {
       val signedOut = awaitState { state -> state.accounts.isNotEmpty() }
 
       signedOut.eventSink(
-        AccountsScreen.Event.PasteToken(TrackerId.BANGUMI, FakeClipboard("bgm-token ").read()),
+        AccountsScreen.Event.PasteToken(TrackerId.HARDCOVER, FakeClipboard("hc-token ").read()),
       )
 
-      val pasted = awaitState { it.accounts.any { account -> account.tokenInput == "bgm-token" } }
-      assertNull(tokens.token(TrackerId.BANGUMI))
+      val pasted = awaitState { it.accounts.any { account -> account.tokenInput == "hc-token" } }
+      assertNull(tokens.token(TrackerId.HARDCOVER))
       assertTrue(tracker.calls.isEmpty())
 
       // AC-2: the tap is what asks `viewer`, and the field is cleared once the token is stored.
-      pasted.eventSink(AccountsScreen.Event.SignInWithToken(TrackerId.BANGUMI, "bgm-token"))
+      pasted.eventSink(AccountsScreen.Event.SignInWithToken(TrackerId.HARDCOVER, "hc-token"))
 
-      val signedIn = awaitSignedIn(TrackerId.BANGUMI)
-      assertEquals("bgm-token", tokens.token(TrackerId.BANGUMI))
-      assertTrue(signedIn.accounts.first { it.tracker == TrackerId.BANGUMI }.tokenInput.isEmpty())
+      val signedIn = awaitSignedIn(TrackerId.HARDCOVER)
+      assertEquals("hc-token", tokens.token(TrackerId.HARDCOVER))
+      assertTrue(
+        signedIn.accounts.first { it.tracker == TrackerId.HARDCOVER }.tokenInput.isEmpty(),
+      )
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -328,18 +347,18 @@ class AccountsPresenterTest {
       // The first state is the empty one the screen starts from; wait for the rows.
       val state = awaitState { state -> state.accounts.isNotEmpty() }
 
-      state.eventSink(AccountsScreen.Event.EditToken(TrackerId.ANILIST, "typed-token"))
+      state.eventSink(AccountsScreen.Event.EditToken(TrackerId.HARDCOVER, "typed-token"))
       val typed = awaitState { it.accounts.any { account -> account.tokenInput == "typed-token" } }
 
       typed.eventSink(
-        AccountsScreen.Event.PasteToken(TrackerId.ANILIST, FakeClipboard("   ").read()),
+        AccountsScreen.Event.PasteToken(TrackerId.HARDCOVER, FakeClipboard("   ").read()),
       )
 
       // Nothing changed, so nothing was emitted: the typed token is still in the field.
       expectNoEvents()
       assertEquals(
         "typed-token",
-        typed.accounts.first { account -> account.tracker == TrackerId.ANILIST }.tokenInput,
+        typed.accounts.first { account -> account.tracker == TrackerId.HARDCOVER }.tokenInput,
       )
       cancelAndIgnoreRemainingEvents()
     }

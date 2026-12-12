@@ -37,7 +37,8 @@ import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.launch
 
 /**
- * AC-1 to AC-4 and AC-40's screen: one settings row per tracker, with its actions and token field.
+ * AC-1 to AC-4 and AC-40's screen: one settings row per tracker, with its actions and — for
+ * Hardcover, the one tracker without a browser grant — its token field.
  */
 @CircuitInject(AccountsScreen::class, AppScope::class)
 @Inject
@@ -104,12 +105,15 @@ private fun AccountRow(
     supportingContent = {
       Column {
         Text(text = account.name ?: "Not signed in", style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          // AC-40: Hardcover has no browser grant of its own, so it offers the page to copy from.
-          if (account.tokenPageUrl != null) {
-            TextButton(onClick = onOpenTokenPage) { Text("Get a token") }
+        // AC-3 and AC-40: only Hardcover still takes a pasted token, so only its row offers the
+        // page to copy one from and the paste that fills the field.
+        if (account.tokenField) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (account.tokenPageUrl != null) {
+              TextButton(onClick = onOpenTokenPage) { Text("Get a token") }
+            }
+            TextButton(onClick = onPaste) { Text("Paste") }
           }
-          TextButton(onClick = onPaste) { Text("Paste") }
         }
       }
     },
@@ -124,20 +128,22 @@ private fun AccountRow(
         null
       },
   )
-  OutlinedTextField(
-    value = account.tokenInput,
-    onValueChange = { eventSink(AccountsScreen.Event.EditToken(tracker, it)) },
-    modifier = Modifier.fillMaxWidth(),
-    label = { Text("Personal access token") },
-    singleLine = true,
-    visualTransformation = PasswordVisualTransformation(),
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-  )
-  Button(
-    onClick = { eventSink(AccountsScreen.Event.SignInWithToken(tracker, account.tokenInput)) },
-    enabled = account.tokenInput.isNotBlank(),
-  ) {
-    Text("Sign in")
+  if (account.tokenField) {
+    OutlinedTextField(
+      value = account.tokenInput,
+      onValueChange = { eventSink(AccountsScreen.Event.EditToken(tracker, it)) },
+      modifier = Modifier.fillMaxWidth(),
+      label = { Text("Personal access token") },
+      singleLine = true,
+      visualTransformation = PasswordVisualTransformation(),
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    )
+    Button(
+      onClick = { eventSink(AccountsScreen.Event.SignInWithToken(tracker, account.tokenInput)) },
+      enabled = account.tokenInput.isNotBlank(),
+    ) {
+      Text("Sign in")
+    }
   }
   if (account.browserSignIn) BrowserSignInButton(account, browserAuthorizeUrl)
 }
@@ -179,13 +185,6 @@ private suspend fun Clipboard.text(): String? {
   if (clip.itemCount == 0) return null
   return clip.getItemAt(0).text?.toString()
 }
-
-private fun TrackerId.label(): String =
-  when (this) {
-    TrackerId.BANGUMI -> "Bangumi"
-    TrackerId.ANILIST -> "AniList"
-    TrackerId.HARDCOVER -> "Hardcover"
-  }
 
 private fun AccountsScreen.SignInMessage.text(): String =
   when (this) {
