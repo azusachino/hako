@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
@@ -107,8 +108,10 @@ class HardcoverTracker(
   }
 
   /**
-   * A candidate is the work's id and title; its alternate is the author, or the year without one,
-   * and its `total` the work's page count, which is a book's unit in `docs/spec.md`.
+   * A candidate is the work's id and title; its alternate the author, or the year without one; its
+   * `total` the work's page count, a book's unit in `docs/spec.md`; its cover the `url` on the
+   * book's `image` (AC-26). Hardcover names a book once, so its title is [Titles.original] and
+   * every other language stays unset.
    */
   private fun HardcoverBook.candidate(): Candidate {
     val name = title?.takeIf { it.isNotBlank() } ?: malformed("Hardcover returned book $id unnamed")
@@ -118,8 +121,17 @@ class HardcoverTracker(
       title = name,
       alternateTitle = author ?: releaseYear?.toString(),
       total = pages?.takeIf { it > 0 },
+      coverUrl = coverUrl(),
+      titles = Titles(original = name),
     )
   }
+
+  /**
+   * The cover a book shows. Hardcover's schema types `books.cached_image` as `jsonb`, so its keys
+   * are not part of the contract; the `books.image` relationship's `url` is, and a book with no
+   * image answers `null` there.
+   */
+  private fun HardcoverBook.coverUrl(): String? = image?.url?.takeIf { it.isNotBlank() }
 
   /**
    * AC-7's other direction: a picked book's page count and its ISBN. Both are one answer — `books`
@@ -182,7 +194,9 @@ class HardcoverTracker(
    * An entry is the row's `status_id` through `:core`'s mapping, its pages the latest
    * `user_book_reads` row's `progress_pages` (a book with no read yet has none), and its time
    * `updated_at`. `status_id` 6, Ignored, is not one of the local statuses: the row is not tracked,
-   * so it reads as no entry rather than as a status this app would then write back.
+   * so it reads as no entry rather than as a status this app would then write back. The row's own
+   * `book` adds the title and the cover, with the title also as [Titles.original] (AC-26); both are
+   * optional, because a book may have no cover and the relationship may carry nothing.
    */
   private fun entry(row: HardcoverUserBook): RemoteEntry? {
     val statusId = row.statusId ?: malformed("Hardcover sent shelf row ${row.id} with no status")
@@ -191,12 +205,15 @@ class HardcoverTracker(
     val updatedAt =
       row.updatedAt?.takeIf { it.isNotBlank() }
         ?: malformed("Hardcover sent book $bookId with no update time")
+    val title = row.book?.title?.takeIf { it.isNotBlank() }
     return RemoteEntry(
       remoteId = bookId.toString(),
       status = StatusMapping.fromHardcover(status),
       progress = row.reads.firstOrNull()?.progressPages,
       updatedAt = offsetDate(updatedAt),
-      title = row.book?.title?.takeIf { it.isNotBlank() },
+      title = title,
+      coverUrl = row.book?.coverUrl(),
+      titles = Titles(original = title),
     )
   }
 
@@ -596,6 +613,9 @@ class HardcoverTracker(
       updated_at
       book {
         title
+        image {
+          url
+        }
       }
       user_book_reads(order_by: {id: desc}, limit: 1) {
         id
@@ -649,6 +669,9 @@ class HardcoverTracker(
           title
           release_year
           pages
+          image {
+            url
+          }
           contributions(order_by: {id: asc}, limit: 1) {
             author {
               name

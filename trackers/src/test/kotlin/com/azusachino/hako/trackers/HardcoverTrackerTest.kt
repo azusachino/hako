@@ -5,6 +5,7 @@ import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
@@ -70,8 +71,21 @@ class HardcoverTrackerTest {
     assertEquals(
       TrackerResult.Ok(
         listOf(
-          Candidate("101", "Dune", "Frank Herbert"),
-          Candidate("102", "Dune Messiah", "Frank Herbert"),
+          // AC-26: the result carries the book's cover and its own title as `Titles.original`.
+          Candidate(
+            "101",
+            "Dune",
+            "Frank Herbert",
+            coverUrl = "https://assets.hardcover.app/cover/101/dune.jpg",
+            titles = Titles(original = "Dune"),
+          ),
+          // A book Hardcover holds no image for is still a result, with a null cover.
+          Candidate(
+            "102",
+            "Dune Messiah",
+            "Frank Herbert",
+            titles = Titles(original = "Dune Messiah"),
+          ),
         ),
       ),
       result,
@@ -93,8 +107,14 @@ class HardcoverTrackerTest {
     assertEquals(
       TrackerResult.Ok(
         listOf(
-          Candidate("101", "Dune", "Frank Herbert"),
-          Candidate("103", "A Book With No Author Listed", "1974"),
+          // A response with no `image` still parses: the cover is null, the title still maps.
+          Candidate("101", "Dune", "Frank Herbert", titles = Titles(original = "Dune")),
+          Candidate(
+            "103",
+            "A Book With No Author Listed",
+            "1974",
+            titles = Titles(original = "A Book With No Author Listed"),
+          ),
         ),
       ),
       result,
@@ -114,7 +134,17 @@ class HardcoverTrackerTest {
     val result = runBlocking { fake.tracker.search(TOKEN, Kind.BOOK, "dune") }
 
     assertEquals(
-      TrackerResult.Ok(listOf(Candidate("101", "Dune", "Frank Herbert", total = 412))),
+      TrackerResult.Ok(
+        listOf(
+          Candidate(
+            "101",
+            "Dune",
+            "Frank Herbert",
+            total = 412,
+            titles = Titles(original = "Dune"),
+          ),
+        ),
+      ),
       result,
     )
     assertRequest(fake.requests[1], BOOKS_QUERY, """{"ids": [101, 102]}""")
@@ -203,6 +233,9 @@ class HardcoverTrackerTest {
           progress = 142,
           updatedAt = Instant.parse("2026-01-02T03:04:05Z"),
           title = "A Shelf Book",
+          // AC-26: the row's own `book` carries the cover and the title.
+          coverUrl = "https://assets.hardcover.app/cover/101/a-shelf-book.jpg",
+          titles = Titles(original = "A Shelf Book"),
         ),
       ),
       result,
@@ -444,14 +477,18 @@ class HardcoverTrackerTest {
             412,
             Instant.parse("2026-01-02T03:04:05Z"),
             title = "Book 101",
+            coverUrl = "https://assets.hardcover.app/cover/101/book-101.jpg",
+            titles = Titles(original = "Book 101"),
           ),
-          // A book only added to the shelf has no read, so it has no page count either.
+          // A book only added to the shelf has no read, so it has no page count either, and no
+          // cover; it is still a collection entry.
           RemoteEntry(
             "102",
             Status.PLANNING,
             null,
             Instant.parse("2026-01-03T03:04:05Z"),
             title = "Book 102",
+            titles = Titles(original = "Book 102"),
           ),
         ),
       ),
@@ -506,6 +543,41 @@ class HardcoverTrackerTest {
 
     assertEquals(
       TrackerResult.Ok(emptyList<RemoteEntry>()),
+      runBlocking { fake.tracker.collection(TOKEN, Kind.BOOK) },
+    )
+    assertRequest(
+      fake.requests[1],
+      COLLECTION_QUERY,
+      """{"userId": 4321, "limit": 100, "offset": 0}""",
+    )
+  }
+
+  /**
+   * A row whose `book` carries neither `title` nor `image` is still an entry: the cover stays null
+   * and the titles stay empty, rather than the whole pull failing over display data (AC-26).
+   */
+  @Test
+  fun collectionKeepsARowWhoseBookHasNoTitleOrCover() {
+    val fake =
+      FakeHardcover(
+        Reply.Http(HttpStatusCode.OK, fixtureHardcover("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureHardcover("collection-no-cover.json")),
+      )
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          RemoteEntry(
+            "105",
+            Status.COMPLETED,
+            7,
+            Instant.parse("2026-01-04T03:04:05Z"),
+            title = null,
+            coverUrl = null,
+            titles = Titles(),
+          ),
+        ),
+      ),
       runBlocking { fake.tracker.collection(TOKEN, Kind.BOOK) },
     )
     assertRequest(
@@ -623,7 +695,7 @@ private val EDITIONS_QUERY =
 /** `books`: the title a search id names, with its first contribution's author and release year. */
 private val BOOKS_QUERY =
   "query Books(\$ids: [Int!]!) { books(where: {id: {_in: \$ids}}) { id title release_year pages " +
-    "contributions(order_by: {id: asc}, limit: 1) { author { name } } } }"
+    "image { url } contributions(order_by: {id: asc}, limit: 1) { author { name } } } }"
 
 /** `books` and `editions` for one work: its page count and the ISBNs its editions carry (AC-7). */
 private val FACTS_QUERY =
@@ -634,27 +706,29 @@ private val FACTS_QUERY =
 private val USER_BOOK_QUERY =
   "query UserBook(\$userId: Int!, \$bookId: Int!) { user_books(where: {user_id: {_eq: \$userId}, " +
     "book_id: {_eq: \$bookId}}, limit: 1) { id book_id status_id updated_at " +
-    "book { title } user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } }"
+    "book { title image { url } } user_book_reads(order_by: {id: desc}, limit: 1) " +
+    "{ id progress_pages } } }"
 
 /** `user_books` for the whole shelf, ordered by id so an offset is stable. */
 private val COLLECTION_QUERY =
   "query Collection(\$userId: Int!, \$limit: Int!, \$offset: Int!) { user_books(" +
     "where: {user_id: {_eq: \$userId}}, order_by: {id: asc}, limit: \$limit, offset: \$offset) { " +
-    "id book_id status_id updated_at book { title } " +
+    "id book_id status_id updated_at book { title image { url } } " +
     "user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } }"
 
 /** `insert_user_book`: the row, with the status only when one is owed. */
 private val INSERT_USER_BOOK =
   "mutation InsertUserBook(\$bookId: Int!, \$statusId: Int) { insert_user_book(" +
     "object: {book_id: \$bookId, status_id: \$statusId}) { id error user_book { id book_id " +
-    "status_id updated_at book { title } user_book_reads(order_by: {id: desc}, limit: 1) " +
-    "{ id progress_pages } } } }"
+    "status_id updated_at book { title image { url } } " +
+    "user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } } }"
 
 /** `update_user_book`: the status of a row that already exists. */
 private val UPDATE_USER_BOOK =
   "mutation UpdateUserBook(\$id: Int!, \$statusId: Int!) { update_user_book(id: \$id, " +
     "object: {status_id: \$statusId}) { id error user_book { id book_id status_id updated_at " +
-    "book { title } user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } } }"
+    "book { title image { url } } user_book_reads(order_by: {id: desc}, limit: 1) " +
+    "{ id progress_pages } } } }"
 
 /** `update_user_book_read`: the pages go on the read in progress. */
 private val UPDATE_READ =

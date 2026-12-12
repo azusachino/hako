@@ -13,7 +13,10 @@
           }
         ],
         "book": {
-          "title": "A Shelf Book"
+          "title": "A Shelf Book",
+          "image": {
+            "url": "https://assets.hardcover.app/cover/101/a-shelf-book.jpg"
+          }
         }
       }
     ]

@@ -1,0 +1,21 @@
+{
+  "data": {
+    "user_books": [
+      {
+        "id": 9005,
+        "book_id": 105,
+        "status_id": 3,
+        "updated_at": "2026-01-04T03:04:05+00:00",
+        "user_book_reads": [
+          {
+            "id": 81,
+            "progress_pages": 7
+          }
+        ],
+        "book": {
+          "id": 105
+        }
+      }
+    ]
+  }
+}
