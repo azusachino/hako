@@ -11,6 +11,10 @@
           "romaji": "Sousou no Frieren",
           "english": "Frieren: Beyond Journey's End",
           "native": "葬送のフリーレン"
+        },
+        "coverImage": {
+          "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21-frieren-xl.jpg",
+          "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx21-frieren.jpg"
         }
       }
     }

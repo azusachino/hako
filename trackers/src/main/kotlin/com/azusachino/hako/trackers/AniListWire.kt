@@ -31,17 +31,31 @@ internal data class AniListViewerData(@SerialName("Viewer") val viewer: AniListV
 @Serializable internal data class AniListPage(val media: List<AniListMedia> = emptyList())
 
 /**
- * `Media`: an anime's `episodes`, a manga's `chapters` and `volumes`, which are the item's `total`.
+ * `Media`: an anime's `episodes`, a manga's `chapters` and `volumes`, which are the item's `total`,
+ * plus the `title` and `coverImage` AC-26 shows (<https://docs.anilist.co/reference/object/media>).
  */
 @Serializable
 internal data class AniListMedia(
   val id: Int,
   val title: AniListMediaTitle? = null,
+  val coverImage: AniListCoverImage? = null,
   val episodes: Int? = null,
   val chapters: Int? = null,
   val volumes: Int? = null,
 )
 
+/**
+ * `MediaCoverImage`: the cover at each size. Its own description says `extraLarge` is the largest
+ * and that `large` is sent instead when that size is not available
+ * (<https://docs.anilist.co/reference/object/mediacoverimage>).
+ */
+@Serializable
+internal data class AniListCoverImage(val extraLarge: String? = null, val large: String? = null)
+
+/**
+ * `MediaTitle`: the media's names per language, which AC-26 maps to `Titles.original` (`native`),
+ * `romaji` and `english` (<https://docs.anilist.co/reference/object/mediatitle>).
+ */
 @Serializable
 internal data class AniListMediaTitle(
   val romaji: String = "",
@@ -54,7 +68,7 @@ internal data class AniListEntryData(@SerialName("MediaList") val entry: AniList
 
 /**
  * `MediaList`: one of the account's entries. `updatedAt` is Unix seconds; `media` is the related
- * `Media`, asked for only to carry its own title alongside the entry.
+ * `Media`, asked for only to carry its title and cover alongside the entry (AC-26).
  */
 @Serializable
 internal data class AniListEntry(

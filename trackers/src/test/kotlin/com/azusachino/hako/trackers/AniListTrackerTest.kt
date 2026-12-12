@@ -4,6 +4,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
@@ -47,15 +48,34 @@ class AniListTrackerTest {
   }
 
   @Test
-  fun searchAsksForMediaOfTheKindAndCarriesBothNames() {
+  fun searchAsksForMediaOfTheKindAndCarriesTheCoverAndEveryTitle() {
     val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("search-anime.json")))
     val result = runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "frieren") }
 
     assertEquals(
       TrackerResult.Ok(
         listOf(
-          Candidate("21", "Frieren: Beyond Journey's End", "葬送のフリーレン"),
-          Candidate("22", "Mushishi", "蟲師"),
+          Candidate(
+            "21",
+            "Frieren: Beyond Journey's End",
+            "葬送のフリーレン",
+            // `coverImage`: `extraLarge` is the size the app shows (AC-26).
+            coverUrl = FRIEREN_COVER_XL,
+            titles =
+              Titles(
+                original = "葬送のフリーレン",
+                romaji = "Sousou no Frieren",
+                english = "Frieren: Beyond Journey's End",
+              ),
+          ),
+          Candidate(
+            "22",
+            "Mushishi",
+            "蟲師",
+            // No `extraLarge` sent, so the documented `large` fallback answers (MediaCoverImage).
+            coverUrl = MUSHISHI_COVER_LARGE,
+            titles = Titles(original = "蟲師", romaji = "Mushishi"),
+          ),
         ),
       ),
       result,
@@ -76,7 +96,21 @@ class AniListTrackerTest {
 
     assertEquals(
       TrackerResult.Ok(
-        listOf(Candidate("21", "Frieren: Beyond Journey's End", "葬送のフリーレン", total = 28)),
+        listOf(
+          Candidate(
+            "21",
+            "Frieren: Beyond Journey's End",
+            "葬送のフリーレン",
+            total = 28,
+            coverUrl = null,
+            titles =
+              Titles(
+                original = "葬送のフリーレン",
+                romaji = "Sousou no Frieren",
+                english = "Frieren: Beyond Journey's End",
+              ),
+          ),
+        ),
       ),
       result,
     )
@@ -91,8 +125,18 @@ class AniListTrackerTest {
     assertEquals(
       TrackerResult.Ok(
         listOf(
-          Candidate("31", "Kino's Journey", "キノの旅"),
-          Candidate("32", "Yotsuba to!", "よつばと!"),
+          Candidate(
+            "31",
+            "Kino's Journey",
+            "キノの旅",
+            titles = Titles(original = "キノの旅", romaji = "Kino no Tabi", english = "Kino's Journey"),
+          ),
+          Candidate(
+            "32",
+            "Yotsuba to!",
+            "よつばと!",
+            titles = Titles(original = "よつばと!", romaji = "Yotsuba to!"),
+          ),
         ),
       ),
       result,
@@ -144,8 +188,15 @@ class AniListTrackerTest {
           status = Status.CURRENT,
           progress = 5,
           updatedAt = Instant.ofEpochSecond(1767225600),
-          // `Media.title`: English first, which is what the row shows.
+          // `Media.title`: English first, which is what the row shows; AC-26's names beside it.
           title = "Frieren: Beyond Journey's End",
+          coverUrl = FRIEREN_COVER_XL,
+          titles =
+            Titles(
+              original = "葬送のフリーレン",
+              romaji = "Sousou no Frieren",
+              english = "Frieren: Beyond Journey's End",
+            ),
         ),
       ),
       result,
@@ -222,6 +273,7 @@ class AniListTrackerTest {
           9,
           Instant.ofEpochSecond(1767225600),
           title = "Kimetsu no Yaiba",
+          titles = Titles(original = "鬼滅の刃", romaji = "Kimetsu no Yaiba"),
         ),
       ),
       result,
@@ -362,6 +414,12 @@ class AniListTrackerTest {
             4,
             Instant.ofEpochSecond(1767225600),
             title = "Boku no Hero Academia",
+            coverUrl = MHA_COVER_XL,
+            titles =
+              Titles(
+                original = "僕のヒーローアカデミア",
+                romaji = "Boku no Hero Academia",
+              ),
           ),
           RemoteEntry(
             "32",
@@ -369,6 +427,8 @@ class AniListTrackerTest {
             102,
             Instant.ofEpochSecond(1767140000),
             title = "Yotsuba&!",
+            coverUrl = YOTSUBA_COVER_XL,
+            titles = Titles(original = "よつばと!", romaji = "Yotsuba&!"),
           ),
         ),
       ),
@@ -376,6 +436,39 @@ class AniListTrackerTest {
     )
     assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
     assertRequest(fake.requests[1], COLLECTION_QUERY, """{"userId": 1234, "type": "MANGA"}""")
+  }
+
+  /**
+   * AC-26 is display data: an entry AniList sends with no `media`, hence no cover and no title,
+   * still parses and is still returned — with a null cover and every title absent.
+   */
+  @Test
+  fun collectionEntryWithoutAMediaStillReturnsTheEntry() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("collection-no-media.json")),
+      )
+    val result = runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          RemoteEntry(
+            "41",
+            Status.CURRENT,
+            2,
+            Instant.ofEpochSecond(1767225600),
+            title = null,
+            coverUrl = null,
+            titles = Titles(),
+          ),
+        ),
+      ),
+      result,
+    )
+    assertRequest(fake.requests[0], VIEWER_QUERY, "{}")
+    assertRequest(fake.requests[1], COLLECTION_QUERY, """{"userId": 1234, "type": "ANIME"}""")
   }
 
   @Test
@@ -440,13 +533,13 @@ private val VIEWER_QUERY = "query { Viewer { id name } }"
 private val SEARCH_QUERY =
   "query (\$search: String!, \$type: MediaType!) { Page(perPage: 20) { " +
     "media(search: \$search, type: \$type) { id title { romaji english native } " +
-    "episodes chapters volumes } } }"
+    "coverImage { extraLarge large } episodes chapters volumes } } }"
 
 /** `MediaList`: the viewer's own entry for one media; AniList never infers the account. */
 private val ENTRY_QUERY =
   "query (\$userId: Int!, \$mediaId: Int!) { " +
     "MediaList(userId: \$userId, mediaId: \$mediaId) { mediaId status progress updatedAt " +
-    "media { title { romaji english native } } } }"
+    "media { title { romaji english native } coverImage { extraLarge large } } } }"
 
 /** `SaveMediaListEntry`: the write, sending only the fields the engine owed (rule 6). */
 private val SAVE_MUTATION =
@@ -458,4 +551,17 @@ private val COLLECTION_QUERY =
   "query (\$userId: Int!, \$type: MediaType!) { " +
     "MediaListCollection(userId: \$userId, type: \$type) { " +
     "lists { entries { mediaId status progress updatedAt " +
-    "media { title { romaji english native } } } } } }"
+    "media { title { romaji english native } coverImage { extraLarge large } } } } } }"
+
+/** The covers the fixtures send; the tests compare URLs, never fetch them. */
+private const val FRIEREN_COVER_XL =
+  "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21-frieren-xl.jpg"
+
+private const val MUSHISHI_COVER_LARGE =
+  "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx22-mushishi.jpg"
+
+private const val MHA_COVER_XL =
+  "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha-xl.jpg"
+
+private const val YOTSUBA_COVER_XL =
+  "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx32-yotsuba-xl.jpg"
