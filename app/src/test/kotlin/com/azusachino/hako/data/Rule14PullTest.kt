@@ -3,6 +3,7 @@ package com.azusachino.hako.data
 import android.content.Context
 import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -223,5 +224,56 @@ class Rule14PullTest {
     assertEquals("b1", row.remoteId)
     assertTrue(row.ignored)
     assertEquals(0, database.hakoDao().activityLog().size)
+  }
+
+  /**
+   * AC-22 on the other collection it names: a Hardcover shelf row no link matches lands in the
+   * inbox with the book's own title, and links to a book item the same way.
+   */
+  @Test
+  fun aHardcoverPullInboxesTheEntryNoLinkMatches() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.HARDCOVER, "token-hardcover")
+    val hardcover =
+      FakeTracker(
+        TrackerId.HARDCOVER,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "3002",
+              Status.CURRENT,
+              progress = 40,
+              updatedAt = NOW.plusSeconds(60),
+              title = "A Shelf Book",
+            ),
+          ),
+      )
+    val repository =
+      newRepository(database, scheduler, mapOf(TrackerId.HARDCOVER to hardcover), tokens)
+    repository.addItem(
+      itemId = "item-book",
+      title = "Already Tracked",
+      kind = Kind.BOOK,
+      status = Status.CURRENT,
+      total = null,
+      // Linked on Bangumi, so the item's Hardcover slot is free for the pulled entry (AC-8).
+      links = listOf(Link(TrackerId.BANGUMI, "3001")),
+    )
+
+    repository.pull(NOW.plusSeconds(120))
+
+    val entry = repository.inbox().first().single()
+    assertEquals(TrackerId.HARDCOVER, entry.tracker)
+    assertEquals("A Shelf Book", entry.label)
+    assertEquals(Kind.BOOK, entry.kind)
+
+    val linked = repository.linkInboxEntry(TrackerId.HARDCOVER, "3002", "item-book")
+
+    assertEquals(setOf("3001", "3002"), linked!!.links.map { it.remoteId }.toSet())
+    assertEquals(
+      setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER),
+      linked.links.map { it.tracker }.toSet(),
+    )
+    assertEquals(emptyList<String>(), repository.inbox().first().map { it.remoteId })
   }
 }

@@ -207,7 +207,7 @@ class ShellPresenterTest {
   @Test
   fun settingsNamesItsSixSections() {
     assertEquals(
-      listOf("Appearance", "Library", "Sync", "Trackers", "Backup", "About"),
+      listOf("Appearance", "Collection", "Sync", "Trackers", "Backup", "About"),
       SettingsSection.entries.map { it.title },
     )
   }

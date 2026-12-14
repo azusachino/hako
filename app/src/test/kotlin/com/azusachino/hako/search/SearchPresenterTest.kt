@@ -81,16 +81,17 @@ class SearchPresenterTest {
     aniList = ScriptedTracker(TrackerId.ANILIST)
     hardcover = ScriptedTracker(TrackerId.HARDCOVER)
     val trackers = mapOf(bangumi.id to bangumi, aniList.id to aniList, hardcover.id to hardcover)
+    registry = TrackerPluginRegistry(FakeStore())
     repository =
       HakoRepository(
         database = database,
         driver = SyncDriver(trackers),
         tokenStore = tokens,
         scheduler = FakeScheduler(),
+        plugins = registry,
         trackers = trackers,
         clock = { NOW },
       )
-    registry = TrackerPluginRegistry(FakeStore())
   }
 
   @After

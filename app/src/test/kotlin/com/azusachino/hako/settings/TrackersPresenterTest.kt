@@ -15,6 +15,7 @@ import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.importer.AniListImportScreen
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.trackers.TrackersPresenter
 import com.azusachino.hako.settings.trackers.TrackersScreen
 import com.slack.circuit.test.CircuitReceiveTurbine
@@ -38,7 +39,8 @@ import org.robolectric.RuntimeEnvironment
  * AC-49, AC-3 and AC-40 from the list's side: a row carries a tracker's initial and the account
  * name or *Sign in*, a signed-out row starts that tracker's sign-in, a signed-in row's sheet holds
  * Sign out, and the only token field left is Hardcover's. AC-51: *Import collection* is on each
- * sheet whose collection the import can read, and runs the import on that collection.
+ * sheet whose collection the import can read, and runs the import on that collection. AC-72: each
+ * row carries the `Enable` and *Pin in Global Search* toggles, written into the settings store.
  */
 @RunWith(RobolectricTestRunner::class)
 class TrackersPresenterTest {
@@ -64,13 +66,15 @@ class TrackersPresenterTest {
     tokens: TokenStore,
     clientId: String? = "test-client-id",
     navigator: FakeNavigator = FakeNavigator(TrackersScreen),
+    store: RecordingSettingsStore = RecordingSettingsStore(),
   ): TrackersPresenter {
     val byId = trackers.associateBy { it.id }
     val repository = newRepository(database, FakeScheduler(), byId, tokens)
     return TrackersPresenter(
       navigator = navigator,
       accountSignIn = AccountSignIn(byId, tokens, repository, clientId),
-      settingsStore = RecordingSettingsStore(),
+      settingsStore = store,
+      registry = TrackerPluginRegistry(store),
       importJob =
         ImportJob(
           bangumi = FakeCollectionSource(),
@@ -335,6 +339,66 @@ class TrackersPresenterTest {
       awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.TRACKERS))
 
       assertEquals(TrackersScreen, navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-72: the `Enable` toggle writes `enabledPlugins` and the row reflects it, both ways; a
+   * disabled plugin keeps its row — sign-in included — because disabling pauses the plugin, it does
+   * not remove it.
+   */
+  @Test
+  fun theEnableToggleWritesTheStoreAndTheRowReflectsIt() = runTest {
+    val store = RecordingSettingsStore()
+    presenter(emptyList(), tokenStore(), store = store).test {
+      val state = awaitState { it.rows.size == TrackerId.entries.size }
+      assertTrue(state.rows.all { it.enabled })
+
+      state.eventSink(TrackersScreen.Event.SetEnabled(TrackerId.ANILIST, false))
+
+      val disabled = awaitState { rows ->
+        rows.rows.none { it.tracker == TrackerId.ANILIST && it.enabled }
+      }
+      assertFalse(disabled.rows.first { it.tracker == TrackerId.ANILIST }.enabled)
+      // AC-72: the disabled plugin keeps its row and its *Sign in* — it is paused, not removed.
+      assertEquals(TrackerId.entries, disabled.rows.map { it.tracker })
+      assertEquals("Sign in", disabled.rows.first { it.tracker == TrackerId.ANILIST }.supporting)
+      // AC-72: the write is one key in the store, the other plugins untouched.
+      assertEquals(setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER), store.stored.enabledPlugins)
+
+      disabled.eventSink(TrackersScreen.Event.SetEnabled(TrackerId.ANILIST, true))
+
+      val back = awaitState { it.rows.first { it.tracker == TrackerId.ANILIST }.enabled }
+      assertTrue(back.rows.first { it.tracker == TrackerId.ANILIST }.enabled)
+      assertEquals(TrackerId.entries.toSet(), store.stored.enabledPlugins)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-72: the *Pin in Global Search* toggle writes `pinnedSearchPlugins`, both ways. */
+  @Test
+  fun thePinToggleWritesTheStoreAndTheRowReflectsIt() = runTest {
+    val store = RecordingSettingsStore()
+    presenter(emptyList(), tokenStore(), store = store).test {
+      val state = awaitState { it.rows.size == TrackerId.entries.size }
+      assertTrue(state.rows.all { it.pinned })
+
+      state.eventSink(TrackersScreen.Event.SetPinned(TrackerId.BANGUMI, false))
+
+      val unpinned = awaitState { rows ->
+        !rows.rows.first { it.tracker == TrackerId.BANGUMI }.pinned
+      }
+      assertFalse(unpinned.rows.first { it.tracker == TrackerId.BANGUMI }.pinned)
+      // The other rows' pin is untouched by one tracker's write.
+      assertTrue(unpinned.rows.first { it.tracker == TrackerId.HARDCOVER }.pinned)
+      assertEquals(setOf(TrackerId.ANILIST, TrackerId.HARDCOVER), store.stored.pinnedSearchPlugins)
+
+      unpinned.eventSink(TrackersScreen.Event.SetPinned(TrackerId.BANGUMI, true))
+
+      val back = awaitState { it.rows.first { it.tracker == TrackerId.BANGUMI }.pinned }
+      assertTrue(back.rows.first { it.tracker == TrackerId.BANGUMI }.pinned)
+      assertEquals(TrackerId.entries.toSet(), store.stored.pinnedSearchPlugins)
       cancelAndIgnoreRemainingEvents()
     }
   }

@@ -4,10 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +52,9 @@ import kotlinx.coroutines.launch
  * either the account name and Sign out — with AC-51's *Import collection* on either tracker whose
  * collection the import can read — or, for Hardcover, the token it signs in with (AC-40).
  *
+ * AC-72: each row's trailing side carries the plugin's `Enable` and *Pin in Global Search*
+ * switches, so a disabled plugin keeps its sign-in row while its pull, drain and search pause.
+ *
  * AC-50: the first-sign-in offer is a dialog over the list, so answering it is the only way past
  * it.
  */
@@ -73,6 +79,7 @@ class TrackersUi : Ui<TrackersScreen.State> {
             if (index > 0) HorizontalDivider()
             TrackerRowItem(
               row = row,
+              onToggle = state.eventSink,
               onClick = {
                 state.eventSink(TrackersScreen.Event.Tap(row.tracker))
                 // AC-3: a signed-out browser row opens the tracker's authorize page; the row's
@@ -127,15 +134,42 @@ class TrackersUi : Ui<TrackersScreen.State> {
   }
 }
 
-/** AC-49: the avatar, the tracker's name and the account name or *Sign in*. */
+/**
+ * AC-49: the avatar, the tracker's name and the account name or *Sign in*; AC-72: the plugin's
+ * `Enable` and *Pin in Global Search* toggles on the trailing side, kept off the row's tap so a
+ * signed-out browser row's sign-in and a toggle never share one gesture.
+ */
 @Composable
-private fun TrackerRowItem(row: TrackersScreen.Row, onClick: () -> Unit) {
+private fun TrackerRowItem(
+  row: TrackersScreen.Row,
+  onToggle: (TrackersScreen.Event) -> Unit,
+  onClick: () -> Unit,
+) {
   ListItem(
     headlineContent = { Text(row.tracker.label()) },
     supportingContent = { Text(row.supporting) },
     leadingContent = { TrackerAvatar(tracker = row.tracker, initial = row.initial) },
+    trailingContent = {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.width(132.dp)) {
+        PluginToggle("Enabled", row.enabled) {
+          onToggle(TrackersScreen.Event.SetEnabled(row.tracker, !row.enabled))
+        }
+        PluginToggle("Pin in Global Search", row.pinned) {
+          onToggle(TrackersScreen.Event.SetPinned(row.tracker, !row.pinned))
+        }
+      }
+    },
     modifier = Modifier.clickable(onClick = onClick),
   )
+}
+
+/** AC-72: one labeled switch; the label and the switch send the same change. */
+@Composable
+private fun PluginToggle(label: String, checked: Boolean, onChange: () -> Unit) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(text = label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+    Switch(checked = checked, onCheckedChange = { onChange() })
+  }
 }
 
 /** AC-49: the initial in the tracker's own color, so a row is recognizable without a logo. */

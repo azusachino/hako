@@ -20,10 +20,12 @@ import com.azusachino.hako.core.sync.AutoMerge
 import com.azusachino.hako.core.sync.AutoMergeDecision
 import com.azusachino.hako.core.sync.SyncDriver
 import com.azusachino.hako.core.sync.SyncEngine
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.sync.SyncScheduler
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
@@ -40,6 +42,12 @@ class HakoRepository(
   private val driver: SyncDriver,
   private val tokenStore: TokenStore,
   private val scheduler: SyncScheduler,
+  /**
+   * AC-72: the enabled plugins, read at each pull and drain — a disabled plugin's links and owed
+   * writes are skipped by holding its token back from the driver, so nothing is asked of it while
+   * its stored rows stay exactly as they were.
+   */
+  private val plugins: TrackerPluginRegistry,
   /**
    * AC-22: a pull reads each tracker's collection to find the entries no link matches, so the
    * repository holds the same client map the driver does.
@@ -153,13 +161,18 @@ class HakoRepository(
    * there — pending or ignored — is left exactly as it is, so ignoring survives the next pull. Rule
    * 14's input is the *unlinked* entries: one already a link somewhere is nobody's candidate,
    * whatever the guards would say. The reads are best effort: a tracker that fails here costs its
-   * entries this pull, never the pull itself.
+   * entries this pull, never the pull itself. AC-72: [tokens] is the enabled plugins' tokens only,
+   * so a disabled plugin's collection is never read here either.
    */
-  private suspend fun rule14(state: SyncState, now: Instant): SyncState {
+  private suspend fun rule14(
+    tokens: Map<TrackerId, String>,
+    state: SyncState,
+    now: Instant,
+  ): SyncState {
     var next = state
     val hydrated = mutableListOf<Link>()
     val triage = mutableListOf<InboxEntity>()
-    for ((tracker, token) in tokenStore.all()) {
+    for ((tracker, token) in tokens) {
       val client = trackers[tracker] ?: continue
       // Guard 3: the ids this tracker carries marked ignored, which plan() reads.
       val ignored = dao.ignoredInboxIds(tracker).mapTo(mutableSetOf()) { tracker to it }
@@ -505,9 +518,12 @@ class HakoRepository(
   /** Rules 3, 4 and 10: drain every owed write that is due, with the stored tokens. */
   suspend fun drain(now: Instant = clock()): SyncState = database.withWriteTransaction {
     val stored = dao.readState()
+    // AC-72: a disabled plugin's token is held back, so the driver skips its links and its owed
+    // writes stay queued untouched; re-enabling resumes them exactly as they were.
+    val tokens = tokenStore.all().filterKeys { it in enabledPlugins() }
     // AC-26: a drained write stores the entry it re-read whole, so what that read did not carry is
     // put back before the result is saved, exactly as a pull puts it back.
-    val next = driver.drain(stored, tokenStore.all(), now).keepingDisplayDataOf(stored)
+    val next = driver.drain(stored, tokens, now).keepingDisplayDataOf(stored)
     dao.save(next)
     next
   }
@@ -519,14 +535,17 @@ class HakoRepository(
    * would answer with none — which is why the rows are written before Rule 14 runs.
    */
   suspend fun pull(now: Instant = clock()): SyncState {
+    // AC-72: one read of the enabled set for the whole pull — the merge, the drain and Rule 14 all
+    // skip a disabled plugin, and re-enabling it resumes its reads and writes on the next one.
+    val tokens = tokenStore.all().filterKeys { it in enabledPlugins() }
     val merged = database.withWriteTransaction {
       val stored = dao.readState()
       // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
       // read did not carry is put back before anything is saved or the drain sees it.
-      val pulled = driver.pull(stored, tokenStore.all(), now).keepingDisplayDataOf(stored)
+      val pulled = driver.pull(stored, tokens, now).keepingDisplayDataOf(stored)
       // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the
       // merged one, so the same step runs again on what the drain produced, from the state it saw.
-      val drained = driver.drain(pulled, tokenStore.all(), now).keepingDisplayDataOf(pulled)
+      val drained = driver.drain(pulled, tokens, now).keepingDisplayDataOf(pulled)
       dao.save(drained)
       dao.insertActivityLog(
         ActivityLog.log(Action.RemotePull, stored, drained, now).map { it.row() },
@@ -535,11 +554,11 @@ class HakoRepository(
     }
     // Rule 14 (AC-68): the collections the pull reads auto-link what passes the six guards and
     // triage the rest. The step's reads take the network, so they run after the transaction above.
-    val autoMerged = rule14(merged, now)
+    val autoMerged = rule14(tokens, merged, now)
     // Rule 8: the fan-out a hydration owes drains like the pull's own merges, and rule 13 keeps
     // the drain silent — a drain that only writes appends nothing.
     return database.withWriteTransaction {
-      val next = driver.drain(autoMerged, tokenStore.all(), now).keepingDisplayDataOf(autoMerged)
+      val next = driver.drain(autoMerged, tokens, now).keepingDisplayDataOf(autoMerged)
       dao.save(next)
       next
     }
@@ -568,15 +587,24 @@ class HakoRepository(
     return update { it.copy(signedOut = it.signedOut - tracker) }
   }
 
-  /** Rule 10: a write still owed after a drain schedules the next attempt at its due time. */
-  fun rescheduleOwed(state: SyncState) {
-    val delay = SyncScheduler.nextRetryDelay(state, clock()) ?: return
+  /**
+   * Rule 10: a write still owed after a drain schedules the next attempt at its due time. A
+   * disabled plugin's owed writes are not on the timer (AC-72): nothing sends them until the plugin
+   * is re-enabled, and scheduling them would re-enqueue the drain with no delay and spin for as
+   * long as the pause held.
+   */
+  suspend fun rescheduleOwed(state: SyncState) {
+    val delay = SyncScheduler.nextRetryDelay(state, clock(), enabledPlugins()) ?: return
     scheduler.enqueueDrain(delay)
   }
 
   /** The next owed write's delay, or `null` when nothing is owed. */
-  fun owedRetryDelay(state: SyncState): kotlin.time.Duration? =
-    SyncScheduler.nextRetryDelay(state, clock())
+  suspend fun owedRetryDelay(state: SyncState): kotlin.time.Duration? =
+    SyncScheduler.nextRetryDelay(state, clock(), enabledPlugins())
+
+  /** AC-72: the plugin ids whose pull, drain and search run, read once per step. */
+  private suspend fun enabledPlugins(): Set<TrackerId> =
+    plugins.enabled.first().map { it.id }.toSet()
 
   private suspend fun HakoDao.readState(): SyncState =
     rowsToSyncState(items(), links(), owedWrites(), signInState())

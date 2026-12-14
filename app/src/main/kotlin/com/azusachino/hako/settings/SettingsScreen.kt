@@ -29,13 +29,14 @@ data object SettingsScreen : Screen {
 
 /**
  * AC-46: the six sections, with the title each screen carries and the one line the index shows.
- * They are the spec's sections in the owner's order — Appearance, Library, Sync, Trackers, Backup
- * and About — and the enum is serialized into the screen, so a restored stack names a section.
+ * They are the spec's sections in the owner's order — Appearance, Collection, Sync, Trackers,
+ * Backup and About — and the enum is serialized into the screen, so a restored stack names a
+ * section. AC-73: the Library section is renamed Collection.
  */
 @Serializable
 enum class SettingsSection(val title: String, val summary: String) {
   APPEARANCE("Appearance", "Theme preset, light or dark, and Pure black"),
-  LIBRARY("Library", "Grid size, opening tab, sort order and progress badges"),
+  COLLECTION("Collection", "Grid size, view, opening tab, sort order and progress badges"),
   SYNC("Sync", "How often hako pulls, and on which network"),
   TRACKERS("Trackers", "Sign in, sign out and import a collection"),
   BACKUP("Backup", "Create a backup file, restore one, and automatic backups"),

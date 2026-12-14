@@ -20,6 +20,8 @@ import com.azusachino.hako.importer.AniListImportScreen
 import com.azusachino.hako.importer.ImportEntry
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
+import com.azusachino.hako.plugin.TrackerPluginRegistry
+import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
@@ -42,6 +44,11 @@ import kotlinx.coroutines.launch
  * collection; the answer is recorded in [SettingsStore], so it never returns for that tracker.
  * AC-51: the run itself is reached from that tracker's sheet, and from nowhere else.
  *
+ * AC-72: the rows are the registry's descriptors — a disabled plugin keeps its row — and each row's
+ * `Enable` / *Pin in Global Search* toggles read the settings flow live and write through
+ * [TrackerPluginRegistry]'s keys, so a toggle pauses or resumes that plugin's pull, drain and
+ * search without touching its stored `Link` rows.
+ *
  * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen
  * ([Metro's Circuit
  * integration](https://zacsweers.github.io/metro/latest/circuit/#assisted-injection)).
@@ -51,6 +58,7 @@ class TrackersPresenter(
   @Assisted private val navigator: Navigator,
   private val accountSignIn: AccountSignIn,
   private val settingsStore: SettingsStore,
+  private val registry: TrackerPluginRegistry,
   private val importJob: ImportJob,
 ) : Presenter<TrackersScreen.State> {
   @CircuitInject(TrackersScreen::class, AppScope::class)
@@ -68,6 +76,8 @@ class TrackersPresenter(
     var message by remember { mutableStateOf<TrackersScreen.Message?>(null) }
     val changes by accountSignIn.changes.collectAsState()
     val redirect by accountSignIn.redirectResult.collectAsState()
+    // AC-72: the toggles read the settings flow live, so a write is on the row at once.
+    val preferences by settingsStore.settings.collectAsState(Settings())
     val scope = rememberCoroutineScope()
 
     // AC-1: the rows reload after every sign-in, sign-out and browser redirect, and AC-50's offer
@@ -102,7 +112,15 @@ class TrackersPresenter(
     }
 
     return TrackersScreen.State(
-      rows = rows,
+      // AC-72: the stored enable/pin sets are joined onto the loaded rows here, so a toggle's write
+      // reaches the row on the flow's next emission without rebuilding the account reads.
+      rows =
+        rows.map { row ->
+          row.copy(
+            enabled = row.tracker in preferences.enabledPlugins,
+            pinned = row.tracker in preferences.pinnedSearchPlugins,
+          )
+        },
       sheet = sheet,
       offer = offer,
       tokenInput = tokenInput,
@@ -204,6 +222,34 @@ class TrackersPresenter(
               scope.launch {
                 recordAnswer(declined.tracker)
                 offer = null
+              }
+            }
+          // AC-72: the toggles are one key each in the settings file, written through the same
+          // read-modify-write every other section uses, so no other key is touched.
+          is TrackersScreen.Event.SetEnabled ->
+            scope.launch {
+              settingsStore.update { value ->
+                value.copy(
+                  enabledPlugins =
+                    if (event.enabled) {
+                      value.enabledPlugins + event.tracker
+                    } else {
+                      value.enabledPlugins - event.tracker
+                    },
+                )
+              }
+            }
+          is TrackersScreen.Event.SetPinned ->
+            scope.launch {
+              settingsStore.update { value ->
+                value.copy(
+                  pinnedSearchPlugins =
+                    if (event.pinned) {
+                      value.pinnedSearchPlugins + event.tracker
+                    } else {
+                      value.pinnedSearchPlugins - event.tracker
+                    },
+                )
               }
             }
           TrackersScreen.Event.Back -> navigator.pop()
