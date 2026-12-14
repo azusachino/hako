@@ -133,7 +133,15 @@ class StatsPresenterTest {
     seedEvent(at = NOW, itemId = "b1", kind = Kind.BOOK, progress = 1)
 
     presenter(repository).test {
-      val state = awaitState { it.thisMonth == 7 }
+      // The library and the activity log arrive as two independent Room flows (hako#48): a wait
+      // on the log's arrival alone matched a mid-load state whose library was still empty, so
+      // the predicate is the state the assertions below mean — both flows delivered.
+      val state = awaitState { s ->
+        s.thisMonth == 7 &&
+          s.completed == 1 &&
+          s.active == 2 &&
+          s.completedByKind == mapOf(Kind.ANIME to 0, Kind.MANGA to 0, Kind.BOOK to 1)
+      }
 
       assertEquals(1, state.completed)
       assertEquals(mapOf(Kind.ANIME to 0, Kind.MANGA to 0, Kind.BOOK to 1), state.completedByKind)
@@ -287,7 +295,14 @@ class StatsPresenterTest {
     )
 
     presenter(repository).test {
-      val state = awaitState { it.recent.size == 3 }
+      // The same two-flow race as the hero test (hako#48): the pull row's badge and cover read
+      // the library, so the wait includes the library-derived rows, not only the log's arrival.
+      val state = awaitState { s ->
+        s.recent.size == 3 &&
+          s.recent.map { it.badge } == listOf("Local", "via Bangumi", "Local") &&
+          s.recent.map { it.coverUrl } ==
+            listOf("https://example.com/frieren.jpg", "https://example.com/frieren.jpg", null)
+      }
 
       assertEquals(listOf("a1", "a1", "m1"), state.recent.map { it.itemId })
       assertEquals(listOf("Local", "via Bangumi", "Local"), state.recent.map { it.badge })
