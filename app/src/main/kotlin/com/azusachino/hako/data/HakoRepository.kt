@@ -403,7 +403,7 @@ class HakoRepository(
       val stored = dao.readState()
       // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
       // read did not carry is put back before anything is saved or the drain sees it.
-      val pulled = driver.pull(stored, tokenStore.all()).keepingDisplayDataOf(stored)
+      val pulled = driver.pull(stored, tokenStore.all(), now).keepingDisplayDataOf(stored)
       // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the
       // merged one, so the same step runs again on what the drain produced, from the state it saw.
       val drained = driver.drain(pulled, tokenStore.all(), now).keepingDisplayDataOf(pulled)

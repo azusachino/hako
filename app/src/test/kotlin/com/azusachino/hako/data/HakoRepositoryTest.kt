@@ -571,6 +571,52 @@ class HakoRepositoryTest {
   }
 
   /**
+   * AC-58: a pull that advances progress stamps `updatedAt` with the pull's own instant — an entry
+   * older than the item's last edit still moves `updatedAt` forward, because the change lands at
+   * the pull. The clock-less `SyncDriver.pull` overload stamped the merge with the newest *entry*
+   * time instead, so this change kept the `updatedAt` the item already had.
+   */
+  @Test
+  fun aPullThatAdvancesProgressStampsUpdatedAtWithThePullsInstant() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    // The tracker holds progress 7, stamped an hour *before* the owner's last local edit.
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry = RemoteEntry("1", Status.CURRENT, progress = 7, updatedAt = NOW.minusSeconds(3600)),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist),
+        tokens = tokens,
+      )
+    repository.addItem(
+      itemId = "pulled",
+      title = "Pulled",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "1")),
+    )
+    // The owner's last edit: progress 3 at `now`, newer than the entry above.
+    repository.log("pulled", progress = 3)
+
+    // The pull runs two hours after that edit; rule 6 adopts the remote 7.
+    repository.pull(NOW.plusSeconds(7200))
+
+    val item = database.hakoDao().items().single()
+    assertEquals(7, item.progress)
+    assertEquals(
+      "the change lands at the pull, whatever the entry's own age",
+      NOW.plusSeconds(7200),
+      item.updatedAt,
+    )
+  }
+
+  /**
    * AC-61: an add is one step — the item, rule 2's initial write for a link whose remote differs,
    * and the drain enqueued behind it — and appends its one `LOCAL` activity row (rule 13).
    */
