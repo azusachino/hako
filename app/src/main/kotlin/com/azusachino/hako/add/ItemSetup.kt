@@ -95,7 +95,8 @@ class ItemSetup(
    * `CURRENT` for *Add to Collection*, `COMPLETED` for *Mark Finished*; `null` keeps the old answer
    * — the first pick's own remote status, read back, else `planning`. AC-61's idempotence: an
    * already-tracked work — any pick's (tracker, remote id) already linked — is updated in place,
-   * because the existing item's id is the one this write carries.
+   * because the existing item's id is the one this write carries. [isbn] is the pick's facts' ISBN
+   * (AC-58), app-owned on the item; Rule 14's guard 4 reads it on a later pull.
    */
   suspend fun create(
     kind: Kind,
@@ -103,6 +104,7 @@ class ItemSetup(
     total: Int?,
     status: Status? = null,
     progress: Int? = null,
+    isbn: String? = null,
   ): Item? {
     val confirmed =
       picks
@@ -129,6 +131,7 @@ class ItemSetup(
       status = chosen,
       total = total,
       links = links,
+      isbn = isbn,
       progress = progress,
       now = clock(),
     )

@@ -347,7 +347,9 @@ class HakoRepository(
    * appends none. [title] is AC-9's display title, which the engine never reads. [progress] is the
    * *initial* progress: a new item starts at it (`0` when omitted), and an already-tracked item's
    * progress moves only when a progress is explicitly supplied — a repeat add that omits it (Add to
-   * Collection) is idempotent, while Mark Finished supplies `total ?: 0`.
+   * Collection) is idempotent, while Mark Finished supplies `total ?: 0`. [isbn] is AC-58's
+   * app-owned ISBN (Rule 14's guard 4 reads it), initial-only like [progress]: `save` writes it on
+   * the insert and a repeat add's null keeps the stored one.
    */
   suspend fun addItem(
     itemId: String,
@@ -356,6 +358,7 @@ class HakoRepository(
     status: Status,
     total: Int?,
     links: List<Link>,
+    isbn: String? = null,
     progress: Int? = null,
     now: Instant = clock(),
   ): Item {
@@ -377,6 +380,9 @@ class HakoRepository(
                     // an omitted progress starts a new item at zero.
                     progress = (progress ?: 0).coerceAtLeast(0),
                     total = total,
+                    // AC-58: the add's own ISBN, app-owned, read back by Rule 14's guard 4 —
+                    // `save` stores it on the insert and keeps the stored one on a repeat.
+                    isbn = isbn,
                     statusChangedAt = now,
                   ),
             )

@@ -426,6 +426,27 @@ class AddTrackPresenterTest {
   }
 
   /**
+   * AC-58 and Rule 14's guard 4: the facts' ISBN rides the sheet's one write onto the item, so a
+   * search-added book can pass an exact-ISBN auto-merge a later pull brings (AC-68).
+   */
+  @Test
+  fun addToCollectionStoresTheFactsIsbn() = runTest {
+    bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 320, isbn = ISBN))
+    val screen = AddScreen(prefill = PREFILL)
+    val navigator = FakeNavigator(screen)
+    presenter(screen, navigator = navigator).test {
+      val state = awaitState { !it.loading }
+
+      state.eventSink(AddScreen.Event.AddToCollection)
+
+      navigator.awaitPop()
+      val item = repository.state().items.single()
+      assertEquals(ISBN, item.isbn)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-61: an already-tracked work updates in place — no second item, the same id, and the finished
    * choice applied to it.
    */

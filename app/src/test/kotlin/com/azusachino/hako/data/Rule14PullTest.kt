@@ -2,6 +2,7 @@ package com.azusachino.hako.data
 
 import android.content.Context
 import androidx.room3.withWriteTransaction
+import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
@@ -164,6 +165,61 @@ class Rule14PullTest {
     assertEquals("Brand New Show", row.title)
     assertEquals("https://example.test/b2.jpg", row.coverUrl)
     assertEquals("Brand New Show", row.titles?.original)
+  }
+
+  /**
+   * AC-58's data answer to the E2E's pre-seeded case: an item the add path created — a plain
+   * [HakoRepository.addItem], no seed — stores its own ISBN, and a later pull's entry carrying the
+   * same ISBN passes Rule 14's guard 4 on it and auto-links silently. The names differ, so the ISBN
+   * is what decides: with both sides carrying one, guard 4 matches on it alone.
+   */
+  @Test
+  fun anAddedItemsIsbnPassesGuardFourOnALaterPullAndAutoLinksSilently() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.HARDCOVER, "token-hardcover")
+    val hardcover =
+      FakeTracker(
+        TrackerId.HARDCOVER,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "3002",
+              Status.CURRENT,
+              progress = 40,
+              updatedAt = NOW.plusSeconds(60),
+              title = "Under Another Name",
+              isbn = "978-4-04-100000-0",
+            ),
+          ),
+      )
+    val repository =
+      newRepository(database, scheduler, mapOf(TrackerId.HARDCOVER to hardcover), tokens)
+    repository.addItem(
+      itemId = "item-book",
+      title = "A Local Book",
+      kind = Kind.BOOK,
+      status = Status.PLANNING,
+      total = null,
+      links = emptyList(),
+      isbn = "978-4-04-100000-0",
+      now = NOW,
+    )
+
+    repository.pull(NOW.plusSeconds(120))
+
+    // Guard pass: the pulled entry linked the added item, born confirmed, owing nothing (rule 9).
+    val item = repository.state().item("item-book")!!
+    val link = item.link(TrackerId.HARDCOVER)!!
+    assertEquals("3002", link.remoteId)
+    assertEquals("3002", link.confirmed!!.remoteId)
+    assertNull("rule 9: the tracker already holds the pulled state", link.owed)
+    assertEquals(40, item.progress)
+    // Rule 13: the hydration appends zero rows — the log holds exactly the add's one LOCAL row,
+    // and no REMOTE_PULL row; the entry never became triage either (AC-69).
+    val rows = database.hakoDao().activityLog()
+    assertEquals(1, rows.size)
+    assertEquals(ActivitySource.LOCAL, rows.single().source)
+    assertEquals(0, repository.inbox().first().size)
   }
 
   /**

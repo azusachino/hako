@@ -191,7 +191,7 @@ class AddTrackPresenter(
         // progress, so a repeat add on an already-progressed work keeps its progress (AC-61),
         // and a fresh item still starts at the repository's zero.
         val initialProgress = if (status == Status.COMPLETED) total ?: 0 else null
-        val item = setup.create(kind, picks, total, status, initialProgress)
+        val item = setup.create(kind, picks, total, status, initialProgress, facts.isbn)
         // The write resumes this coroutine from Room's transaction executor; everything that
         // touches the composition's state or the navigator is hopped back onto the presenter's
         // own context first, so no snapshot write or navigation ever happens on that thread.

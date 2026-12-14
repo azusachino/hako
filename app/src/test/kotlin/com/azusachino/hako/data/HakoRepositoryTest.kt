@@ -220,6 +220,43 @@ class HakoRepositoryTest {
   }
 
   /**
+   * AC-58 and Rule 14's guard 4: the ISBN an add learned is app-owned data on the item, read back
+   * through `library()` on a 0-link item, and initial-only — a repeat add that learned none keeps
+   * the stored one, exactly as it keeps the progress (AC-61).
+   */
+  @Test
+  fun anAddedItemsIsbnIsStoredAndARepeatAddWithoutOneKeepsIt() = runTest {
+    val repository = newRepository(database, scheduler)
+
+    repository.addItem(
+      itemId = "b1",
+      title = "Test Book",
+      kind = Kind.BOOK,
+      status = Status.PLANNING,
+      total = null,
+      links = emptyList(),
+      isbn = "978-4-04-100000-0",
+      now = NOW,
+    )
+
+    val stored = repository.library().first().item("b1")!!
+    assertTrue(stored.links.isEmpty())
+    assertEquals("978-4-04-100000-0", stored.isbn)
+
+    repository.addItem(
+      itemId = "b1",
+      title = "Test Book",
+      kind = Kind.BOOK,
+      status = Status.CURRENT,
+      total = null,
+      links = emptyList(),
+      now = NOW.plusSeconds(60),
+    )
+
+    assertEquals("978-4-04-100000-0", repository.library().first().item("b1")!!.isbn)
+  }
+
+  /**
    * AC-10 and rule 2: +1 replaces the owed write of *every* link, and the drain that will send them
    * is queued behind it — while the item itself already carries the new progress (rule 1).
    */
