@@ -1,6 +1,8 @@
 package com.azusachino.hako.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.azusachino.hako.core.activity.ActivitySource
+import com.azusachino.hako.core.backup.BackupActivityEvent
 import com.azusachino.hako.core.backup.BackupData
 import com.azusachino.hako.core.backup.BackupDocument
 import com.azusachino.hako.core.backup.BackupEntry
@@ -66,14 +68,24 @@ fun backupDocument(
   links: List<BackupLink> = backupLinks(),
   outbox: List<BackupOwedWrite> = backupOutbox(),
   inbox: List<BackupInboxEntry> = backupInbox(),
+  activityLog: List<BackupActivityEvent> = backupActivityLog(),
 ): BackupDocument =
   BackupDocument(
     createdAt = createdAt,
     data =
-      BackupData(items = items, links = links, outbox = outbox, inbox = inbox, settings = settings),
+      BackupData(
+        items = items,
+        links = links,
+        outbox = outbox,
+        inbox = inbox,
+        activityLog = activityLog,
+        settings = settings,
+      ),
   )
 
-/** Two items: one anime carrying a title, and one book carrying none. */
+/**
+ * Two items: one anime carrying a title and the v6 app-owned fields, and one book carrying none.
+ */
 fun backupItems(): List<BackupItem> =
   listOf(
     BackupItem(
@@ -84,6 +96,10 @@ fun backupItems(): List<BackupItem> =
       progress = 3,
       total = 12,
       statusChangedAt = NOW,
+      // AC-75: the v6 fields travel: the cover, the names per language, the last edit.
+      coverUrl = "https://example.test/cover.jpg",
+      titles = BackupTitles(original = "Original Name", english = "English Name"),
+      updatedAt = NOW.plusSeconds(600),
     ),
     BackupItem(
       id = BOOK_ID,
@@ -151,6 +167,38 @@ fun backupInbox(): List<BackupInboxEntry> =
       progress = null,
       updatedAt = NOW,
       ignored = false,
+      // AC-75: the v6 cover and names travel so triage shows them on a restored device.
+      coverUrl = "https://example.test/inbox.jpg",
+      titles = BackupTitles(romaji = "Romaji Name"),
+    ),
+  )
+
+/** Rule 13's rows as a v3 file carries them (AC-75): the snapshots, nothing recomputed. */
+fun backupActivityLog(): List<BackupActivityEvent> =
+  listOf(
+    BackupActivityEvent(
+      timestamp = NOW.plusSeconds(60),
+      itemId = ANIME_ID,
+      itemTitles = BackupTitles(original = "Original Name"),
+      kind = Kind.ANIME,
+      source = ActivitySource.LOCAL,
+      previousStatus = Status.CURRENT,
+      previousProgress = 2,
+      newStatus = Status.CURRENT,
+      newProgress = 3,
+      delta = 1,
+    ),
+    BackupActivityEvent(
+      timestamp = NOW.plusSeconds(120),
+      itemId = BOOK_ID,
+      itemTitles = BackupTitles(),
+      kind = Kind.BOOK,
+      source = ActivitySource.CORRECTION,
+      previousStatus = Status.CURRENT,
+      previousProgress = 10,
+      newStatus = Status.CURRENT,
+      newProgress = 9,
+      delta = -1,
     ),
   )
 

@@ -11,6 +11,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The strength the scheme's neutral palette keeps, the same one the presets derive with. */
+private const val NEUTRAL_CHROMA = 4.0
+
 /**
  * AC-44 and AC-45: the preset layer. Six or more named presets, each one seed through the tonal
  * palettes to a light and a dark scheme, hako's own as the default; the mode picks the variant,
@@ -59,9 +62,13 @@ class ThemePresetsTest {
     assertEquals(ThemePresets.hako, ThemePresets.byId("a-preset-this-build-lost"))
   }
 
-  /** AC-45: Pure black draws the dark surfaces as `#000000`, for every preset. */
+  /**
+   * AC-76: Pure black empties the flat dark surfaces and keeps `surfaceContainerLow` raised, so the
+   * zero-elevation tonal cards stay visibly raised on OLED screens (ADR 0005, which amends AC-45's
+   * v0.2 claim that `surfaceContainerLow` went black too).
+   */
   @Test
-  fun pureBlackDrawsTheDarkSurfacesBlack() {
+  fun pureBlackKeepsSurfaceContainerLowDistinctFromTheBlackSurfaces() {
     ThemePresets.all.forEach { preset ->
       val scheme = schemeFor(preset, dark = true, pureBlack = true)
 
@@ -69,9 +76,31 @@ class ThemePresetsTest {
       assertEquals(preset.id, Color.Black, scheme.surface)
       assertEquals(preset.id, Color.Black, scheme.surfaceDim)
       assertEquals(preset.id, Color.Black, scheme.surfaceContainerLowest)
-      assertEquals(preset.id, Color.Black, scheme.surfaceContainerLow)
+      // The tonal cards' container is the preset's neutral at tone 10, never black.
+      assertEquals(
+        preset.id,
+        TonalPalette.of(preset.seed).muted(NEUTRAL_CHROMA).tone(10),
+        scheme.surfaceContainerLow,
+      )
+      assertNotEquals(preset.id, Color.Black, scheme.surfaceContainerLow)
       assertNotEquals(preset.id, Color.Black, scheme.onSurface)
       assertNotEquals(preset.id, Color.Black, scheme.surfaceContainerHigh)
+    }
+  }
+
+  /** AC-76: `withPureBlack()` itself, for every preset: `surface` `#000000`, container distinct. */
+  @Test
+  fun withPureBlackSetsSurfaceToBlackAndKeepsSurfaceContainerLowDistinct() {
+    ThemePresets.all.forEach { preset ->
+      val pureBlack = preset.dark.withPureBlack()
+
+      assertEquals(preset.id, Color.Black, pureBlack.surface)
+      assertNotEquals(preset.id, Color.Black, pureBlack.surfaceContainerLow)
+      assertEquals(
+        "the container is the dark scheme's own tone, untouched",
+        preset.dark.surfaceContainerLow,
+        pureBlack.surfaceContainerLow,
+      )
     }
   }
 

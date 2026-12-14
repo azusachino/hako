@@ -59,6 +59,18 @@ class SettingsStoreTest {
     assertEquals(LibraryTab.CURRENT, settings.libraryTab)
     assertEquals(SortOrder.LAST_UPDATED, settings.sortOrder)
     assertEquals(true, settings.progressBadges)
+    // AC-73: the Collection opens on `All`; AC-66: the grid is the default view; AC-72: every
+    // registered plugin starts enabled and pinned for Global Search.
+    assertEquals(CollectionTab.ALL, settings.collectionTab)
+    assertEquals(CollectionViewMode.GRID, settings.collectionViewMode)
+    assertEquals(
+      setOf(TrackerId.BANGUMI, TrackerId.ANILIST, TrackerId.HARDCOVER),
+      settings.enabledPlugins,
+    )
+    assertEquals(
+      setOf(TrackerId.BANGUMI, TrackerId.ANILIST, TrackerId.HARDCOVER),
+      settings.pinnedSearchPlugins,
+    )
     assertEquals(SyncInterval.SIX_HOURS, settings.syncInterval)
     assertEquals(false, settings.wifiOnly)
     assertEquals(true, settings.syncOnOpen)
@@ -93,6 +105,29 @@ class SettingsStoreTest {
       assertEquals(AutoBackup.WEEKLY, settings.autoBackup)
       assertEquals(AutoBackupKeep.FIVE, settings.autoBackupKeep)
       assertEquals(GridSize.COMFORTABLE, settings.gridSize)
+    }
+  }
+
+  /** AC-72 and AC-73: the plugin and Collection keys a write sets are there for the next store. */
+  @Test
+  fun thePluginAndCollectionKeysSurviveANewStore() {
+    withStore { store ->
+      store.update {
+        it.copy(
+          enabledPlugins = setOf(TrackerId.BANGUMI),
+          pinnedSearchPlugins = setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER),
+          collectionViewMode = CollectionViewMode.LIST,
+          collectionTab = CollectionTab.COMPLETED,
+        )
+      }
+    }
+
+    withStore { store ->
+      val settings = store.settings.first()
+      assertEquals(setOf(TrackerId.BANGUMI), settings.enabledPlugins)
+      assertEquals(setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER), settings.pinnedSearchPlugins)
+      assertEquals(CollectionViewMode.LIST, settings.collectionViewMode)
+      assertEquals(CollectionTab.COMPLETED, settings.collectionTab)
     }
   }
 

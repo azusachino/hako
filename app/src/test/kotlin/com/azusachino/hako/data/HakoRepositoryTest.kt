@@ -1,6 +1,7 @@
 package com.azusachino.hako.data
 
 import android.content.Context
+import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
@@ -8,6 +9,7 @@ import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
@@ -204,7 +206,16 @@ class HakoRepositoryTest {
     )
     assertEquals(TrackerId.BANGUMI, stored.links.first().tracker)
     assertEquals(confirmed, stored.link(TrackerId.BANGUMI)!!.confirmed)
-    assertNull(stored.link(TrackerId.BANGUMI)!!.owed)
+    // Rule 2 (AC-61): the confirmed entry (CURRENT, 4) differs from the add's target (CURRENT, 0),
+    // so the add owes the initial write; the ANILIST link nothing is known for owes one outright.
+    assertEquals(
+      OwedWrite(status = Status.CURRENT, progress = 0),
+      stored.link(TrackerId.BANGUMI)!!.owed,
+    )
+    assertEquals(
+      OwedWrite(status = Status.CURRENT, progress = 0),
+      stored.link(TrackerId.ANILIST)!!.owed,
+    )
     assertEquals(before(), repository.items().first().single())
   }
 
@@ -221,10 +232,21 @@ class HakoRepositoryTest {
       kind = Kind.ANIME,
       status = Status.CURRENT,
       total = 12,
+      // Born confirmed at the add's target (rule 2), so the increment's writes are the only ones.
       links =
         listOf(
-          Link(TrackerId.BANGUMI, "remote-bangumi"),
-          Link(TrackerId.ANILIST, "remote-anilist"),
+          Link(
+            TrackerId.BANGUMI,
+            "remote-bangumi",
+            confirmed =
+              RemoteEntry("remote-bangumi", Status.CURRENT, progress = 0, updatedAt = NOW),
+          ),
+          Link(
+            TrackerId.ANILIST,
+            "remote-anilist",
+            confirmed =
+              RemoteEntry("remote-anilist", Status.CURRENT, progress = 0, updatedAt = NOW),
+          ),
         ),
       now = NOW,
     )
@@ -252,10 +274,22 @@ class HakoRepositoryTest {
       kind = Kind.ANIME,
       status = Status.CURRENT,
       total = 12,
+      // Born confirmed at the add's target (rule 2), so the status change's writes are the only
+      // ones.
       links =
         listOf(
-          Link(TrackerId.BANGUMI, "remote-bangumi"),
-          Link(TrackerId.ANILIST, "remote-anilist"),
+          Link(
+            TrackerId.BANGUMI,
+            "remote-bangumi",
+            confirmed =
+              RemoteEntry("remote-bangumi", Status.CURRENT, progress = 0, updatedAt = NOW),
+          ),
+          Link(
+            TrackerId.ANILIST,
+            "remote-anilist",
+            confirmed =
+              RemoteEntry("remote-anilist", Status.CURRENT, progress = 0, updatedAt = NOW),
+          ),
         ),
       now = NOW,
     )
@@ -392,8 +426,13 @@ class HakoRepositoryTest {
             remoteId = "remote-bangumi",
             confirmed =
               RemoteEntry("remote-bangumi", Status.CURRENT, progress = 4, updatedAt = NOW),
+            owed = OwedWrite(status = Status.CURRENT, progress = 0),
           ),
-          Link(tracker = TrackerId.ANILIST, remoteId = "remote-anilist"),
+          Link(
+            tracker = TrackerId.ANILIST,
+            remoteId = "remote-anilist",
+            owed = OwedWrite(status = Status.CURRENT, progress = 0),
+          ),
         ),
     )
 
@@ -452,5 +491,142 @@ class HakoRepositoryTest {
     assertEquals(4, link.owed!!.progress)
     assertEquals(TrackerFailure.Unauthorized, link.owed!!.failure)
     assertNull(link.owed!!.dueAt)
+  }
+
+  /**
+   * AC-74: a sync write of an item does not clear its cover, titles or `updatedAt` — the app-owned
+   * columns [HakoDao.save] reads back before it rewrites the row — and `updatedAt` follows the
+   * change instead: kept while status and progress stand, the engine's stamp when a log action
+   * moves either, never below what was stored.
+   */
+  @Test
+  fun aSyncWritePreservesTheAppOwnedColumnsAndBumpsUpdatedAtOnlyOnChange() = runTest {
+    val repository = newRepository(database, scheduler)
+    val edited = NOW.plusSeconds(600)
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "owned",
+              title = "Stored Title",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 4,
+              total = 12,
+              statusChangedAt = NOW,
+              coverUrl = "https://example.test/cover.jpg",
+              titles = Titles(original = "Original", localized = "Localized"),
+              isbn = "9784000000000",
+              updatedAt = edited,
+            ),
+          ),
+        )
+    }
+
+    // A sync write that changes neither status nor progress: nothing app-owned moves.
+    repository.save(
+      SyncState(
+        items =
+          listOf(
+            Item(
+              id = "owned",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 4,
+              total = 12,
+              statusChangedAt = NOW,
+              links =
+                listOf(
+                  Link(
+                    tracker = TrackerId.ANILIST,
+                    remoteId = "21",
+                    owed = OwedWrite(status = Status.CURRENT, progress = 5),
+                  ),
+                ),
+            ),
+          ),
+      ),
+    )
+
+    val untouched = database.hakoDao().items().single()
+    assertEquals("Stored Title", untouched.title)
+    assertEquals("https://example.test/cover.jpg", untouched.coverUrl)
+    assertEquals(Titles(original = "Original", localized = "Localized"), untouched.titles)
+    assertEquals("9784000000000", untouched.isbn)
+    assertEquals(edited, untouched.updatedAt)
+    assertEquals(1, database.hakoDao().links().size)
+
+    // A log action that advances the progress takes the engine's stamped `updatedAt` with it —
+    // and never below what was stored — while everything app-owned still stands.
+    repository.increment("owned")
+
+    val advanced = database.hakoDao().items().single()
+    assertEquals(5, advanced.progress)
+    assertEquals("the bump never regresses below the stored value", edited, advanced.updatedAt)
+    assertEquals("Stored Title", advanced.title)
+    assertEquals("https://example.test/cover.jpg", advanced.coverUrl)
+    assertEquals("9784000000000", advanced.isbn)
+  }
+
+  /**
+   * AC-61: an add is one step — the item, rule 2's initial write for a link whose remote differs,
+   * and the drain enqueued behind it — and appends its one `LOCAL` activity row (rule 13).
+   */
+  @Test
+  fun anAddOwesTheInitialWriteWhenTheRemoteDiffersAndEnqueuesTheDrain() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    // The tracker still has the entry at PLANNING 0, while the owner adds it as CURRENT.
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry = RemoteEntry("21", Status.PLANNING, progress = 0, updatedAt = NOW),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist),
+        tokens = tokens,
+      )
+
+    val item =
+      repository.addItem(
+        itemId = "added",
+        title = "Added Work",
+        kind = Kind.ANIME,
+        status = Status.CURRENT,
+        total = 12,
+        links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "21")),
+      )
+
+    val link = item.link(TrackerId.ANILIST)!!
+    assertEquals("the initial write the differing remote owes", Status.CURRENT, link.owed!!.status)
+    assertEquals(0, link.owed!!.progress)
+    assertEquals(1, scheduler.drains.size)
+    assertEquals(1, database.hakoDao().activityLog().size)
+  }
+
+  /** AC-61: a repeat add on an already-tracked item updates in place and appends no new row. */
+  @Test
+  fun aRepeatAddOnAnAlreadyTrackedItemUpdatesInPlace() = runTest {
+    val repository = newRepository(database, scheduler)
+    val links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "21"))
+    repository.addItem("dup", "Same Work", Kind.ANIME, Status.CURRENT, 12, links)
+    val rowsAfterFirstAdd = database.hakoDao().activityLog().size
+    assertEquals(1, rowsAfterFirstAdd)
+
+    val again = repository.addItem("dup", "Same Work", Kind.ANIME, Status.CURRENT, 12, links)
+
+    assertEquals("dup", again.id)
+    assertEquals(1, repository.state().items.size)
+    assertEquals("Same Work", database.hakoDao().items().single().title)
+    assertEquals(
+      "one add, one row; the repeat appends nothing",
+      1,
+      database.hakoDao().activityLog().size,
+    )
   }
 }
