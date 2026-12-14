@@ -1,28 +1,34 @@
 # Hako specification
 
 The [intent](intent.md) says why; this file says what hako does and how each claim is checked.
-Acceptance criteria are numbered `AC-n` and mirrored in a tracking issue: AC-1 to AC-25 in the v0.1 issue, AC-26 to AC-56 in the v0.2 issue (#7).
+Acceptance criteria are numbered `AC-n` and mirrored in a tracking issue: AC-1 to AC-25 in the v0.1 issue, AC-26 to AC-56 in the v0.2 issue (#7), and AC-57 to AC-78 for v0.3 (with canonical user flows in [user-stories.md](user-stories.md)).
 [Verification](verification.md) says which gate proves each one.
 
 ## Terms
 
-- **Item**: one title the owner tracks, with a kind (`anime`, `manga`, `book`), a local status and a local progress.
-- **Tracker**: Bangumi, AniList or Hardcover.
-- **Link**: an item's confirmed counterpart on one tracker: the remote id, an episode offset (default 0) and the last state that tracker confirmed (`confirmed`).
+- **Item**: one title the owner tracks in the local collection, with a kind (`anime`, `manga`, `book`), a local status, a local progress, app-owned `coverUrl`, multi-language `titles`, and `updatedAt` (updated on every status or progress edit).
+- **Tracker / TrackerPlugin**: a registered sync and catalog backend (Bangumi, AniList, Hardcover, or future plugins) described in `:core` by `TrackerPlugin` (id, display name, supported kinds, whether search requires auth, import capability) and wired in `:app` via `TrackerPluginRegistry` with per-plugin `Enable` and `Pin in Global Search` preferences.
+- **Link**: an item's confirmed counterpart on one tracker plugin: the remote id, an episode offset (default 0) and the last state that tracker confirmed (`confirmed`).
 - **Outbox**: at most one owed write per (item, tracker), holding the target status and progress.
-- **Pull**: reading a tracker's collection and merging it into the items.
-- **Inbox**: remote collection entries that match no link yet, waiting for the owner to link or ignore them.
+- **Pull**: reading each enabled signed-in tracker's collection and merging it into the items.
+- **Activity log**: append-only `activity_log` rows recording local logging (`LOCAL`), remote-pull advances (`REMOTE_PULL`), and explicit downward corrections (`CORRECTION`) with title/kind snapshots and signed progress deltas (Rule 13).
+- **Inbox / Triage**: remote collection entries that fail Rule 14's silent auto-merge guards, stored with `coverUrl` and `titles` and surfaced via a conditional Home banner opening `TriageSheet` to link, add, or ignore.
 - **Related work**: a subject a Bangumi subject relates to, with that relation's name (prequel, sequel, adaptation, spin-off).
-- **Franchise**: the items whose entries relate to each other across kinds, shown as one group in the Library.
-- **Settings**: the app's own preferences, kept on the device: appearance, library display, the sync schedule, trackers and auto backup.
-- **Backup file**: one versioned JSON document holding the items, their links, progress, owed writes, the inbox and the settings, and no credential (AC-52).
+- **Franchise**: *(deferred past v0.3)* the items whose entries relate to each other across kinds.
+- **Settings**: the app's own preferences, kept on the device in DataStore: appearance, collection display, sync schedule, tracker plugin enable/pin/auth, and auto backup.
+- **Backup file**: one versioned JSON document (`version: 3` in v0.3) holding `items`, `links`, `outbox`, `inbox`, `activityLog`, and `settings`, and no credential (AC-52, AC-75).
 
 ## Model
 
-- An item has one to three links, at most one per tracker, and only trackers its kind allows (intent's table).
+- An item has `0` to `N` links, at most one per plugin, and only plugins its kind allows (intent's table). A `0`-link item is a full local-first item: it logs offline, stores its own `coverUrl`, `titles`, and `updatedAt`, and appears in Home, Collection, and Stats.
 - Local status is one of `planning`, `current`, `completed`, `paused`, `dropped`.
 - Local progress is a non-negative integer in the kind's unit; `total` is known or unknown.
-- Each status change records `statusChangedAt` (device clock, UTC).
+- Each status change records `statusChangedAt` (device clock, UTC); every status or progress change records `updatedAt` (device clock, UTC).
+- **Unauthenticated public search**: when `token.isBlank()`, `BangumiTracker` and `AniListTracker` omit the `Authorization` header on `search`, `facts`, and `related`, and `:app` callers (`ItemSetup.factsOf`, `RelatedWorks.of`) pass `token.orEmpty()` for public-search plugins instead of short-circuiting when `TokenStore` has no token, enabling catalog search and cover/metadata hydration for 0-tracker users. Only auth-gated plugins (`HardcoverTracker`) require a token to search.
+- **Persistence and theme invariants**:
+  - `HakoDao.save(SyncState)` preserves app-owned `title`, `coverUrl`, `titles`, and `updatedAt` (bumping `updatedAt` whenever an item's `status` or `progress` changes).
+  - `HakoRepository.library()` reads `Item`, `Link`s, and `OwedWrite`s in a single `@Transaction` Room query so UI observers receive atomic snapshots with no intermediate pending+stale-progress frame (`#1`).
+  - `ThemePresets.withPureBlack()` sets `background`, `surface`, `surfaceDim`, and `surfaceContainerLowest` to `#000000` while keeping `surfaceContainerLow` at `neutral.tone(10)` so zero-elevation tonal cards remain visibly raised on OLED screens.
 
 ### Status mapping
 
@@ -45,8 +51,8 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 ## Sync rules
 
-1. **Local first.** A log action changes the item at once and never waits on the network.
-2. **Outbox.** Every log action computes, for each link, the target remote status and progress, and replaces that link's owed write.
+1. **Local first.** A log action changes the item at once (including `updatedAt`) and never waits on the network. Items with `0` links work identically with `0` owed writes.
+2. **Outbox and initial writes.** Every log action computes, for each enabled link, the target remote status and progress, and replaces that link's owed write. On `Add to Collection`, `Mark Finished`, `bindLink`, `relink`, or anime episode-offset change: read the remote entry first (best-effort; `null` if missing or offline). If `confirmed` already equals the target `(status, remoteProgress)`, `owed = null` (rule 9); otherwise create `OwedWrite(status = item.status, progress = item.progress)` and enqueue drain immediately. On `bindLink`, if `confirmed` exists and has higher progress or a newer status than local, merge via rules 6–8 and fan out.
 3. **Read before write.** Draining an owed write reads the remote entry first and writes only fields that differ.
 4. **Never lower.** A drained write never lowers remote progress, except one made by the explicit *correct progress* action, which writes the exact value.
 5. **Completion.** When progress reaches a known `total` (a book: its page count), local status becomes `completed`.
@@ -58,6 +64,15 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 10. **Failures.** Transient failures back off 30 s, 2 min, 10 min, 1 h, then show as a failure on the item and retry on the next pull; HTTP 429 waits for `Retry-After`; HTTP 401 marks that tracker signed out and keeps its owed writes; a rejected request (other 4xx) fails the write visibly without retry.
 11. **No deletes.** Removing an item or a link never changes a tracker; an entry missing remotely shows as *missing on <tracker>* and is not deleted locally.
 12. **Schedule.** A pull runs periodically as one WorkManager request at the interval the Sync settings choose (1, 6, 12 or 24 hours; `off` cancels the request), under a constraint that requires a network, and an unmetered one when Wi-Fi only is on. The app-open pull and pull-to-refresh stay manual triggers; the app-open one runs only while *sync on app open* is on.
+13. **Activity log.** Every local logging action (`+1`, page edit, `Finish`, status change, add/quick-finish) appends a `LOCAL` row to `activity_log` with timestamp, `itemId`, `itemTitle` and `kind` snapshot, previous/new status and progress, and signed `delta = newProgress - oldProgress`. A remote pull appends a `REMOTE_PULL` row only when local progress or status actually advances. Bulk collection imports (`importItem`) and Rule 14 silent link hydrations append **zero** rows. Tapping snackbar **Undo** after a local `+1` / `Finish` deletes the transient `activity_log` row and restores prior item and outbox state. Downward *Correct progress* appends a `CORRECTION` row with negative `delta`; Stats daily aggregation computes `eventsByDayAndItem.sumOf { it.delta }.coerceAtLeast(0)` per item per day, so a same-day fix nets against that day's increment while correcting an older entry clamps that day at `0` rather than going negative. Removing an item keeps its historical `activity_log` rows.
+14. **Silent remote auto-merge and triage.** During a pull from any enabled, signed-in plugin, an unlinked remote entry auto-links and merges silently into an existing local item **if and only if** all six guards hold simultaneously:
+    1. **Exact `Kind` match** (Bangumi `SUBJECT_BOOK` checks wiki platform when known so a Manga never auto-merges into a Light Novel/Book of the same name).
+    2. **Free plugin slot**: the target local item has no existing link for that plugin (`item.link(plugin) == null`).
+    3. **Not ignored**: `(plugin, remoteId)` is not marked `ignored` in `inbox`.
+    4. **Exact identifier or title match**: exact normalized ISBN-10/13 match (disqualifying title matching when both sides carry *different* ISBNs, so Book Vol. 1 and Vol. 2 never merge), **or** exact normalized title intersection (`>= 2` CJK characters or `>= 4` ASCII alphanumeric characters; no fuzzy or substring matching) **with compatible `total`** (if both local `item.total` and remote `entry.total` are non-null, `item.total == entry.total` for `offset = 0`, preventing a TV series from auto-merging with an OVA sharing a base alias).
+    5. **Unique local target**: `matchingItems.size == 1`.
+    6. **Unique remote candidate in batch**: `matchingRemoteEntries.size == 1`.
+    Any entry failing guards 1–6 is persisted in `inbox` with its `coverUrl` and `titles` for manual triage in `TriageSheet`.
 
 ## Acceptance criteria
 
@@ -71,14 +86,14 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 ### Add and link
 
-- **AC-5** Adding an anime or manga searches Bangumi and shows the Chinese and original names for each result.
-- **AC-6** After a Bangumi result is chosen, the app searches AniList by the subject's original name and shows the candidates; the owner confirms one or skips AniList.
-- **AC-7** Adding a book searches Bangumi or Hardcover, and suggests the other side's candidates (by ISBN when Bangumi's infobox has one, else by title); the owner confirms or skips.
-- **AC-8** An item may be linked to any non-empty subset of its kind's trackers; a link can be re-searched or removed later, with an episode offset editable for anime.
+- **AC-5** *(superseded in v0.3 by AC-59, AC-60, AC-61)* Adding an anime or manga searches Bangumi and shows the Chinese and original names for each result.
+- **AC-6** *(superseded in v0.3 by AC-59, AC-60, AC-61)* After a Bangumi result is chosen, the app searches AniList by the subject's original name and shows the candidates; the owner confirms one or skips AniList.
+- **AC-7** *(superseded in v0.3 by AC-59, AC-60, AC-61)* Adding a book searches Bangumi or Hardcover, and suggests the other side's candidates (by ISBN when Bangumi's infobox has one, else by title); the owner confirms or skips.
+- **AC-8** *(superseded in v0.3 by AC-58, AC-64)* An item may be linked to any non-empty subset of its kind's trackers; a link can be re-searched or removed later, with an episode offset editable for anime.
 
 ### Log
 
-- **AC-9** The *in progress* screen lists `current` items, each with a +1 control and its progress (`n / total` when known); +1 works offline and updates the screen at once.
+- **AC-9** *(extended in v0.3 by AC-62)* The *in progress* screen lists `current` items, each with a +1 control and its progress (`n / total` when known); +1 works offline and updates the screen at once.
 - **AC-10** Changing status, +1 and *correct progress* each replace the item's owed write for every link (rules 2 and 4).
 - **AC-11** Reaching a known total marks the item `completed` (rule 5).
 - **AC-12** Each item shows a per-tracker sync state: synced, pending, failed with the reason, signed out, or missing.
@@ -98,12 +113,12 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
   It starts from the first-sign-in offer for that tracker (AC-50) or from Settings → Trackers → <tracker> → *Import collection* (AC-51).
 - **AC-20** Imported anime and manga get suggested counterparts on the other tracker of the pair — AniList for a Bangumi run, Bangumi for an AniList run — that the owner can confirm in bulk, with the best match pre-selected (AC-36); nothing links without confirmation.
 - **AC-21** Running import again creates no duplicates.
-- **AC-22** Entries in a pulled AniList or Hardcover collection that match no link appear in the inbox, where each can be linked to an item, made a new item, or ignored.
+- **AC-22** *(superseded in v0.3 by AC-68, AC-69)* Entries in a pulled AniList or Hardcover collection that match no link appear in the inbox, where each can be linked to an item, made a new item, or ignored.
 
 ### Build and run
 
 - **AC-23** `make validate` exits 0 on a clean checkout.
-- **AC-24** `make e2e` runs the instrumented journey against fake trackers on an API 35 emulator: sign in, add and link, +1 offline, reconnect and drain, pull a remote change and see it fan out.
+- **AC-24** *(superseded in v0.3 by AC-77)* `make e2e` runs the instrumented journey against fake trackers on an API 35 emulator: sign in, add and link, +1 offline, reconnect and drain, pull a remote change and see it fan out.
 - **AC-25** The owner's live check passes on a real device with real accounts ([verification](verification.md#owner-live-check)).
 
 ## v0.2 acceptance criteria
@@ -112,22 +127,22 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 - **AC-26** Each tracker client returns a cover image URL and per-language titles for search results and collection entries: Bangumi's `name` and `name_cn`, AniList's `romaji`, `english` and `native`, Hardcover's title and image.
 - **AC-27** The Bangumi client returns a subject's related subjects, each with its relation.
-- **AC-28** Bottom navigation has Library, Search, Inbox and Settings, and Settings holds the appearance, the library display, the sync schedule, the trackers and the backup (AC-46).
-- **AC-29** Library is a cover grid of the owner's items.
-- **AC-30** Library has status tabs (current, planning, completed, paused, dropped) and a kind filter (anime, manga, book).
-- **AC-31** The detail page shows a large cover, the title as each linked tracker has it, a progress control and each tracker's sync state.
+- **AC-28** *(superseded in v0.3 by AC-57)* Bottom navigation has Library, Search, Inbox and Settings, and Settings holds the appearance, the library display, the sync schedule, the trackers and the backup (AC-46).
+- **AC-29** *(superseded in v0.3 by AC-65, AC-66)* Library is a cover grid of the owner's items.
+- **AC-30** *(superseded in v0.3 by AC-65, AC-66)* Library has status tabs (current, planning, completed, paused, dropped) and a kind filter (anime, manga, book).
+- **AC-31** *(amended in v0.3 by AC-63, AC-64)* The detail page shows a large cover, the title as each linked tracker has it, a progress control and each tracker's sync state.
 - **AC-32** The detail page lists the item's related works, each one tap from being added.
-- **AC-33** The library groups one franchise's anime, manga and novel entries together.
-- **AC-34** The search tab searches a tracker and shows cover results; a result opens the item when it is tracked, and the add flow when it is not.
+- **AC-33** *(deferred past v0.3)* The library groups one franchise's anime, manga and novel entries together.
+- **AC-34** *(superseded in v0.3 by AC-59, AC-60, AC-61)* The search tab searches a tracker and shows cover results; a result opens the item when it is tracked, and the add flow when it is not.
 - **AC-35** The app is edge-to-edge with correct insets, has a light and a dark theme, and takes its color from the theme preset the owner picked, dynamically on Android 12 and later when the owner picks Dynamic (AC-44).
 
 ### Matching and relations
 
-- **AC-36** On add and on import the best counterpart is pre-selected, one confirm tap links it, and nothing links unconfirmed.
+- **AC-36** *(scoped in v0.3 to interactive `Add & Track` and `Import`; background pulls follow Rule 14 / AC-68)* On add and on import the best counterpart is pre-selected, one confirm tap links it, and nothing links unconfirmed.
 
 ### Sync state
 
-- **AC-37** Sync state is shown per item and overall as synced, pending or failed; a retry runs the item's owed write now.
+- **AC-37** *(delivered in v0.3 via top-bar Sync pill and `TrackingSheet`, AC-64)* Sync state is shown per item and overall as synced, pending or failed; a retry runs the item's owed write now.
 - **AC-38** Pull-to-refresh in the Library runs a pull now, as AC-14 does from the app and from WorkManager.
 
 ### Sign-in
@@ -138,8 +153,8 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 ### Build and run (v0.2)
 
-- **AC-42** `make e2e` runs the journey through the v0.2 navigation with fake trackers.
-- **AC-43** The owner's live check passes on a phone, through the v0.2 screens ([verification](verification.md#owner-live-check)).
+- **AC-42** *(superseded in v0.3 by AC-77)* `make e2e` runs the journey through the v0.2 navigation with fake trackers.
+- **AC-43** *(superseded in v0.3 by AC-78)* The owner's live check passes on a phone, through the v0.2 screens ([verification](verification.md#owner-live-check)).
 
 ## v0.2 settings
 
@@ -151,13 +166,13 @@ Settings are device preferences rather than domain state: they live outside Room
 
 - **AC-44** Settings → Appearance offers at least six theme presets, each with a name, a light and a dark variant, and each generated from one seed color through Material 3 tonal palettes; below them, *Dynamic (wallpaper)* is offered only on Android 12 and later.
   The default is a hako preset, not Dynamic.
-- **AC-45** Theme mode is Light, Dark or System (the default, following the device), and a *Pure black* toggle draws dark surfaces as `#000000`.
+- **AC-45** *(refined in v0.3 by AC-76)* Theme mode is Light, Dark or System (the default, following the device), and a *Pure black* toggle draws dark surfaces as `#000000`.
   The preset, the mode and the toggle apply without restarting the app and are still in force after a restart.
 
 ### Settings and library display
 
-- **AC-46** The bottom navigation's fourth tab and its label read Settings, and Settings has the sections Appearance, Library, Sync, Trackers, Backup and About, each opening its own screen.
-- **AC-47** Settings → Library holds the grid size (compact, comfortable, large), the tab the Library opens on (current, planning, completed, paused, dropped), the sort order (title, last updated, progress) and progress badges on or off; a change reaches the Library without a restart and survives one.
+- **AC-46** *(amended in v0.3 by AC-57, AC-73: Settings moves to the top bar and Library is renamed Collection)* The bottom navigation's fourth tab and its label read Settings, and Settings has the sections Appearance, Library, Sync, Trackers, Backup and About, each opening its own screen.
+- **AC-47** *(amended in v0.3 by AC-66, AC-73)* Settings → Library holds the grid size (compact, comfortable, large), the tab the Library opens on (current, planning, completed, paused, dropped), the sort order (title, last updated, progress) and progress badges on or off; a change reaches the Library without a restart and survives one.
 
 ### Sync schedule
 
@@ -165,17 +180,64 @@ Settings are device preferences rather than domain state: they live outside Room
 
 ### Trackers and import
 
-- **AC-49** Settings → Trackers lists the three trackers, each row showing its logo or, without one, its initial, and the signed-in account name or *Sign in*; tapping a signed-out row signs that tracker in, and tapping a signed-in row opens its sign out.
+- **AC-49** *(extended in v0.3 by AC-72 with plugin Enable and Pin in Global Search)* Settings → Trackers lists the three trackers, each row showing its logo or, without one, its initial, and the signed-in account name or *Sign in*; tapping a signed-out row signs that tracker in, and tapping a signed-in row opens its sign out.
 - **AC-50** The first sign-in to Bangumi or AniList offers once: *Bring in your N titles from <tracker>?*, where <tracker> is the tracker just signed in and N is that tracker's collection's size; accepting runs the import on that tracker's collection, suggesting the counterpart entry on the other tracker with the best match pre-selected (AC-19, AC-20, AC-36), declining creates nothing, and the answer is recorded so the offer does not return for that tracker.
 - **AC-51** Import runs from Settings → Trackers → <tracker> → *Import collection*, on Bangumi and AniList, the two trackers whose collection it reads; the Library and its empty state carry no import control.
 
 ### Backup
 
-- **AC-52** A backup file is one versioned JSON document whose top-level fields are `format` (`hako-backup`), `version` (an integer), `createdAt` (UTC, ISO 8601) and `data`, and whose `data` holds `items`, `links`, `outbox`, `inbox` and `settings`. A file with a `version` newer than the app's is refused with a message; an older one is migrated.
-- **AC-53** *Create backup* writes one such file through the Storage Access Framework (`ACTION_CREATE_DOCUMENT`), holding the library items, their links and statuses, their progress, the owed writes, the inbox and the settings; it never holds a token, a client secret or an account name.
-- **AC-54** *Restore* reads one such file through `ACTION_OPEN_DOCUMENT`, shows a confirm dialog stating how many items it will restore, and on confirm replaces the local library with the file's contents; a newer `version` is refused and leaves the library unchanged (AC-52).
+- **AC-52** *(extended in v0.3 by AC-75 to `version: 3`)* A backup file is one versioned JSON document whose top-level fields are `format` (`hako-backup`), `version` (an integer), `createdAt` (UTC, ISO 8601) and `data`, and whose `data` holds `items`, `links`, `outbox`, `inbox` and `settings`. A file with a `version` newer than the app's is refused with a message; an older one is migrated.
+- **AC-53** *(extended in v0.3 by AC-75)* *Create backup* writes one such file through the Storage Access Framework (`ACTION_CREATE_DOCUMENT`), holding the library items, their links and statuses, their progress, the owed writes, the inbox and the settings; it never holds a token, a client secret or an account name.
+- **AC-54** *(extended in v0.3 by AC-75)* *Restore* reads one such file through `ACTION_OPEN_DOCUMENT`, shows a confirm dialog stating how many items it will restore, and on confirm replaces the local library with the file's contents; a newer `version` is refused and leaves the library unchanged (AC-52).
 - **AC-55** Auto backup is off, daily or weekly, into a folder the owner picks with `ACTION_OPEN_DOCUMENT_TREE` and a persisted permission, keeping the last N files with N chosen from 1, 3, 5 or 10; it runs in WorkManager, and a failure shows on the Backup row with its reason.
 
 ### About
 
 - **AC-56** Settings → About shows the app's version, its license and a link to the source repository.
+
+## v0.3 acceptance criteria
+
+Design choices are recorded in [ADR 0005](decisions/0005-local-first-collection-tracker-plugins-and-kazumi-shell.md) and user flows in [user-stories.md](user-stories.md).
+
+### Shell and local-first collection
+
+- **AC-57** Portrait (`<600dp`) uses a 3-tab Material 3 `NavigationBar` (`Home`, `Collection`, `Stats`) with independent per-tab back stacks; wide screens (`>=600dp`) use a `NavigationRail` with a leading Search FAB; a flat (`scrolledUnderElevation = 0dp`) top bar holds `Search`, a tonal `Sync` pill, and `Settings`.
+- **AC-58** An `Item` supports `0..N` links; `items` stores app-owned `coverUrl`, `titles`, and `updatedAt`; 0-tracker items log offline, display their cover and titles, and sort by `updatedAt`.
+
+### Global Search and 1-step add
+
+- **AC-59** Global Search queries all enabled, pinned `TrackerPlugin`s for the selected `Kind` concurrently, executes unauthenticated public search on Bangumi and AniList when signed out (omitting `Authorization` when `token.isBlank()`), shows recent queries, badges already-tracked results as `In Collection`, and offers *Create local item*.
+- **AC-60** Tapping an untracked search result or related work opens the `Add & Track` modal sheet, which suggests counterparts across all other enabled, signed-in plugins for `Kind` via `bestMatch` with 1-tap `Confirm`, `Change`, or `Skip`, working across `0`, `1`, or `N` plugins.
+- **AC-61** `Add to Collection` and `Mark Finished` save the item in 1 step, immediately queue initial `OwedWrite`s + drain for every confirmed link whose remote entry differs (rule 2), append 1 `LOCAL` activity event (rule 13), and update idempotently in place if triggered on an already-tracked item.
+
+### Home, Detail, and TrackingSheet
+
+- **AC-62** **Home** lists `CURRENT` items ordered by `updatedAt` descending using Kazumi tonal cards with `+1`, book/progress keypad sheet, `Finish`, snackbar `Undo` (reverting item, outbox, and transient `activity_log` row), and pull-to-refresh.
+- **AC-63** **Detail** shows a blurred-cover hero header, `0.65` sharp poster, multi-language titles, local status/progress/Rule-4-correction/remove controls, a `Tracking` summary button, Bangumi `Related works` opening `Add & Track` prefilled, and the item's recent activity slice.
+- **AC-64** **`TrackingSheet`** lists every enabled plugin supporting `item.kind` with a 2-cell `[Status | Progress / Total]` bar, inline sync state + 1-tap **Retry** clearing backoff (AC-37), bind and re-match (immediately merging via rules 6–8 or queuing an `OwedWrite` + drain), unlink (rule 11), and anime episode offset recomputing that link's owed write.
+
+### Collection
+
+- **AC-65** **Collection** offers horizontally scrollable pill status tabs (`All` + 5 statuses with live kind-filtered counts), `Kind` chips, sort (`Last updated` via `Item.updatedAt`, `Title`, `Progress`), and expandable inline search matching `Item.title` and all `Titles` languages.
+- **AC-66** **Collection** switches between a clean-cover poster grid (metadata footer below art, no scrim text on covers) and horizontal tonal list tiles via an M3 Expressive `ConnectedButtonGroup`, persisted in DataStore.
+
+### Activity log, Rule 14 auto-merge, and Stats
+
+- **AC-67** **Rule 13 (`activity_log`)**: local logging and remote-pull advances append `ActivityEvent` rows with title/kind snapshot and signed `delta`; bulk imports and Rule 14 silent hydrations append nothing; removing an item keeps its historical log rows.
+- **AC-68** **Rule 14 (Silent auto-merge)**: pulls auto-link unlinked remote entries if and only if all 6 conjunctive guards hold (exact `Kind`, free plugin slot, not ignored, exact ISBN or exact normalized title with compatible `total`, unique local item, unique remote candidate in batch), then merge and fan out (rules 6–9).
+- **AC-69** Unmatched pull entries persist in `inbox` with `coverUrl` and `titles`; **Home** renders the triage banner **only** when open count `> 0`, opening `TriageSheet` (`Link to…`, `Add to Collection`, `Ignore`).
+- **AC-70** **Stats** hero panel (`primaryContainer`, `28dp` radius, tabular numerals) displays Completed (with per-kind counts), Active, and This-month units, alongside a 14-day bar chart / 12-week heatmap where same-day downward `CORRECTION` deltas net against same-day increments and each item-day clamps at `>= 0`.
+- **AC-71** **Stats** displays an in-progress breakdown by kind and a reverse-chronological Recent activity feed with cover thumbnails, `Local` / `via <Plugin>` badges, and tap-to-open `ItemScreen`.
+
+### Plugins, Settings, persistence, and theme
+
+- **AC-72** `TrackerPlugin` descriptors live in `:core` and `TrackerPluginRegistry` in `:app`; `Settings -> Trackers` controls per-plugin `Enable` and `Pin in Global Search` in DataStore (disabling a plugin pauses pull, drain, and search while preserving stored `Link` rows).
+- **AC-73** Top-bar `Settings` retains all 6 sections, with `Library` renamed `Collection` and supporting `All` as a default tab plus Grid/List view persistence.
+- **AC-74** Room `MIGRATION_5_6` upgrades v5 -> v6 without data loss (backfilling `items` cover/titles/`updatedAt` from `links` and `statusChangedAt`, adding `inbox` cover/titles, creating `activity_log`), `HakoDao.save()` preserves app-owned columns, and `HakoRepository.library()` emits atomic snapshots (`#1`).
+- **AC-75** `BackupDocument` `version = 3` includes `activityLog` and v6 item/inbox fields; `BackupCodec` migrates `v1 -> v3` and `v2 -> v3`, refuses `version > 3`, and carries zero credentials.
+- **AC-76** Screens use zero-elevation M3 tonal container hierarchy; `ThemePresets.withPureBlack()` sets `surface` to `#000000` while keeping `surfaceContainerLow` distinct (`neutral.tone(10)`) so tonal cards remain visibly raised on OLED displays.
+
+### Build and run (v0.3)
+
+- **AC-77** `make e2e` drives the 3-tab journey on an API 35 emulator with fake trackers: Settings sign-in, Global Search `Mark Finished` and `Add to Collection`, Home offline `+1`, reconnect and drain, pull silent auto-merge plus unmatched Home Triage banner, and Stats verification.
+- **AC-78** The owner's live check passes on a physical phone across the 3 tabs, `Mark Finished`, `TrackingSheet`, `TriageSheet`, and Backup v3 ([verification](verification.md#owner-live-check)).
