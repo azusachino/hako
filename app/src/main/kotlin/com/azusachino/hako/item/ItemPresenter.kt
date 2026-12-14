@@ -167,6 +167,8 @@ private fun ItemScreen.RelatedCard.linkedBy(library: Library): Boolean =
 /**
  * AC-32: where a tapped card goes — the item the library already links it to (AC-34's first case),
  * otherwise the add flow prefilled with it, which is AC-34's second case and one tap from adding.
+ * The card's display data rides along (AC-58): the cover the card drew and its title as the item's
+ * localized name, so an item added from here owns what the owner saw even at 0 links.
  */
 private fun ItemScreen.RelatedCard.target(library: Library): Screen {
   val owning =
@@ -176,7 +178,14 @@ private fun ItemScreen.RelatedCard.target(library: Library): Screen {
   return owning?.let { ItemScreen(it.id) }
     ?: AddScreen(
       prefill =
-        AddScreen.Prefill(tracker = tracker, remoteId = remoteId, kind = kind, title = title),
+        AddScreen.Prefill(
+          tracker = tracker,
+          remoteId = remoteId,
+          kind = kind,
+          title = title,
+          coverUrl = coverUrl,
+          names = AddScreen.Prefill.Names(localized = title),
+        ),
     )
 }
 

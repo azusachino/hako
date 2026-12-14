@@ -589,11 +589,12 @@ class ItemPresenterTest {
   }
 
   /**
-   * AC-32 and AC-34: a related work the library does not link opens the add flow prefilled with it,
-   * so adding it is one tap from where the owner found it.
+   * AC-32, AC-34 and AC-58: a related work the library does not link opens the add flow prefilled
+   * with it — its cover and title included, so the item an add from here saves owns the display
+   * data the card drew, even when every counterpart is skipped and it stays 0-link.
    */
   @Test
-  fun tappingARelatedWorkOutsideTheLibraryOpensThePrefilledAddFlow() = runTest {
+  fun tappingARelatedWorkOutsideTheLibraryOpensTheAddFlowWithItsCoverAndTitle() = runTest {
     tokens.save(TrackerId.BANGUMI, TOKEN)
     bangumi.answer = { TrackerResult.Ok(listOf(SEQUEL)) }
     val repository = repository()
@@ -614,6 +615,8 @@ class ItemPresenterTest {
               remoteId = SEQUEL.remoteId,
               kind = Kind.ANIME,
               title = "续集标题",
+              coverUrl = SEQUEL.coverUrl,
+              names = AddScreen.Prefill.Names(localized = "续集标题"),
             ),
         ),
         navigator.awaitNextScreen(),

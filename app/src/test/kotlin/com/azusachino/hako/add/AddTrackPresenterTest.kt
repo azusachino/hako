@@ -426,12 +426,21 @@ class AddTrackPresenterTest {
   }
 
   /**
-   * AC-58: the sheet stores what the pick carried — its cover and names per language — plus the
-   * facts' ISBN, so a search-added item owns its display data and Rule 14's guard 4 can match a
-   * book a later pull brings (AC-68).
+   * AC-58 and AC-61: the sheet stores what the pick carried — its cover and names per language —
+   * plus the facts' ISBN, whichever of *Add to Collection* or *Mark Finished* the owner taps, so a
+   * search-added item owns its display data and Rule 14's guard 4 can match a book a later pull
+   * brings (AC-68). Both buttons share the sheet's one save, so the proof runs for each event.
    */
   @Test
-  fun addToCollectionStoresThePickCoverTitlesAndFactsIsbn() = runTest {
+  fun addToCollectionStoresThePickCoverTitlesAndFactsIsbn() =
+    addOrFinishStoresThePickCoverTitlesAndFactsIsbn(AddScreen.Event.AddToCollection)
+
+  /** AC-58 and AC-61: *Mark Finished* stores the pick's display data and ISBN like *Add* does. */
+  @Test
+  fun markFinishedStoresThePickCoverTitlesAndFactsIsbn() =
+    addOrFinishStoresThePickCoverTitlesAndFactsIsbn(AddScreen.Event.MarkFinished)
+
+  private fun addOrFinishStoresThePickCoverTitlesAndFactsIsbn(event: AddScreen.Event) = runTest {
     bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 320, isbn = ISBN))
     val screen =
       AddScreen(
@@ -450,7 +459,7 @@ class AddTrackPresenterTest {
     presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
-      state.eventSink(AddScreen.Event.AddToCollection)
+      state.eventSink(event)
 
       navigator.awaitPop()
       val item = repository.state().items.single()

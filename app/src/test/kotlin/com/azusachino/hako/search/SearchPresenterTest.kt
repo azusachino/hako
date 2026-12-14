@@ -386,6 +386,57 @@ class SearchPresenterTest {
     }
   }
 
+  /**
+   * AC-59 and AC-58: a candidate's names per language show on the row and ride into the sheet's
+   * prefill when it opens, so the item an add from Global Search saves stores them — removing the
+   * names forwarding from this path fails here.
+   */
+  @Test
+  fun anOpenedCandidatesTitlesReachThePrefillNames() = runTest {
+    bangumi.answers =
+      mapOf(
+        QUERY to
+          listOf(
+            Candidate(
+              "1003",
+              "葬送のフリーレン",
+              titles = Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+            ),
+          ),
+      )
+    val navigator = FakeNavigator(SearchScreen)
+    presenter(navigator).test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+      val answered = awaitState { it.searched }
+
+      // The row carries the names per language it will hand on.
+      assertEquals(
+        Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+        answered.results.single().titles,
+      )
+
+      events(SearchScreen.Event.Open(TrackerId.BANGUMI, "1003"))
+
+      assertEquals(
+        AddScreen(
+          prefill =
+            AddScreen.Prefill(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "1003",
+              kind = Kind.ANIME,
+              title = "葬送のフリーレン",
+              original = "葬送のフリーレン",
+              names = AddScreen.Prefill.Names(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+            ),
+        ),
+        navigator.awaitNextScreen(),
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** AC-59: *Create local item* writes one 0-link item and closes the search. */
   @Test
   fun createLocalItemWritesAZeroLinkItemAndPops() = runTest {
