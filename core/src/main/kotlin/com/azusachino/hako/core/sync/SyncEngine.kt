@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import java.time.Instant
 
@@ -85,6 +86,101 @@ object SyncEngine {
   /** Rule 11: removing an item writes nothing anywhere. */
   fun removeItem(state: SyncState, itemId: String): SyncState =
     state.copy(items = state.items.filterNot { it.id == itemId })
+
+  /**
+   * Rule 2's bind: the caller reads the remote entry best-effort first (rule 2), so [remote] is
+   * `null` when offline or missing. What the tracker already confirmed is merged through rules
+   * 6 to 8 and fanned out to the other links; anything else queues the initial `OwedWrite` —
+   * except rule 9's case, where the remote already equals the target and nothing is owed.
+   */
+  fun bindLink(state: SyncState, itemId: String, link: Link, remote: RemoteEntry?, now: Instant): SyncState {
+    val item = state.item(itemId) ?: return state
+    if (!item.kind.allows(link.tracker)) return state
+    val bound = if (remote != null) link.copy(confirmed = remote) else link
+    val withLink =
+      state.withItem(
+        item.copy(links = item.links.filterNot { it.tracker == link.tracker } + bound),
+      )
+    if (remote == null) {
+      // The read failed or is still pending: owe the initial write and let the drain's read (rule 3)
+      // decide, so an offline bind loses nothing.
+      val owed = OwedWrite(status = item.status, progress = item.progress)
+      return withLink.withItem(
+        withLink.item(itemId)!!.copy(
+          links =
+            withLink.item(itemId)!!.links.map {
+              if (it.tracker == link.tracker) it.copy(owed = owed) else it
+            },
+        ),
+      )
+    }
+    val target = ProgressMapping.toRemote(link.tracker, item.kind, item.progress, link.offset)
+    if (remote.status == item.status && (target == null || remote.progress == target)) {
+      return withLink // rule 9: it already confirmed exactly this
+    }
+    // Rules 6 to 8: adopt what the tracker confirmed, then fan the merge out to every other link.
+    val merged = mergePull(withLink, listOf(PullReading(itemId, link.tracker, remote)))
+    val mergedItem = merged.item(itemId)!!
+    val fanOut =
+      mergedItem.copy(
+        links =
+          mergedItem.links.map { other ->
+            if (other.tracker == link.tracker || other.owed != null) return@map other
+            // The drain reads before it writes (rule 3), so queueing on the link's last confirmed
+            // state — or nothing known — stays safe.
+            val target2 =
+              ProgressMapping.toRemote(other.tracker, item.kind, mergedItem.progress, other.offset)
+            val differs =
+              other.confirmed?.status != mergedItem.status ||
+                (target2 != null && target2 != other.confirmed?.progress)
+            if (differs) other.copy(owed = OwedWrite(status = mergedItem.status, progress = mergedItem.progress))
+            else other
+          },
+      )
+    return merged.withItem(fanOut)
+  }
+
+  /**
+   * Rule 2's anime episode-offset change: recompute that link's owed write against its confirmed
+   * entry, keeping rule 9's no-echo — an offset that maps the local progress to exactly what the
+   * tracker confirmed owes nothing.
+   */
+  fun changeOffset(state: SyncState, itemId: String, tracker: TrackerId, offset: Int, now: Instant): SyncState {
+    val item = state.item(itemId) ?: return state
+    val link = item.link(tracker) ?: return state
+    val target = ProgressMapping.toRemote(tracker, item.kind, item.progress, offset)
+    val confirmed = link.confirmed
+    val equalsTarget =
+      confirmed != null &&
+        confirmed.status == item.status &&
+        (target == null || confirmed.progress == target)
+    val owed = if (equalsTarget) null else OwedWrite(status = item.status, progress = item.progress)
+    return state.withItem(
+      item.copy(
+        links =
+          item.links.map {
+            if (it.tracker == tracker) it.copy(offset = offset, owed = owed) else it
+          },
+      ),
+    )
+  }
+
+  /** AC-37's retry: clear rule 10's backoff so the next drain runs the write now. */
+  fun retry(state: SyncState, itemId: String): SyncState {
+    val item = state.item(itemId) ?: return state
+    return state.withItem(
+      item.copy(
+        links =
+          item.links.map { link ->
+            val owed = link.owed ?: return@map link
+            // A rejected request failed visibly and is never retried (rule 10); a new log action
+            // replaces it instead.
+            if (owed.failure is TrackerFailure.Rejected) return@map link
+            link.copy(owed = owed.copy(attempts = 0, dueAt = null, failure = null))
+          },
+      ),
+    )
+  }
 
   /** Linking refuses a tracker the kind does not reach, and keeps at most one link per tracker. */
   fun addLink(state: SyncState, itemId: String, link: Link): SyncState {
