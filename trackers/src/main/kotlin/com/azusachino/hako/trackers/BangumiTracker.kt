@@ -413,7 +413,10 @@ class BangumiTracker(
       val response =
         http.request("$BASE_URL$path") {
           this.method = method
-          header(HttpHeaders.Authorization, "Bearer $token")
+          // A signed-out account sends no `Authorization` header at all: the OpenAPI document marks
+          // the public reads `OptionalHTTPBearer` — authentication is not required, it only decides
+          // whether sensitive content shows (<https://bangumi.github.io/api/>, AC-59).
+          if (token.isNotBlank()) header(HttpHeaders.Authorization, "Bearer $token")
           header(HttpHeaders.UserAgent, HakoClient.userAgent(appVersion))
           if (body != null) {
             contentType(ContentType.Application.Json)

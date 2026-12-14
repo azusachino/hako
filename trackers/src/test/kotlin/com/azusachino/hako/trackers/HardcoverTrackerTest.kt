@@ -204,6 +204,23 @@ class HardcoverTrackerTest {
     assertTrue(fake.requests.isEmpty())
   }
 
+  /**
+   * AC-59's other side: Hardcover's docs put the `authorization` header on every request
+   * (<https://docs.hardcover.app/api/getting-started/>), so a blank token rides along and the API
+   * refuses it — search is not public there.
+   */
+  @Test
+  fun searchWithoutATokenStillSendsTheHeaderAndIsSignedOut() {
+    val fake =
+      FakeHardcover(
+        Reply.Http(HttpStatusCode.Unauthorized, fixtureHardcover("error-invalid-token.json")),
+      )
+    val result = runBlocking { fake.tracker.search(BLANK_TOKEN, Kind.BOOK, "dune") }
+
+    assertEquals(TrackerResult.Failed(TrackerFailure.Unauthorized), result)
+    assertEquals("Bearer ", fake.requests.single().authorization)
+  }
+
   @Test
   fun searchMapsEveryFailure() {
     hardcoverFailures.forEach { (reply, expected) ->

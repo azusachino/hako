@@ -255,6 +255,46 @@ class BangumiTrackerTest {
     )
   }
 
+  /**
+   * AC-59: signed out, the public search still runs — with no `Authorization` header on the wire at
+   * all, because `OptionalHTTPBearer` accepts an unauthenticated call
+   * (<https://bangumi.github.io/api/>) — and its results parse as they do signed in.
+   */
+  @Test
+  fun searchSignedOutSendsNoAuthorizationHeaderAndStillParses() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("search-anime.json")))
+    val result = runBlocking { fake.tracker.search(BLANK_TOKEN, Kind.ANIME, "人形电脑天使心") }
+
+    assertEquals(2, ok(result).size)
+    assertEquals("中文标题一", ok(result).first().title)
+    val request = fake.requests.single()
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+  }
+
+  /** AC-59: `getSubjectById` is `OptionalHTTPBearer` too, so `facts` signs out the same way. */
+  @Test
+  fun factsSignedOutSendNoAuthorizationHeader() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-book.json")))
+    val result = runBlocking { fake.tracker.facts(BLANK_TOKEN, "3001") }
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts(total = 320, isbn = "9784041000000")),
+      result,
+    )
+    assertEquals(null, fake.requests.single().authorization)
+  }
+
+  /** AC-59: a subject's related works are read signed out the same way. */
+  @Test
+  fun relatedSignedOutSendsNoAuthorizationHeader() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("relations.json")))
+    val result = runBlocking { fake.tracker.related(BLANK_TOKEN, "1001") }
+
+    assertEquals(3, ok(result).size)
+    assertEquals(null, fake.requests.single().authorization)
+  }
+
   @Test
   fun searchMapsEveryFailure() {
     failures.forEach { (reply, expected) ->

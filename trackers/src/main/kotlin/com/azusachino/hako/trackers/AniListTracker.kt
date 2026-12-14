@@ -276,7 +276,10 @@ class AniListTracker(
       val response =
         http.request(BASE_URL) {
           method = HttpMethod.Post
-          header(HttpHeaders.Authorization, "Bearer $token")
+          // A signed-out account sends no `Authorization` header at all: the docs answer public
+          // anime and manga data — search among it — without authentication
+          // (<https://docs.anilist.co/guide/auth/>, "Do I need authentication?", AC-59).
+          if (token.isNotBlank()) header(HttpHeaders.Authorization, "Bearer $token")
           header(HttpHeaders.UserAgent, HakoClient.userAgent(appVersion))
           contentType(ContentType.Application.Json)
           accept(ContentType.Application.Json)

@@ -13,6 +13,9 @@ import kotlin.time.Duration.Companion.seconds
 
 internal const val TOKEN = "test-token"
 
+/** AC-59's signed-out account: a blank token, whose requests carry no `Authorization` header. */
+internal const val BLANK_TOKEN = ""
+
 /** A hand-written reply shaped from the OpenAPI document, not a recording of a real account. */
 internal sealed interface Reply {
   data class Http(
