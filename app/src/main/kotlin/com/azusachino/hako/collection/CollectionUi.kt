@@ -1,0 +1,484 @@
+package com.azusachino.hako.collection
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.azusachino.hako.R
+import com.azusachino.hako.add.label
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.settings.CollectionTab
+import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.SortOrder
+import com.azusachino.hako.shell.CollectionScreen
+import com.azusachino.hako.shell.CollectionScreen.Event
+import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.components.ConnectedButtonGroup
+import com.azusachino.hako.ui.components.ConnectedOption
+import com.azusachino.hako.ui.components.PillTab
+import com.azusachino.hako.ui.components.TabBar
+import com.azusachino.hako.ui.components.TonalCard
+import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.runtime.ui.Ui
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+
+/**
+ * AC-65 and AC-66's full shelf: the pill status tabs with their live counts, the kind chips, the
+ * count + Sort menu + inline expandable search + `ConnectedButtonGroup` Grid/List row, and the
+ * entries themselves — AC-66's clean-cover poster cards (metadata in a footer below the art, never
+ * over it) or horizontal tonal list tiles. The shell's own flat top bar titles the tab, so this
+ * screen draws no bar of its own. AC-38's pull-to-refresh wraps the shelf, over the same one-shot
+ * pull the app start asks for.
+ */
+@CircuitInject(CollectionScreen::class, AppScope::class)
+@Inject
+class CollectionUi : Ui<CollectionScreen.State> {
+  @OptIn(ExperimentalMaterial3Api::class)
+  @Composable
+  override fun Content(state: CollectionScreen.State, modifier: Modifier) {
+    // The inline search is expanded until the owner closes it; closing clears the query, which is
+    // state the presenter owns — this flag only decides whether the field is drawn.
+    var searching by rememberSaveable { mutableStateOf(state.query.isNotEmpty()) }
+
+    Column(modifier.fillMaxSize()) {
+      TabBar(
+        tabs = TABS.map { tab -> PillTab(tab.label(), state.counts[tab] ?: 0) },
+        selectedTab = TABS.indexOf(state.tab).coerceAtLeast(0),
+        onSelect = { index -> state.eventSink(Event.SelectTab(TABS[index])) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+      )
+      PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = { state.eventSink(Event.Refresh) },
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+      ) {
+        Column(Modifier.fillMaxSize()) {
+          FilterRow(
+            state,
+            searching,
+            onSearching = { next ->
+              searching = next
+              if (!next) state.eventSink(Event.Query(""))
+            },
+          )
+          if (searching) SearchField(state)
+          KindChips(state)
+          Shelf(state)
+        }
+      }
+    }
+  }
+}
+
+/** AC-65: the compact row — the visible count, the Sort menu, the search, the Grid/List toggle. */
+@Composable
+private fun FilterRow(
+  state: CollectionScreen.State,
+  searching: Boolean,
+  onSearching: (Boolean) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      "${state.entries.size} ${if (state.entries.size == 1) "title" else "titles"}",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.weight(1f))
+    SortMenu(state)
+    IconButton(
+      onClick = { onSearching(!searching) },
+      modifier = Modifier.testTag("collection.search"),
+    ) {
+      Icon(
+        if (searching) Icons.Filled.Close else Icons.Filled.Search,
+        contentDescription = if (searching) "Close search" else "Search",
+      )
+    }
+    ConnectedButtonGroup(
+      options =
+        listOf(
+          ConnectedOption(CollectionViewMode.GRID, "Grid"),
+          ConnectedOption(CollectionViewMode.LIST, "List"),
+        ),
+      selected = state.viewMode,
+      onSelect = { mode -> state.eventSink(Event.SelectView(mode)) },
+    )
+  }
+}
+
+/** AC-65: the sort menu, the three orders the spec names. */
+@Composable
+private fun SortMenu(state: CollectionScreen.State) {
+  Box {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.testTag("collection.sort")) {
+      Text(sortLabel(state.sort))
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      SortOrder.entries.forEach { order ->
+        DropdownMenuItem(
+          text = { Text(sortLabel(order)) },
+          onClick = {
+            open = false
+            state.eventSink(Event.SelectSort(order))
+          },
+        )
+      }
+    }
+  }
+}
+
+/** AC-65: the expandable inline search's field; closing it from here clears the query. */
+@Composable
+private fun SearchField(state: CollectionScreen.State) {
+  OutlinedTextField(
+    value = state.query,
+    onValueChange = { state.eventSink(Event.Query(it)) },
+    modifier =
+      Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("collection.searchField"),
+    placeholder = { Text("Search titles in any language") },
+    singleLine = true,
+  )
+}
+
+/** AC-65: the kind chips — *All*, then each kind the trackers carry. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun KindChips(state: CollectionScreen.State) {
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    FilterChip(
+      selected = state.kind == null,
+      onClick = { state.eventSink(Event.SelectKind(null)) },
+      label = { Text("All") },
+    )
+    Kind.entries.forEach { kind ->
+      FilterChip(
+        selected = state.kind == kind,
+        onClick = { state.eventSink(Event.SelectKind(kind)) },
+        label = { Text(kind.label()) },
+      )
+    }
+  }
+}
+
+/** AC-66: the entries as AC-65's clean-cover poster grid or as horizontal tonal list tiles. */
+@Composable
+private fun Shelf(state: CollectionScreen.State) {
+  when (state.viewMode) {
+    CollectionViewMode.GRID ->
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 108.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (state.entries.isEmpty()) {
+          item(span = { GridItemSpan(maxLineSpan) }) { Empty(state) }
+        } else {
+          items(state.entries, key = { it.id }) { entry ->
+            PosterCard(
+              entry = entry,
+              onOpen = { state.eventSink(Event.OpenItem(entry.id)) },
+              onSetStatus = { status -> state.eventSink(Event.SetStatus(entry.id, status)) },
+            )
+          }
+        }
+      }
+    CollectionViewMode.LIST ->
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (state.entries.isEmpty()) {
+          item { Empty(state) }
+        } else {
+          items(state.entries, key = { it.id }) { entry ->
+            ListTile(
+              entry = entry,
+              onOpen = { state.eventSink(Event.OpenItem(entry.id)) },
+              onSetStatus = { status -> state.eventSink(Event.SetStatus(entry.id, status)) },
+            )
+          }
+        }
+      }
+  }
+}
+
+/**
+ * AC-66's clean-cover poster card: the art flush to the card's top corners, the title, the kind and
+ * progress, and the status menu in a footer below the art — no scrim, no text over a cover.
+ */
+@Composable
+private fun PosterCard(
+  entry: CollectionScreen.Entry,
+  onOpen: () -> Unit,
+  onSetStatus: (Status) -> Unit,
+) {
+  TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.posterCard")) {
+    Column(Modifier.clickable(onClick = onOpen)) {
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .aspectRatio(0.65f)
+            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .testTag("collection.cover"),
+      ) {
+        Cover(entry)
+      }
+      Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Text(
+          entry.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            "${entry.kind.label()} · ${entry.progressLabel}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+          )
+          StatusMenu(entry, onSetStatus)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * AC-66's horizontal tonal list tile: an `80×120dp` cover beside the title, the status pill, the
+ * kind and progress, and the status menu — one `surfaceContainerLow` row per entry.
+ */
+@Composable
+private fun ListTile(
+  entry: CollectionScreen.Entry,
+  onOpen: () -> Unit,
+  onSetStatus: (Status) -> Unit,
+) {
+  TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.listTile")) {
+    Row(Modifier.clickable(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.Top) {
+      Box(
+        modifier =
+          Modifier.size(width = 80.dp, height = 120.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .testTag("collection.cover"),
+      ) {
+        Cover(entry)
+      }
+      Spacer(Modifier.width(12.dp))
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          entry.title,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+          Text(
+            entry.status.label(),
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+          )
+        }
+        Text(
+          "${entry.kind.label()} · ${entry.progressLabel}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      StatusMenu(entry, onSetStatus)
+    }
+  }
+}
+
+/** The cover art, or the title's first letter where no cover was confirmed (AC-29). */
+@Composable
+private fun Cover(entry: CollectionScreen.Entry) {
+  val context = LocalContext.current
+  if (entry.coverUrl.isNullOrBlank()) {
+    Placeholder(entry.title)
+  } else {
+    SubcomposeAsyncImage(
+      model = ImageRequest.Builder(context).data(entry.coverUrl).crossfade(true).build(),
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.fillMaxSize(),
+      loading = { Placeholder(entry.title) },
+      error = { Placeholder(entry.title) },
+    )
+  }
+}
+
+/** A card with no art still reads as a card: the work's first letter on its own surface. */
+@Composable
+private fun Placeholder(title: String) {
+  Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+    Text(
+      text = title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
+      style = MaterialTheme.typography.displaySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.testTag(CoverImagePlaceholderTag),
+    )
+  }
+}
+
+/** US-4: the entry's status changed inline, through the repository's log step. */
+@Composable
+private fun StatusMenu(entry: CollectionScreen.Entry, onSetStatus: (Status) -> Unit) {
+  Box {
+    var open by remember { mutableStateOf(false) }
+    IconButton(onClick = { open = true }) {
+      Icon(Icons.Filled.MoreVert, contentDescription = "Status of ${entry.title}")
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      STATUS_ORDER.forEach { status ->
+        DropdownMenuItem(
+          text = { Text(status.label()) },
+          onClick = {
+            open = false
+            onSetStatus(status)
+          },
+        )
+      }
+    }
+  }
+}
+
+/** AC-65: an empty tab, or an empty library with the one way to start one. */
+@Composable
+private fun Empty(state: CollectionScreen.State) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(
+      painter = painterResource(R.drawable.ic_nav_library),
+      contentDescription = null,
+      modifier = Modifier.size(48.dp),
+      tint = MaterialTheme.colorScheme.primary,
+    )
+    Text(
+      text =
+        if (state.emptyLibrary) "Nothing on the shelf yet" else "Nothing in ${state.tab.label()}",
+      style = MaterialTheme.typography.bodyLarge,
+    )
+    if (state.emptyLibrary) {
+      Text(
+        text = "To bring in a collection, open Settings → Trackers",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+/** AC-65: the tabs in the owner's order — `All`, then the five statuses. */
+private val TABS: List<CollectionTab> = CollectionTab.entries.toList()
+
+/** AC-65: the statuses a menu offers, in the order the owner reads them. */
+private val STATUS_ORDER: List<Status> =
+  listOf(Status.CURRENT, Status.PLANNING, Status.COMPLETED, Status.PAUSED, Status.DROPPED)
+
+private fun CollectionTab.label(): String =
+  when (this) {
+    CollectionTab.ALL -> "All"
+    CollectionTab.CURRENT -> "Current"
+    CollectionTab.PLANNING -> "Planning"
+    CollectionTab.COMPLETED -> "Completed"
+    CollectionTab.PAUSED -> "Paused"
+    CollectionTab.DROPPED -> "Dropped"
+  }
+
+private fun Status.label(): String =
+  when (this) {
+    Status.CURRENT -> "Current"
+    Status.PLANNING -> "Planning"
+    Status.COMPLETED -> "Completed"
+    Status.PAUSED -> "Paused"
+    Status.DROPPED -> "Dropped"
+  }
+
+/** AC-65: the sort menu's names for the three orders. */
+private fun sortLabel(order: SortOrder): String =
+  when (order) {
+    SortOrder.LAST_UPDATED -> "Sort: Last updated"
+    SortOrder.TITLE -> "Sort: Title"
+    SortOrder.PROGRESS -> "Sort: Progress"
+  }

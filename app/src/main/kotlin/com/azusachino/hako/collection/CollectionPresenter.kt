@@ -1,0 +1,194 @@
+package com.azusachino.hako.collection
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.Library
+import com.azusachino.hako.data.progressLabel
+import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.settings.CollectionTab
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.settings.SortOrder
+import com.azusachino.hako.shell.CollectionScreen
+import com.azusachino.hako.sync.SyncScheduler
+import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.runtime.Navigator
+import com.slack.circuit.runtime.presenter.Presenter
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Assisted
+import dev.zacsweers.metro.AssistedFactory
+import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * AC-65 and AC-66's shelf, read through [HakoRepository.library] — rule 1's list, so a change the
+ * owner makes lands before any network call. The opening tab, sort and view come from the settings
+ * store (`collectionTab`, `sortOrder`, `collectionViewMode`); a tab, kind, query or sort tapped on
+ * the shelf is view state a rotation keeps ([rememberSaveable]) and nothing stores, while the view
+ * mode's toggle writes back to the store (AC-66), so the choice survives a restart. Source:
+ * <https://zacsweers.github.io/metro/latest/circuit/>.
+ */
+@AssistedInject
+class CollectionPresenter(
+  @Assisted private val navigator: Navigator,
+  private val repository: HakoRepository,
+  private val scheduler: SyncScheduler,
+  private val store: SettingsStore,
+) : Presenter<CollectionScreen.State> {
+  @CircuitInject(CollectionScreen::class, AppScope::class)
+  @AssistedFactory
+  fun interface Factory {
+    fun create(@Assisted navigator: Navigator): CollectionPresenter
+  }
+
+  @Composable
+  override fun present(): CollectionScreen.State {
+    val library by repository.library().collectAsState(Library())
+    val settings by store.settings.collectAsState(Settings())
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    // AC-65: the tab, kind, query and sort the owner chose, if any, so the stored defaults are
+    // what an untouched shelf opens on and a tap still wins for the rest of this visit.
+    var chosenTab by rememberSaveable { mutableStateOf<CollectionTab?>(null) }
+    var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var chosenSort by rememberSaveable { mutableStateOf<SortOrder?>(null) }
+    val tab = chosenTab ?: settings.collectionTab
+    val sort = chosenSort ?: settings.sortOrder
+
+    // AC-14: the pull runs in WorkManager, so the indicator stops after a beat rather than
+    // spinning on a pull that changed nothing.
+    LaunchedEffect(refreshing) {
+      if (refreshing) {
+        delay(REFRESH_INDICATOR)
+        refreshing = false
+      }
+    }
+
+    return CollectionScreen.State(
+      tab = tab,
+      kind = kind,
+      query = query,
+      sort = sort,
+      viewMode = settings.collectionViewMode,
+      counts = library.counts(kind),
+      entries = library.shelf(tab, kind, query, sort),
+      refreshing = refreshing,
+      eventSink = { event ->
+        when (event) {
+          is CollectionScreen.Event.SelectTab -> chosenTab = event.tab
+          is CollectionScreen.Event.SelectKind -> kind = event.kind
+          is CollectionScreen.Event.Query -> query = event.text
+          is CollectionScreen.Event.SelectSort -> chosenSort = event.sort
+          is CollectionScreen.Event.SelectView ->
+            // AC-66: the view mode is the owner's, not this visit's — it is written where the
+            // settings sections write, so a cold start opens on what was chosen.
+            scope.launch { store.update { it.copy(collectionViewMode = event.mode) } }
+          is CollectionScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
+          is CollectionScreen.Event.SetStatus ->
+            scope.launch { repository.log(event.itemId, status = event.status) }
+          CollectionScreen.Event.Refresh -> {
+            refreshing = true
+            scheduler.enqueuePullNow()
+          }
+        }
+      },
+    )
+  }
+
+  private companion object {
+    const val REFRESH_INDICATOR: Long = 1_500
+  }
+}
+
+/**
+ * AC-65: the tab counts, each the number of items that tab would show under [kind], so the counts
+ * narrow live with the kind filter and a count is never a promise the tab does not keep.
+ */
+private fun Library.counts(kind: Kind?): Map<CollectionTab, Int> =
+  CollectionTab.entries.associateWith { tab -> items.count { tab.holds(it) && it.holds(kind) } }
+
+/**
+ * AC-65: the selected tab's entries, narrowed by the kind filter and the inline search, ordered by
+ * the chosen sort.
+ */
+private fun Library.shelf(
+  tab: CollectionTab,
+  kind: Kind?,
+  query: String,
+  order: SortOrder,
+): List<CollectionScreen.Entry> =
+  items
+    .filter { tab.holds(it) && it.holds(kind) && it.matches(this, query) }
+    .sortedWith(order.order(this))
+    .map { item ->
+      CollectionScreen.Entry(
+        id = item.id,
+        title = title(item.id),
+        coverUrl = cover(item.id),
+        kind = item.kind,
+        status = item.status,
+        progress = item.progress,
+        progressLabel = item.progressLabel(),
+      )
+    }
+
+/** AC-65: `All` holds everything; a status tab holds its own status only. */
+private fun CollectionTab.holds(item: Item): Boolean =
+  when (this) {
+    CollectionTab.ALL -> true
+    CollectionTab.CURRENT -> item.status == Status.CURRENT
+    CollectionTab.PLANNING -> item.status == Status.PLANNING
+    CollectionTab.COMPLETED -> item.status == Status.COMPLETED
+    CollectionTab.PAUSED -> item.status == Status.PAUSED
+    CollectionTab.DROPPED -> item.status == Status.DROPPED
+  }
+
+/** AC-65: a null filter is *All*; anything else narrows the tab to that kind. */
+private fun Item.holds(kind: Kind?): Boolean = kind == null || this.kind == kind
+
+/**
+ * AC-65's inline search: the display title and every `Titles` language — original, localized,
+ * romaji, english — match, case-insensitively, by substring. An empty query matches everything.
+ */
+private fun Item.matches(library: Library, query: String): Boolean {
+  if (query.isBlank()) return true
+  val needle = query.trim()
+  val names =
+    sequenceOf(
+        library.title(id),
+        titles.original,
+        titles.localized,
+        titles.romaji,
+        titles.english,
+      )
+      .filterNotNull()
+  return names.any { it.contains(needle, ignoreCase = true) }
+}
+
+/**
+ * AC-65's three orders. *Title* reads A to Z; *Last updated* puts the most recent change first,
+ * reading [Item.updatedAt] — the stamp every status or progress edit carries, `+1` included (AC-58)
+ * — and not `statusChangedAt`, which only a status move writes; *Progress* puts the furthest along
+ * first. A tie falls back to the title, so the shelf never reorders itself between two reads.
+ */
+private fun SortOrder.order(library: Library): Comparator<Item> {
+  val byTitle = compareBy<Item> { library.title(it.id).lowercase() }
+  return when (this) {
+    SortOrder.TITLE -> byTitle
+    SortOrder.LAST_UPDATED -> compareByDescending<Item> { it.updatedAt }.then(byTitle)
+    SortOrder.PROGRESS -> compareByDescending<Item> { it.progress }.then(byTitle)
+  }
+}
