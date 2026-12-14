@@ -18,6 +18,10 @@ import kotlinx.serialization.Serializable
  * AC-50: the first sign-in to Bangumi or AniList carries [State.offer], the one question about that
  * tracker's own collection, answered once and recorded. AC-51: *Import collection* sits in each of
  * their signed-in sheets, and runs the import on that tracker's collection.
+ *
+ * AC-72: every row also carries the plugin's `Enable` and *Pin in Global Search* toggles, written
+ * through the settings store's `enabledPlugins` / `pinnedSearchPlugins`. A disabled plugin keeps
+ * its row — sign-in included — while its pull, drain and search pause; its stored `Link` rows stay.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -59,6 +63,12 @@ data object TrackersScreen : Screen {
     val takesToken: Boolean,
     /** AC-39: why the browser button is disabled, or `null` when it is live. */
     val browserSignInBlocked: String?,
+    /**
+     * AC-72: the plugin's pull, drain and search run; off pauses them and keeps the `Link` rows.
+     */
+    val enabled: Boolean = true,
+    /** AC-72 and AC-59: Global Search queries this plugin's catalogs. */
+    val pinned: Boolean = true,
   ) {
     val signedIn: Boolean
       get() = name != null
@@ -147,6 +157,15 @@ data object TrackersScreen : Screen {
      * imported and that tracker is never offered again.
      */
     data object DeclineOffer : Event
+
+    /**
+     * AC-72: the row's `Enable` toggle moved. Off pauses the plugin's pull, drain and search and
+     * keeps its stored `Link` rows; on resumes them exactly as they were.
+     */
+    data class SetEnabled(val tracker: TrackerId, val enabled: Boolean) : Event
+
+    /** AC-72: the row's *Pin in Global Search* toggle moved. */
+    data class SetPinned(val tracker: TrackerId, val pinned: Boolean) : Event
 
     data object Back : Event
   }

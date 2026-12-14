@@ -16,6 +16,7 @@ import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.importer.AniListImportScreen
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportScreen
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.trackers.TrackersPresenter
 import com.azusachino.hako.settings.trackers.TrackersScreen
 import com.slack.circuit.test.CircuitReceiveTurbine
@@ -86,7 +87,8 @@ class ImportOfferPresenterTest {
         newId = { "item" },
       )
     return Session(
-      presenter = TrackersPresenter(navigator, accountSignIn, store, job),
+      presenter =
+        TrackersPresenter(navigator, accountSignIn, store, TrackerPluginRegistry(store), job),
       navigator = navigator,
       store = store,
       accountSignIn = accountSignIn,
