@@ -412,6 +412,43 @@ class SearchPresenterTest {
     }
   }
 
+  /**
+   * AC-59: a second query cancels the first's still-outstanding asks — a slow plugin from the first
+   * search appends neither its rows nor its failures to the second, and its outstanding count never
+   * settles `searching`/`searched` for the second query's answer.
+   */
+  @Test
+  fun aSlowFirstQueryDoesNotCorruptTheSecondQuery() = runTest {
+    bangumi.gate = CompletableDeferred()
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一", "Bangumi One")))
+    aniList.answers =
+      mapOf(
+        QUERY to listOf(Candidate("21", "AniList One")),
+        SECOND to listOf(Candidate("22", "AniList Two")),
+      )
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+
+      val partial = awaitState { it.results.isNotEmpty() }
+      assertTrue(partial.searching)
+
+      events(SearchScreen.Event.ChangeQuery(SECOND))
+      events(SearchScreen.Event.Search)
+      bangumi.gate?.complete(Unit)
+
+      val done = awaitState { it.searched }
+      assertEquals(
+        "only the second query's rows stand",
+        listOf("22"),
+        done.results.map { it.remoteId },
+      )
+      assertFalse(done.searching)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private suspend fun CircuitReceiveTurbine<SearchScreen.State>.awaitState(
     predicate: (SearchScreen.State) -> Boolean,
   ): SearchScreen.State {
@@ -479,6 +516,7 @@ class SearchPresenterTest {
 
   private companion object {
     const val QUERY = "test-query"
+    const val SECOND = "second-query"
     const val COVER = "https://example.invalid/cover.jpg"
   }
 }

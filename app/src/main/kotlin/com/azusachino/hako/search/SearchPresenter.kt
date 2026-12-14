@@ -26,6 +26,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -64,6 +65,10 @@ class SearchPresenter(
     var signedOut by remember { mutableStateOf(emptyList<TrackerId>()) }
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
+    // The search runs as one retained job: a new query or kind cancels it, so a slow plugin's
+    // still-outstanding ask from the last search can never write its rows or failures — or settle
+    // `searching`/`searched` with its own outstanding count — into the answer now on screen.
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
     // AC-72: the pinned plugins are the settings' answer, live — a pin or an Enable change reaches
@@ -75,6 +80,8 @@ class SearchPresenter(
     val ownedBy = remember(tracked) { tracked.ownedBy() }
 
     fun clear() {
+      searchJob?.cancel()
+      searchJob = null
       rows = emptyList()
       failures = emptyMap()
       signedOut = emptyList()
@@ -104,7 +111,7 @@ class SearchPresenter(
       val asked = kind
       clear()
       searching = true
-      scope.launch {
+      searchJob = scope.launch {
         // The query set is read at the moment of the search, not from the composition's cached
         // list, so a pin changed a beat ago is honoured; it is the registry's answer for this kind.
         val plugins = registry.pinnedFor(asked).first()
