@@ -3,6 +3,7 @@ package com.azusachino.hako.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.azusachino.hako.core.backup.BACKUP_VERSION
 import com.azusachino.hako.core.backup.BackupCodec
 import com.azusachino.hako.core.backup.BackupRead
 import com.azusachino.hako.core.model.Kind
@@ -232,8 +233,13 @@ class BackupPresenterTest {
     seeded()
     val before = library().capture(NOW)
     val newer =
-      BackupCodec.encode(library().capture(NOW)).replaceFirst("\"version\": 2", "\"version\": 3")
-    val refusal = BackupRead.Refused.NewerVersion(fileVersion = 3, supportedVersion = 2)
+      BackupCodec.encode(library().capture(NOW))
+        .replaceFirst("\"version\": $BACKUP_VERSION", "\"version\": ${BACKUP_VERSION + 1}")
+    val refusal =
+      BackupRead.Refused.NewerVersion(
+        fileVersion = BACKUP_VERSION + 1,
+        supportedVersion = BACKUP_VERSION,
+      )
 
     presenter().test {
       await { it.itemCount == 2 }.eventSink(BackupScreen.Event.RestoreBackup)

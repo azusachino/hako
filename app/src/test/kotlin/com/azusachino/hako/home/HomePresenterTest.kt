@@ -293,7 +293,12 @@ class HomePresenterTest {
       "First Title",
       Status.CURRENT,
       total = 12,
-      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+      // Born confirmed at the target, so the add itself owes nothing (rule 2) and the baseline
+      // is a synced card; the increment's write is the one that warns.
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi", confirmed = entry(TrackerId.BANGUMI)),
+        ),
     )
 
     presenter(repository).test {

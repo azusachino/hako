@@ -20,6 +20,7 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportSource
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.PreferencesSettingsStore
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.settings.backup.auto.AutoBackupFolders
@@ -80,6 +81,15 @@ object DataProviders {
   @Provides
   fun provideSettingsStore(application: Application): SettingsStore =
     PreferencesSettingsStore(application.settingsDataStore)
+
+  /**
+   * AC-72: the registry over `:trackers`' descriptors and the Enable/Pin keys, which Global Search,
+   * the TrackingSheet and Settings -> Trackers all read instead of branching on a [TrackerId].
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideTrackerPluginRegistry(settings: SettingsStore): TrackerPluginRegistry =
+    TrackerPluginRegistry(settings)
 
   @SingleIn(AppScope::class) @Provides fun provideEngine(): HttpClientEngine = OkHttp.create()
 

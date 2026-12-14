@@ -15,6 +15,8 @@ val T0: Instant = Instant.parse("2026-12-12T00:00:00Z")
 
 val T1: Instant = T0.plusSeconds(60)
 
+val T2: Instant = T1.plusSeconds(60)
+
 val tokens: Map<TrackerId, String> =
   mapOf(TrackerId.BANGUMI to "t-bangumi", TrackerId.ANILIST to "t-anilist")
 

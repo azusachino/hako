@@ -49,7 +49,15 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
   }
 
   /** A pull reads each linked entry; rule 7's merge is in [SyncEngine.mergePull]. */
-  suspend fun pull(state: SyncState, tokens: Map<TrackerId, String>): SyncState {
+  suspend fun pull(state: SyncState, tokens: Map<TrackerId, String>, now: Instant): SyncState {
+    val (next, readings) = readAll(state, tokens)
+    return SyncEngine.mergePull(next, readings, now)
+  }
+
+  private suspend fun readAll(
+    state: SyncState,
+    tokens: Map<TrackerId, String>,
+  ): Pair<SyncState, List<PullReading>> {
     var next = state
     val readings = mutableListOf<PullReading>()
     for (item in state.items) {
@@ -66,7 +74,7 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
         }
       }
     }
-    return SyncEngine.mergePull(next, readings)
+    return next to readings
   }
 
   private suspend fun drainLink(

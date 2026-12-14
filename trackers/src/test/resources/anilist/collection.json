@@ -21,7 +21,10 @@
                 "coverImage": {
                   "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha-xl.jpg",
                   "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha.jpg"
-                }
+                },
+                "episodes": null,
+                "chapters": 24,
+                "volumes": null
               }
             },
             {
@@ -39,7 +42,10 @@
                 "coverImage": {
                   "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx32-yotsuba-xl.jpg",
                   "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx32-yotsuba.jpg"
-                }
+                },
+                "episodes": null,
+                "chapters": null,
+                "volumes": 16
               }
             }
           ]
@@ -63,7 +69,10 @@
                 "coverImage": {
                   "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha-xl.jpg",
                   "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31-mha.jpg"
-                }
+                },
+                "episodes": null,
+                "chapters": 24,
+                "volumes": null
               }
             }
           ]

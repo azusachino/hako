@@ -32,7 +32,7 @@ class BackupCodecTest {
     assertEquals(BACKUP_VERSION, root.getValue("version").jsonPrimitive.int)
     assertEquals(BACKUP_AT, Instant.parse(root.getValue("createdAt").jsonPrimitive.content))
     assertEquals(
-      setOf("items", "links", "outbox", "inbox", "settings"),
+      setOf("items", "links", "outbox", "inbox", "activityLog", "settings"),
       root.getValue("data").jsonObject.keys,
     )
   }
@@ -125,6 +125,12 @@ class BackupCodecTest {
     assertEquals(listOf("item-1"), document.data.items.map { it.id })
     assertEquals(null, document.data.items.single().title)
     assertEquals(BACKUP_AT, document.data.items.single().statusChangedAt)
+    // The v6 fields (AC-75): no cover or titles, and updatedAt backfilled from statusChangedAt.
+    assertEquals(null, document.data.items.single().coverUrl)
+    assertEquals(BackupTitles(), document.data.items.single().titles)
+    assertEquals(BACKUP_AT, document.data.items.single().updatedAt)
+    assertEquals(null, document.data.items.single().isbn)
+    assertTrue(document.data.activityLog.isEmpty())
 
     val reEncoded = Json.parseToJsonElement(BackupCodec.encode(document)).jsonObject
     assertEquals(BACKUP_VERSION, reEncoded.getValue("version").jsonPrimitive.int)
@@ -135,6 +141,25 @@ class BackupCodecTest {
   }
 
   @Test
+  fun aVersionTwoFileMigratesForwardWithAnEmptyActivityLog() {
+    val read = BackupCodec.decode(versionTwoFile)
+
+    assertTrue(read.toString(), read is BackupRead.Accepted)
+    val document = (read as BackupRead.Accepted).document
+    assertEquals(BACKUP_VERSION, document.version)
+    // The title v2 knew arrives; the v6 fields and the activity section backfill empty.
+    assertEquals("Placeholder Title", document.data.items.single().title)
+    assertEquals(null, document.data.items.single().coverUrl)
+    assertEquals(BackupTitles(), document.data.items.single().titles)
+    assertEquals(null, document.data.items.single().isbn)
+    assertEquals(
+      document.data.items.single().statusChangedAt,
+      document.data.items.single().updatedAt,
+    )
+    assertTrue(document.data.activityLog.isEmpty())
+  }
+
+  @Test
   fun migratingAnOlderVersionDropsNoSection() {
     val document = (BackupCodec.decode(versionOneFile) as BackupRead.Accepted).document
 
@@ -142,6 +167,8 @@ class BackupCodecTest {
     assertEquals(1, document.data.links.size)
     assertEquals("remote-1", document.data.links.single().remoteId)
     assertEquals(Status.CURRENT, document.data.links.single().confirmed?.status)
+    assertEquals(null, document.data.links.single().confirmed?.isbn)
+    assertEquals(null, document.data.links.single().confirmed?.total)
     assertEquals(1, document.data.outbox.size)
     assertEquals(BackupFailure.Transient, document.data.outbox.single().failure)
     assertEquals(1, document.data.inbox.size)

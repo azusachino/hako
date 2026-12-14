@@ -177,6 +177,13 @@ class AniListTracker(
         },
       coverUrl = entry.media?.coverUrl(),
       titles = titles?.perLanguage() ?: Titles(),
+      // Rule 14's guard 4 reads the entry's count: an anime's `episodes`, a manga's `chapters`,
+      // its `volumes` when no chapter count is kept — the same order the search mapping uses
+      // (docs/spec.md, Rule 14).
+      total =
+        entry.media?.let { media ->
+          listOfNotNull(media.episodes, media.chapters, media.volumes).firstOrNull { it > 0 }
+        },
     )
   }
 
@@ -276,7 +283,10 @@ class AniListTracker(
       val response =
         http.request(BASE_URL) {
           method = HttpMethod.Post
-          header(HttpHeaders.Authorization, "Bearer $token")
+          // A signed-out account sends no `Authorization` header at all: the docs answer public
+          // anime and manga data — search among it — without authentication
+          // (<https://docs.anilist.co/guide/auth/>, "Do I need authentication?", AC-59).
+          if (token.isNotBlank()) header(HttpHeaders.Authorization, "Bearer $token")
           header(HttpHeaders.UserAgent, HakoClient.userAgent(appVersion))
           contentType(ContentType.Application.Json)
           accept(ContentType.Application.Json)
@@ -407,6 +417,9 @@ class AniListTracker(
               extraLarge
               large
             }
+            episodes
+            chapters
+            volumes
           }
         }
       }
@@ -443,6 +456,9 @@ class AniListTracker(
                   extraLarge
                   large
                 }
+                episodes
+                chapters
+                volumes
               }
             }
           }

@@ -204,6 +204,23 @@ class HardcoverTrackerTest {
     assertTrue(fake.requests.isEmpty())
   }
 
+  /**
+   * AC-59's other side: Hardcover's docs put the `authorization` header on every request
+   * (<https://docs.hardcover.app/api/getting-started/>), so a blank token rides along and the API
+   * refuses it — search is not public there.
+   */
+  @Test
+  fun searchWithoutATokenStillSendsTheHeaderAndIsSignedOut() {
+    val fake =
+      FakeHardcover(
+        Reply.Http(HttpStatusCode.Unauthorized, fixtureHardcover("error-invalid-token.json")),
+      )
+    val result = runBlocking { fake.tracker.search(BLANK_TOKEN, Kind.BOOK, "dune") }
+
+    assertEquals(TrackerResult.Failed(TrackerFailure.Unauthorized), result)
+    assertEquals("Bearer ", fake.requests.single().authorization)
+  }
+
   @Test
   fun searchMapsEveryFailure() {
     hardcoverFailures.forEach { (reply, expected) ->
@@ -236,6 +253,9 @@ class HardcoverTrackerTest {
           // AC-26: the row's own `book` carries the cover and the title.
           coverUrl = "https://assets.hardcover.app/cover/101/a-shelf-book.jpg",
           titles = Titles(original = "A Shelf Book"),
+          // Rule 14's guard 4: the work's `pages` and its first edition's ISBN (AC-68).
+          total = 412,
+          isbn = "9781234567890",
         ),
       ),
       result,
@@ -479,9 +499,11 @@ class HardcoverTrackerTest {
             title = "Book 101",
             coverUrl = "https://assets.hardcover.app/cover/101/book-101.jpg",
             titles = Titles(original = "Book 101"),
+            total = 500,
+            isbn = "9781234567897",
           ),
-          // A book only added to the shelf has no read, so it has no page count either, and no
-          // cover; it is still a collection entry.
+          // A book only added to the shelf has no read, so it has no page count either, no cover
+          // and no edition; it is still a collection entry.
           RemoteEntry(
             "102",
             Status.PLANNING,
@@ -706,28 +728,32 @@ private val FACTS_QUERY =
 private val USER_BOOK_QUERY =
   "query UserBook(\$userId: Int!, \$bookId: Int!) { user_books(where: {user_id: {_eq: \$userId}, " +
     "book_id: {_eq: \$bookId}}, limit: 1) { id book_id status_id updated_at " +
-    "book { title image { url } } user_book_reads(order_by: {id: desc}, limit: 1) " +
+    "book { title pages image { url } editions(order_by: {id: asc}, limit: 1) " +
+    "{ isbn_13 isbn_10 } } user_book_reads(order_by: {id: desc}, limit: 1) " +
     "{ id progress_pages } } }"
 
 /** `user_books` for the whole shelf, ordered by id so an offset is stable. */
 private val COLLECTION_QUERY =
   "query Collection(\$userId: Int!, \$limit: Int!, \$offset: Int!) { user_books(" +
     "where: {user_id: {_eq: \$userId}}, order_by: {id: asc}, limit: \$limit, offset: \$offset) { " +
-    "id book_id status_id updated_at book { title image { url } } " +
+    "id book_id status_id updated_at book { title pages image { url } " +
+    "editions(order_by: {id: asc}, limit: 1) { isbn_13 isbn_10 } } " +
     "user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } }"
 
 /** `insert_user_book`: the row, with the status only when one is owed. */
 private val INSERT_USER_BOOK =
   "mutation InsertUserBook(\$bookId: Int!, \$statusId: Int) { insert_user_book(" +
     "object: {book_id: \$bookId, status_id: \$statusId}) { id error user_book { id book_id " +
-    "status_id updated_at book { title image { url } } " +
-    "user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } } }"
+    "status_id updated_at book { title pages image { url } editions(order_by: {id: asc}, " +
+    "limit: 1) { isbn_13 isbn_10 } } user_book_reads(order_by: {id: desc}, limit: 1) " +
+    "{ id progress_pages } } } }"
 
 /** `update_user_book`: the status of a row that already exists. */
 private val UPDATE_USER_BOOK =
   "mutation UpdateUserBook(\$id: Int!, \$statusId: Int!) { update_user_book(id: \$id, " +
     "object: {status_id: \$statusId}) { id error user_book { id book_id status_id updated_at " +
-    "book { title image { url } } user_book_reads(order_by: {id: desc}, limit: 1) " +
+    "book { title pages image { url } editions(order_by: {id: asc}, limit: 1) " +
+    "{ isbn_13 isbn_10 } } user_book_reads(order_by: {id: desc}, limit: 1) " +
     "{ id progress_pages } } } }"
 
 /** `update_user_book_read`: the pages go on the read in progress. */

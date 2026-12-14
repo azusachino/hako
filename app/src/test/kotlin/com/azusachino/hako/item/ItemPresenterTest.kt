@@ -403,11 +403,22 @@ class ItemPresenterTest {
     }
   }
 
-  /** AC-31: an item no link has read yet still draws every row, saying it knows neither number. */
+  /**
+   * AC-31: an item no link has read yet still draws every row — no title, and rule 2's queued
+   * initial write in place of numbers it does not know until the drain reads (rule 3).
+   */
   @Test
-  fun aTrackerNothingWasReadFromYetHasNoTitleOrProgress() = runTest {
+  fun aTrackerNothingWasReadFromYetShowsNoTitleAndItsQueuedInitialWrite() = runTest {
     val repository = repository()
-    add(repository, links = twoLinks())
+    // Links nothing was ever read for: the add owes each one rule 2's initial write.
+    add(
+      repository,
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi"),
+          Link(TrackerId.ANILIST, "remote-anilist"),
+        ),
+    )
 
     presenter(repository).test {
       val state = awaitState { it.trackers.size == 2 }
@@ -415,9 +426,11 @@ class ItemPresenterTest {
       assertNull(state.coverUrl)
       assertTrue(state.otherTitles.isEmpty())
       for (row in state.trackers) {
+        // No title: nothing the tracker said was stored. Status and progress show the write the
+        // add queued for a link nothing is known about (rule 2), until the drain reads (rule 3).
         assertNull(row.title)
-        assertNull(row.status)
-        assertNull(row.progress)
+        assertEquals(Status.CURRENT, row.status)
+        assertEquals(0, row.progress)
       }
       cancelAndIgnoreRemainingEvents()
     }
@@ -616,8 +629,23 @@ class ItemPresenterTest {
     }
   }
 
+  /**
+   * Two links born confirmed at the add's own target (rule 2), so a test starts from a library
+   * whose add owed nothing and each action's own owed writes are the only ones it sees.
+   */
   private fun twoLinks(): List<Link> =
-    listOf(Link(TrackerId.BANGUMI, "remote-bangumi"), Link(TrackerId.ANILIST, "remote-anilist"))
+    listOf(
+      Link(
+        TrackerId.BANGUMI,
+        "remote-bangumi",
+        confirmed = RemoteEntry("remote-bangumi", Status.CURRENT, progress = 0, updatedAt = NOW),
+      ),
+      Link(
+        TrackerId.ANILIST,
+        "remote-anilist",
+        confirmed = RemoteEntry("remote-anilist", Status.CURRENT, progress = 0, updatedAt = NOW),
+      ),
+    )
 
   /**
    * One stored item at 5 of 12, `current`, with nothing owed — written straight, so a test starts

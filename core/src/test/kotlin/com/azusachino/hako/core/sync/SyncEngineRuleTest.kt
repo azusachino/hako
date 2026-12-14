@@ -93,6 +93,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.ANILIST, progress = 2, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     assertEquals(7, after.item("a1")!!.progress)
@@ -129,6 +130,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.BANGUMI, progress = 9, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     val owed = after.item("a1")!!.link(TrackerId.BANGUMI)!!.owed!!
@@ -179,6 +181,7 @@ class SyncEngineRuleTest {
             ),
           ),
         ),
+        now = T1,
       )
 
     val item = after.item("a1")!!
@@ -204,6 +207,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     assertEquals(5, after.item("a1")!!.progress)
@@ -236,6 +240,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.BANGUMI, Status.COMPLETED, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     assertEquals(Status.COMPLETED, after.item("a1")!!.status)
@@ -256,6 +261,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.BANGUMI, Status.PAUSED, updatedAt = T0),
           ),
         ),
+        now = T1,
       )
 
     assertEquals(Status.CURRENT, after.item("a1")!!.status)
@@ -284,6 +290,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.BANGUMI, Status.PLANNING, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     assertEquals(Status.CURRENT, after.item("a1")!!.status)
@@ -308,6 +315,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.ANILIST, progress = 3, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     val owed = after.item("a1")!!.link(TrackerId.ANILIST)!!.owed!!
@@ -329,6 +337,7 @@ class SyncEngineRuleTest {
           PullReading("a1", TrackerId.BANGUMI, bangumi),
           PullReading("a1", TrackerId.ANILIST, anilist),
         ),
+        now = T1,
       )
 
     for (tracker in listOf(TrackerId.BANGUMI, TrackerId.ANILIST)) {
@@ -352,6 +361,7 @@ class SyncEngineRuleTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     assertEquals(
@@ -364,7 +374,8 @@ class SyncEngineRuleTest {
   fun rule11_aMissingRemoteEntryIsMarkedAndNotDeleted() {
     val before = state(anime(links = listOf(link(TrackerId.BANGUMI))))
 
-    val after = SyncEngine.mergePull(before, listOf(PullReading("a1", TrackerId.BANGUMI, null)))
+    val after =
+      SyncEngine.mergePull(before, listOf(PullReading("a1", TrackerId.BANGUMI, null)), now = T1)
 
     val item = after.item("a1")
     assertNotNull(item)

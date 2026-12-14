@@ -232,7 +232,7 @@ class SyncDriverRuleTest {
     assertEquals(5, drained.item("a1")!!.progress)
 
     bangumi.entries = mapOf(remoteId to remote(TrackerId.BANGUMI, progress = 7))
-    val pulled = driver.pull(drained, tokens)
+    val pulled = driver.pull(drained, tokens, T1)
 
     assertEquals(7, pulled.item("a1")!!.progress)
     assertNull(owedOf(pulled))
@@ -250,7 +250,7 @@ class SyncDriverRuleTest {
 
     val after =
       SyncDriver(mapOf(TrackerId.BANGUMI to bangumi, TrackerId.ANILIST to anilist))
-        .pull(before, tokens)
+        .pull(before, tokens, T1)
 
     assertEquals(7, after.item("a1")!!.progress)
     assertNull(after.item("a1")!!.link(TrackerId.BANGUMI)!!.owed)

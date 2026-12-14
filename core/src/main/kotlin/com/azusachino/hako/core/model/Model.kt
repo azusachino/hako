@@ -58,6 +58,10 @@ data class RemoteEntry(
   val coverUrl: String? = null,
   /** The entry's names per language (AC-26), blank until a client fills them. */
   val titles: Titles = Titles(),
+  /** A book's ISBN-10/13, when the tracker's entry carries one (Rule 14's guard 4). */
+  val isbn: String? = null,
+  /** Episodes, chapters or pages, when the tracker's entry says (Rule 14's guard 4). */
+  val total: Int? = null,
 )
 
 /** Why a tracker call failed; the engine reacts to the case, not to a message. */
@@ -94,6 +98,13 @@ data class Link(
   val missing: Boolean = false,
 )
 
+/**
+ * One title the owner tracks in the local collection (AC-58). `coverUrl`, `titles` and `updatedAt`
+ * are **app-owned**: the engine never reads them, and `HakoDao.save` preserves them across sync
+ * writes. [updatedAt] changes on every status or progress edit (including a pull merge that
+ * advances either), which is what AC-65's *Last updated* sort reads; it defaults to
+ * [statusChangedAt] so a state built before an edit arrives already carries a usable value.
+ */
 data class Item(
   val id: String,
   val kind: Kind,
@@ -102,6 +113,11 @@ data class Item(
   val total: Int? = null,
   val statusChangedAt: Instant,
   val links: List<Link> = emptyList(),
+  val coverUrl: String? = null,
+  val titles: Titles = Titles(),
+  /** A book's ISBN-10/13, app-owned, when the owner's add flow learned one (Rule 14's guard 4). */
+  val isbn: String? = null,
+  val updatedAt: Instant = statusChangedAt,
 ) {
   fun link(tracker: TrackerId): Link? = links.firstOrNull { it.tracker == tracker }
 }

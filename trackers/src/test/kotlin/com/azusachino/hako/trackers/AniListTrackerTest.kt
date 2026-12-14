@@ -1,7 +1,9 @@
 package com.azusachino.hako.trackers
 
 import com.azusachino.hako.core.model.Candidate
+import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Relation
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -156,6 +158,42 @@ class AniListTrackerTest {
     assertTrue(fake.requests.isEmpty())
   }
 
+  /**
+   * AC-59: signed out, the public search still runs — with no `Authorization` header on the wire at
+   * all (the docs answer public anime and manga data without authentication,
+   * <https://docs.anilist.co/guide/auth/>) — and its results parse as they do signed in.
+   */
+  @Test
+  fun searchSignedOutSendsNoAuthorizationHeaderAndStillParses() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("search-anime.json")))
+    val result = runBlocking { fake.tracker.search(BLANK_TOKEN, Kind.ANIME, "frieren") }
+
+    assertEquals(2, ok(result).size)
+    assertEquals("Frieren: Beyond Journey's End", ok(result).first().title)
+    val request = fake.requests.single()
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+  }
+
+  /**
+   * AC-59: AniList has no `facts` or `related` endpoint of its own — [Tracker.facts] and
+   * [Tracker.related] answer their defaults — so signed out they simply ask for nothing.
+   */
+  @Test
+  fun factsAndRelatedSignedOutAnswerWithoutARequest() {
+    val fake = FakeAniList()
+
+    assertEquals(
+      TrackerResult.Ok(CandidateFacts()),
+      runBlocking { fake.tracker.facts(BLANK_TOKEN, "21") },
+    )
+    assertEquals(
+      TrackerResult.Ok(emptyList<Relation>()),
+      runBlocking { fake.tracker.related(BLANK_TOKEN, "21") },
+    )
+    assertTrue(fake.requests.isEmpty())
+  }
+
   @Test
   fun searchMapsEveryFailure() {
     anilistFailures.forEach { (reply, expected) ->
@@ -197,6 +235,8 @@ class AniListTrackerTest {
               romaji = "Sousou no Frieren",
               english = "Frieren: Beyond Journey's End",
             ),
+          // Rule 14's guard 4: the entry carries the media's own episode count (AC-68).
+          total = 28,
         ),
       ),
       result,
@@ -420,6 +460,8 @@ class AniListTrackerTest {
                 original = "僕のヒーローアカデミア",
                 romaji = "Boku no Hero Academia",
               ),
+            // Rule 14's guard 4: a manga's chapter count travels with the entry (AC-68).
+            total = 24,
           ),
           RemoteEntry(
             "32",
@@ -429,6 +471,8 @@ class AniListTrackerTest {
             title = "Yotsuba&!",
             coverUrl = YOTSUBA_COVER_XL,
             titles = Titles(original = "よつばと!", romaji = "Yotsuba&!"),
+            // No chapter count kept, so the volumes are what the entry carries.
+            total = 16,
           ),
         ),
       ),
@@ -520,6 +564,13 @@ class AniListTrackerTest {
 
   private fun TrackerResult<*>.failureOrNull(): TrackerFailure? =
     (this as? TrackerResult.Failed)?.failure
+
+  /** A result the test expects to have succeeded, failing the test rather than casting. */
+  private fun <T> ok(result: TrackerResult<T>): T =
+    when (result) {
+      is TrackerResult.Ok -> result.value
+      is TrackerResult.Failed -> error("expected an answer, got ${result.failure}")
+    }
 }
 
 private val WHITESPACE = Regex("\\s+")
@@ -539,7 +590,8 @@ private val SEARCH_QUERY =
 private val ENTRY_QUERY =
   "query (\$userId: Int!, \$mediaId: Int!) { " +
     "MediaList(userId: \$userId, mediaId: \$mediaId) { mediaId status progress updatedAt " +
-    "media { title { romaji english native } coverImage { extraLarge large } } } }"
+    "media { title { romaji english native } coverImage { extraLarge large } " +
+    "episodes chapters volumes } } }"
 
 /** `SaveMediaListEntry`: the write, sending only the fields the engine owed (rule 6). */
 private val SAVE_MUTATION =
@@ -551,7 +603,8 @@ private val COLLECTION_QUERY =
   "query (\$userId: Int!, \$type: MediaType!) { " +
     "MediaListCollection(userId: \$userId, type: \$type) { " +
     "lists { entries { mediaId status progress updatedAt " +
-    "media { title { romaji english native } coverImage { extraLarge large } } } } } }"
+    "media { title { romaji english native } coverImage { extraLarge large } " +
+    "episodes chapters volumes } } } } }"
 
 /** The covers the fixtures send; the tests compare URLs, never fetch them. */
 private const val FRIEREN_COVER_XL =

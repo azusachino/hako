@@ -59,8 +59,12 @@ private object Keys {
   val pureBlack = booleanPreferencesKey("appearance.pureBlack")
   val gridSize = stringPreferencesKey("library.gridSize")
   val libraryTab = stringPreferencesKey("library.tab")
+  val collectionTab = stringPreferencesKey("collection.tab")
   val sortOrder = stringPreferencesKey("library.sortOrder")
   val progressBadges = booleanPreferencesKey("library.progressBadges")
+  val collectionViewMode = stringPreferencesKey("collection.viewMode")
+  val enabledPlugins = stringSetPreferencesKey("trackers.enabledPlugins")
+  val pinnedSearchPlugins = stringSetPreferencesKey("trackers.pinnedSearchPlugins")
   val syncInterval = stringPreferencesKey("sync.interval")
   val wifiOnly = booleanPreferencesKey("sync.wifiOnly")
   val syncOnOpen = booleanPreferencesKey("sync.onOpen")
@@ -80,8 +84,18 @@ internal fun Preferences.toSettings(): Settings {
     pureBlack = this[Keys.pureBlack] ?: defaults.pureBlack,
     gridSize = storedEnum(this, Keys.gridSize, defaults.gridSize),
     libraryTab = storedEnum(this, Keys.libraryTab, defaults.libraryTab),
+    collectionTab = storedEnum(this, Keys.collectionTab, defaults.collectionTab),
     sortOrder = storedEnum(this, Keys.sortOrder, defaults.sortOrder),
     progressBadges = this[Keys.progressBadges] ?: defaults.progressBadges,
+    collectionViewMode = storedEnum(this, Keys.collectionViewMode, defaults.collectionViewMode),
+    // An absent set key reads as the default set: a file from before a key existed is the old
+    // default, which for both plugin keys is every registered plugin.
+    enabledPlugins =
+      this[Keys.enabledPlugins]?.let { names -> names.mapNotNull(::trackerId).toSet() }
+        ?: defaults.enabledPlugins,
+    pinnedSearchPlugins =
+      this[Keys.pinnedSearchPlugins]?.let { names -> names.mapNotNull(::trackerId).toSet() }
+        ?: defaults.pinnedSearchPlugins,
     syncInterval = storedEnum(this, Keys.syncInterval, defaults.syncInterval),
     wifiOnly = this[Keys.wifiOnly] ?: defaults.wifiOnly,
     syncOnOpen = this[Keys.syncOnOpen] ?: defaults.syncOnOpen,
@@ -102,8 +116,12 @@ internal fun Settings.writeTo(target: MutablePreferences) {
   target[Keys.pureBlack] = pureBlack
   target[Keys.gridSize] = gridSize.name
   target[Keys.libraryTab] = libraryTab.name
+  target[Keys.collectionTab] = collectionTab.name
   target[Keys.sortOrder] = sortOrder.name
   target[Keys.progressBadges] = progressBadges
+  target[Keys.collectionViewMode] = collectionViewMode.name
+  target[Keys.enabledPlugins] = enabledPlugins.map { it.name }.toSet()
+  target[Keys.pinnedSearchPlugins] = pinnedSearchPlugins.map { it.name }.toSet()
   target[Keys.syncInterval] = syncInterval.name
   target[Keys.wifiOnly] = wifiOnly
   target[Keys.syncOnOpen] = syncOnOpen

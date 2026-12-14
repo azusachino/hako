@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import java.time.Instant
 
@@ -45,6 +46,8 @@ object SyncEngine {
         next = next.copy(status = Status.COMPLETED, statusChangedAt = now)
       }
     }
+    // AC-58: every status or progress change updates updatedAt (device clock, UTC).
+    if (next != item) next = next.copy(updatedAt = now)
     val owed = OwedWrite(status = next.status, progress = next.progress, exact = exact)
     return state.withItem(next.copy(links = next.links.map { it.copy(owed = owed) }))
   }
@@ -64,13 +67,15 @@ object SyncEngine {
 
   /**
    * Rules 6 to 9 and 11: adopt the highest remote progress, adopt a remote status only when it is
-   * newer than the local change, then owe a write to every link that now differs.
+   * newer than the local change, then owe a write to every link that now differs. [now] is the
+   * pull's instant: it stamps `Item.updatedAt` on every change the merge records (AC-58), the way a
+   * local action stamps it.
    */
-  fun mergePull(state: SyncState, readings: List<PullReading>): SyncState {
+  fun mergePull(state: SyncState, readings: List<PullReading>, now: Instant): SyncState {
     val byItem = readings.groupBy { it.itemId }
     if (byItem.isEmpty()) return state
     return state.copy(
-      items = state.items.map { item -> byItem[item.id]?.let { mergeItem(item, it) } ?: item },
+      items = state.items.map { item -> byItem[item.id]?.let { mergeItem(item, it, now) } ?: item },
     )
   }
 
@@ -84,6 +89,144 @@ object SyncEngine {
   fun removeItem(state: SyncState, itemId: String): SyncState =
     state.copy(items = state.items.filterNot { it.id == itemId })
 
+  /**
+   * Rule 2's bind: the caller reads the remote entry best-effort first (rule 2), so [remote] is
+   * `null` when offline or missing. What the tracker already confirmed is merged through rules 6 to
+   * 8 — against the link's confirmed state *before* the bind, so rule 7 can see the just-read entry
+   * as a change — with the same merge and fan-out a pull runs ([mergeItem], the one implementation
+   * every entry point shares): a link that already owes a write gets its target moved to the merged
+   * state (rule 8), an exact one keeps its progress and follows the merged status (rule 6), a
+   * tracker already holding the merged state owes nothing (rule 9), and a link nothing is confirmed
+   * for yet joins with rule 2's initial write, aimed at the merged state.
+   */
+  fun bindLink(
+    state: SyncState,
+    itemId: String,
+    link: Link,
+    remote: RemoteEntry?,
+    now: Instant,
+  ): SyncState {
+    val item = state.item(itemId) ?: return state
+    if (!item.kind.allows(link.tracker)) return state
+    // Rule 7's baseline is what this tracker confirmed *before* the bind: pre-setting
+    // `confirmed = remote` would make the merge see no change and never adopt a tracker status
+    // newer than the local statusChangedAt (AC-64). [mergeItem] stamps the read entry into
+    // `confirmed` on the merged link, so the baseline only lives through the merge.
+    val bound = link.copy(confirmed = item.link(link.tracker)?.confirmed)
+    val withLink =
+      state.withItem(
+        item.copy(links = item.links.filterNot { it.tracker == link.tracker } + bound),
+      )
+    if (remote == null) {
+      // The read failed or is still pending: owe the initial write and let the drain's read (rule
+      // 3)
+      // decide, so an offline bind loses nothing.
+      val owed = OwedWrite(status = item.status, progress = item.progress)
+      return withLink.withItem(
+        withLink
+          .item(itemId)!!
+          .copy(
+            links =
+              withLink.item(itemId)!!.links.map {
+                if (it.tracker == link.tracker) it.copy(owed = owed) else it
+              },
+          ),
+      )
+    }
+    // Rules 6 to 8 through the pull's merge, with every other confirmed link bringing its own
+    // reading — what a pull's read of that tracker would bring back — so the fan-out reaches a
+    // link that already owes a write too. A link nothing is confirmed for was never read, so it
+    // cannot bring a reading; [mergeItem] owes it rule 2's initial write at the merged state.
+    val readings = buildList {
+      add(PullReading(itemId, link.tracker, remote))
+      withLink
+        .item(itemId)!!
+        .links
+        .filter { it.tracker != link.tracker && it.confirmed != null }
+        .forEach { add(PullReading(itemId, it.tracker, it.confirmed)) }
+    }
+    return withLink.withItem(mergeItem(withLink.item(itemId)!!, readings, now, oweUnread = true))
+  }
+
+  /**
+   * Rule 14's silent hydration (AC-68): an `AutoMerge` [AutoMergeDecision.Link] becomes a real
+   * link, and the just-read entry merges through rules 6 to 8 against every other link's last
+   * confirmed state — which fans the merged state out (rule 8) and confirms the entry without
+   * echoing anything back to the tracker it came from (rule 9). Rule 13: the caller logs
+   * [com.azusachino.hako.core.activity.Action.SilentHydration] around this; the hydration itself
+   * appends nothing.
+   */
+  fun hydrate(
+    state: SyncState,
+    tracker: TrackerId,
+    decision: AutoMergeDecision.Link,
+    now: Instant,
+  ): SyncState {
+    val itemId = decision.item.id
+    val item = state.item(itemId) ?: return state
+    val linked = addLink(state, itemId, Link(tracker, decision.entry.remoteId))
+    // The entry merges against every other link's last confirmed state; a link nothing is
+    // confirmed for (rule 2's pending initial write) keeps that write and joins on the next pull
+    // (rule 3's read decides).
+    val readings = buildList {
+      add(PullReading(itemId, tracker, decision.entry))
+      linked
+        .item(itemId)!!
+        .links
+        .filter { it.tracker != tracker && it.confirmed != null }
+        .forEach { add(PullReading(itemId, it.tracker, it.confirmed)) }
+    }
+    return mergePull(linked, readings, now)
+  }
+
+  /**
+   * Rule 2's anime episode-offset change: recompute that link's owed write against its confirmed
+   * entry, keeping rule 9's no-echo — an offset that maps the local progress to exactly what the
+   * tracker confirmed owes nothing.
+   */
+  fun changeOffset(
+    state: SyncState,
+    itemId: String,
+    tracker: TrackerId,
+    offset: Int,
+    now: Instant,
+  ): SyncState {
+    val item = state.item(itemId) ?: return state
+    val link = item.link(tracker) ?: return state
+    val target = ProgressMapping.toRemote(tracker, item.kind, item.progress, offset)
+    val confirmed = link.confirmed
+    val equalsTarget =
+      confirmed != null &&
+        confirmed.status == item.status &&
+        (target == null || confirmed.progress == target)
+    val owed = if (equalsTarget) null else OwedWrite(status = item.status, progress = item.progress)
+    return state.withItem(
+      item.copy(
+        links =
+          item.links.map {
+            if (it.tracker == tracker) it.copy(offset = offset, owed = owed) else it
+          },
+      ),
+    )
+  }
+
+  /** AC-37's retry: clear rule 10's backoff so the next drain runs the write now. */
+  fun retry(state: SyncState, itemId: String): SyncState {
+    val item = state.item(itemId) ?: return state
+    return state.withItem(
+      item.copy(
+        links =
+          item.links.map { link ->
+            val owed = link.owed ?: return@map link
+            // A rejected request failed visibly and is never retried (rule 10); a new log action
+            // replaces it instead.
+            if (owed.failure is TrackerFailure.Rejected) return@map link
+            link.copy(owed = owed.copy(attempts = 0, dueAt = null, failure = null))
+          },
+      ),
+    )
+  }
+
   /** Linking refuses a tracker the kind does not reach, and keeps at most one link per tracker. */
   fun addLink(state: SyncState, itemId: String, link: Link): SyncState {
     val item = state.item(itemId) ?: return state
@@ -93,7 +236,12 @@ object SyncEngine {
     )
   }
 
-  private fun mergeItem(item: Item, readings: List<PullReading>): Item {
+  private fun mergeItem(
+    item: Item,
+    readings: List<PullReading>,
+    now: Instant,
+    oweUnread: Boolean = false,
+  ): Item {
     val entries = readings.mapNotNull { reading ->
       item.link(reading.tracker)?.let { reading to it }
     }
@@ -125,7 +273,23 @@ object SyncEngine {
 
     val links =
       item.links.map { link ->
-        val reading = readings.firstOrNull { it.tracker == link.tracker } ?: return@map link
+        val reading = readings.firstOrNull { it.tracker == link.tracker }
+        if (reading == null) {
+          // A pull leaves a link it could not read alone, so its pending write keeps rule 10's
+          // backoff (mergePull). A bind owes such a link rule 2's initial write at the merged
+          // state: nothing is confirmed for it, so only the drain's read (rule 3) can decide —
+          // while an exact write it already holds keeps its progress and follows the merged
+          // status (rule 6), like any read link's exact write below.
+          if (!oweUnread) return@map link
+          val owed = link.owed
+          val refreshed =
+            if (owed?.exact == true) {
+              owed.copy(status = status)
+            } else {
+              OwedWrite(status = status, progress = progress)
+            }
+          return@map link.copy(owed = refreshed)
+        }
         // Rule 11: the tracker no longer has it; nothing is owed to an entry that is gone.
         val entry = reading.entry ?: return@map link.copy(missing = true)
         // Rule 6: a pending *correct progress* write keeps its exact progress, while its status
@@ -148,11 +312,17 @@ object SyncEngine {
         )
       }
 
+    val changed = status != item.status || progress != item.progress
+    // AC-58: a pull merge that advances the item stamps updatedAt on the same clock as a local
+    // edit — [now] records any status or progress change, even one an already-confirmed status
+    // hides from statusChangedAt — and never moves it backwards: the max keeps the newest of the
+    // item's own value, the adopted status's instant and the pull.
     return item.copy(
       status = status,
       statusChangedAt = statusChangedAt,
       progress = progress,
       links = links,
+      updatedAt = if (changed) maxOf(item.updatedAt, statusChangedAt, now) else item.updatedAt,
     )
   }
 }

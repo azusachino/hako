@@ -346,6 +346,12 @@ class BangumiTracker(
       title = subject?.let { slim -> slim.nameCn.ifBlank { slim.name }.takeIf { it.isNotBlank() } },
       coverUrl = subject?.images?.cover,
       titles = titlesOf(subject?.name.orEmpty(), subject?.nameCn.orEmpty()),
+      // Rule 14's guard 4 reads the entry's count: `SlimSubject.eps` is 话数 — an anime's episode
+      // count, a manga's chapter count — and `volumes` the 卷数 a manga with no chapter count
+      // offers, the same order the search mapping uses. A book's unit is pages, which the slim
+      // subject never carries, so an entry's count a page-count item cannot match reads as
+      // incompatible there and goes to triage, never to a wrong merge (docs/spec.md, Rule 14).
+      total = subject?.let { it.eps.takeIf { eps -> eps > 0 } ?: it.volumes.takeIf { v -> v > 0 } },
     )
   }
 
@@ -413,7 +419,10 @@ class BangumiTracker(
       val response =
         http.request("$BASE_URL$path") {
           this.method = method
-          header(HttpHeaders.Authorization, "Bearer $token")
+          // A signed-out account sends no `Authorization` header at all: the OpenAPI document marks
+          // the public reads `OptionalHTTPBearer` — authentication is not required, it only decides
+          // whether sensitive content shows (<https://bangumi.github.io/api/>, AC-59).
+          if (token.isNotBlank()) header(HttpHeaders.Authorization, "Bearer $token")
           header(HttpHeaders.UserAgent, HakoClient.userAgent(appVersion))
           if (body != null) {
             contentType(ContentType.Application.Json)
