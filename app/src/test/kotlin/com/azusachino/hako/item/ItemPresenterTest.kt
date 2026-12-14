@@ -403,9 +403,12 @@ class ItemPresenterTest {
     }
   }
 
-  /** AC-31: an item no link has read yet still draws every row, saying it knows neither number. */
+  /**
+   * AC-31: an item no link has read yet still draws every row — no title, and rule 2's queued
+   * initial write in place of numbers it does not know until the drain reads (rule 3).
+   */
   @Test
-  fun aTrackerNothingWasReadFromYetHasNoTitleOrProgress() = runTest {
+  fun aTrackerNothingWasReadFromYetShowsNoTitleAndItsQueuedInitialWrite() = runTest {
     val repository = repository()
     // Links nothing was ever read for: the add owes each one rule 2's initial write.
     add(
