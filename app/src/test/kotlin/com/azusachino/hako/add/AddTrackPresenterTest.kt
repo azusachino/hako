@@ -44,11 +44,11 @@ import org.robolectric.RuntimeEnvironment
 /**
  * AC-60 and AC-61 from the sheet's side: the counterpart suggestions come from every *other*
  * enabled, signed-in plugin that supports the kind — zero, one or N of them — each searched
- * concurrently and pre-selected by `bestMatch` (match, no-match and ambiguous all settle on
- * nothing when no single candidate is *the* one). `Confirm`, `Change` and `Skip` shape the links;
- * `Add to Collection` and `Mark Finished` write the item once, with the arguments the sheet chose
- * (status, total, links), and an already-tracked work updates in place (AC-61's owed writes, drain
- * and one LOCAL row are `HakoRepository.addItem`'s own, tested in the data slice).
+ * concurrently and pre-selected by `bestMatch` (match, no-match and ambiguous all settle on nothing
+ * when no single candidate is *the* one). `Confirm`, `Change` and `Skip` shape the links; `Add to
+ * Collection` and `Mark Finished` write the item once, with the arguments the sheet chose (status,
+ * total, links), and an already-tracked work updates in place (AC-61's owed writes, drain and one
+ * LOCAL row are `HakoRepository.addItem`'s own, tested in the data slice).
  */
 @RunWith(RobolectricTestRunner::class)
 class AddTrackPresenterTest {
@@ -90,18 +90,20 @@ class AddTrackPresenterTest {
 
   private fun setup() = ItemSetup(trackers(), tokens, repository)
 
-  private fun presenter(screen: AddScreen, registry: TrackerPluginRegistry = this.registry) =
-    AddTrackPresenter(FakeNavigator(screen), screen, setup(), registry, tokens)
+  private fun presenter(
+    screen: AddScreen,
+    registry: TrackerPluginRegistry = this.registry,
+    navigator: FakeNavigator = FakeNavigator(screen),
+  ) = AddTrackPresenter(navigator, screen, setup(), registry, tokens)
 
   /** AC-60, 0 plugins: no signed-in counterpart, the sheet still adds the pick alone. */
   @Test
   fun zeroSignedInCounterpartPluginsLeavesNoRowsAndStillAddsThePick() = runTest {
     tokens.delete(TrackerId.ANILIST)
     tokens.delete(TrackerId.HARDCOVER)
-    val screen =
-      AddScreen(prefill = PREFILL)
+    val screen = AddScreen(prefill = PREFILL)
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
       println("DBG test got loading=false state")
 
@@ -163,8 +165,7 @@ class AddTrackPresenterTest {
   fun aNoMatchAnswerPreSelectsNothing() = runTest {
     aniList.searchResults =
       mapOf(
-        ORIGINAL to
-          listOf(Candidate("22", "Some Other Show"), Candidate("23", "Another One")),
+        ORIGINAL to listOf(Candidate("22", "Some Other Show"), Candidate("23", "Another One")),
       )
     val screen = AddScreen(prefill = PREFILL)
     presenter(screen).test {
@@ -215,8 +216,7 @@ class AddTrackPresenterTest {
       )
     val both = TrackerPluginRegistry(FakeStore(), all = listOf(anilistBooks, hardcoverPlugin()))
     bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 320, isbn = ISBN))
-    aniList.searchResults =
-      mapOf(ISBN to listOf(Candidate("21", "AniList Book", isbn = ISBN)))
+    aniList.searchResults = mapOf(ISBN to listOf(Candidate("21", "AniList Book", isbn = ISBN)))
     hardcover.searchResults =
       mapOf(ISBN to listOf(Candidate("101", "Hardcover Book", isbn = "978-4-04-100000-0")))
     val screen =
@@ -224,7 +224,10 @@ class AddTrackPresenterTest {
     presenter(screen, both).test {
       val state = awaitState { !it.loading }
 
-      assertEquals(listOf(TrackerId.ANILIST, TrackerId.HARDCOVER), state.counterparts.map { it.plugin })
+      assertEquals(
+        listOf(TrackerId.ANILIST, TrackerId.HARDCOVER),
+        state.counterparts.map { it.plugin },
+      )
       assertEquals(320, state.total)
       assertEquals(listOf(TrackerId.ANILIST to ISBN), aniList.searches)
       assertEquals(listOf(TrackerId.HARDCOVER to ISBN), hardcover.searches)
@@ -241,7 +244,7 @@ class AddTrackPresenterTest {
       mapOf(ORIGINAL to listOf(Candidate("21", ORIGINAL), Candidate("22", "Some Other Show")))
     val screen = AddScreen(prefill = PREFILL)
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
       assertEquals("21", state.counterparts.single().selected)
@@ -250,7 +253,10 @@ class AddTrackPresenterTest {
 
       navigator.awaitPop()
       val item = repository.state().items.single()
-      assertEquals(setOf(TrackerId.BANGUMI, TrackerId.ANILIST), item.links.map { it.tracker }.toSet())
+      assertEquals(
+        setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+        item.links.map { it.tracker }.toSet(),
+      )
       assertEquals("中文标题一", repository.library().first().title(item.id))
       cancelAndIgnoreRemainingEvents()
     }
@@ -262,7 +268,7 @@ class AddTrackPresenterTest {
     aniList.searchResults = mapOf(ORIGINAL to listOf(Candidate("21", "Frieren")))
     val screen = AddScreen(prefill = PREFILL)
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
       state.eventSink(AddScreen.Event.Skip(TrackerId.ANILIST))
@@ -282,8 +288,7 @@ class AddTrackPresenterTest {
     aniList.searchResults =
       mapOf(
         ORIGINAL to listOf(Candidate("22", "Some Other Show")),
-        "Different Title" to
-          listOf(Candidate("30", "Different Title"), Candidate("21", ORIGINAL)),
+        "Different Title" to listOf(Candidate("30", "Different Title"), Candidate("21", ORIGINAL)),
       )
     val screen = AddScreen(prefill = PREFILL)
     presenter(screen).test {
@@ -315,7 +320,7 @@ class AddTrackPresenterTest {
     bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 28, isbn = null))
     val screen = AddScreen(prefill = PREFILL)
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
       assertEquals(28, state.total)
@@ -327,7 +332,10 @@ class AddTrackPresenterTest {
       val item = items.single()
       assertEquals(Status.CURRENT, item.status)
       assertEquals(28, item.total)
-      assertEquals(setOf(TrackerId.BANGUMI, TrackerId.ANILIST), item.links.map { it.tracker }.toSet())
+      assertEquals(
+        setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+        item.links.map { it.tracker }.toSet(),
+      )
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -338,7 +346,7 @@ class AddTrackPresenterTest {
     aniList.searchResults = mapOf(ORIGINAL to listOf(Candidate("21", "Frieren")))
     val screen = AddScreen(prefill = PREFILL)
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
       state.eventSink(AddScreen.Event.MarkFinished)
@@ -350,8 +358,8 @@ class AddTrackPresenterTest {
   }
 
   /**
-   * AC-61: an already-tracked work updates in place — no second item, the same id, and the
-   * finished choice applied to it.
+   * AC-61: an already-tracked work updates in place — no second item, the same id, and the finished
+   * choice applied to it.
    */
   @Test
   fun addingAnAlreadyTrackedItemUpdatesItInPlace() = runTest {
@@ -368,7 +376,7 @@ class AddTrackPresenterTest {
     bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, progress = 4, updatedAt = NOW)
     val screen = AddScreen(prefill = PREFILL.copy(original = ORIGINAL))
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
       state.eventSink(AddScreen.Event.MarkFinished)
@@ -389,7 +397,7 @@ class AddTrackPresenterTest {
   fun withoutAPrefillTheSheetOffersNothingToSave() = runTest {
     val screen = AddScreen()
     val navigator = FakeNavigator(screen)
-    presenter(screen).test {
+    presenter(screen, navigator = navigator).test {
       val state = awaitItem()
 
       assertNull(state.picked)
@@ -447,4 +455,3 @@ class AddTrackPresenterTest {
       )
   }
 }
-

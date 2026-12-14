@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -50,8 +51,8 @@ import org.robolectric.RuntimeEnvironment
  * *concurrently* — a slow or failing plugin costs only its own answer — and signed-out Bangumi and
  * AniList are asked all the same, with the blank token the public endpoint expects (no
  * short-circuit), while an auth-gated signed-out plugin is not asked and says so. Recent queries
- * are kept, results already in the collection are badged and open the item, and *Create local
- * item* writes a 0-link item.
+ * are kept, results already in the collection are badged and open the item, and *Create local item*
+ * writes a 0-link item.
  *
  * The plugin set is the registry's (`pinnedFor(kind)`), the tokens the store's, and the tracker
  * calls [ScriptedTracker]'s — a fake that answers from memory, records the token each search was
@@ -106,8 +107,8 @@ class SearchPresenterTest {
     SearchPresenter(navigator, setup(), tokens, registry, repository)
 
   /**
-   * AC-59: every pinned plugin is asked, and a slow one holds back nothing — AniList's answer is
-   * on screen while Bangumi's is still out, and both searches were launched.
+   * AC-59: every pinned plugin is asked, and a slow one holds back nothing — AniList's answer is on
+   * screen while Bangumi's is still out, and both searches were launched.
    */
   @Test
   fun aSlowPluginDoesNotBlockTheOthersAnswers() = runTest {
@@ -163,7 +164,9 @@ class SearchPresenterTest {
 
       assertEquals(listOf(TrackerId.ANILIST), answered.results.map { it.tracker })
       assertEquals("葬送のフリーレン", answered.results.single().title)
-      assertEquals("Frieren", answered.results.single().originalTitle)
+      // Titles.display: with no localized title the headline *is* the original, so the line
+      // under it is null rather than a duplicate — romaji never outranks original.
+      assertNull(answered.results.single().originalTitle)
       assertEquals(COVER, answered.results.single().coverUrl)
       assertTrue(answered.failures.containsKey(TrackerId.BANGUMI))
       assertTrue(answered.searched)
@@ -188,7 +191,10 @@ class SearchPresenterTest {
 
       val answered = awaitState { it.searched }
 
-      assertEquals(setOf(TrackerId.BANGUMI, TrackerId.ANILIST), answered.results.map { it.tracker }.toSet())
+      assertEquals(
+        setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+        answered.results.map { it.tracker }.toSet(),
+      )
       assertEquals(listOf(""), bangumi.tokensSeen)
       assertEquals(listOf(""), aniList.tokensSeen)
       assertTrue(answered.signedOut.isEmpty())
@@ -222,7 +228,8 @@ class SearchPresenterTest {
   /** AC-59: queries join the recents most-recent first, once each, and can be removed. */
   @Test
   fun queriesJoinTheRecentsMostRecentFirstOnceEach() = runTest {
-    bangumi.answers = mapOf("alpha" to listOf(Candidate("1001", "一")), "beta" to listOf(Candidate("1002", "二")))
+    bangumi.answers =
+      mapOf("alpha" to listOf(Candidate("1001", "一")), "beta" to listOf(Candidate("1002", "二")))
     presenter().test {
       val events = awaitItem().eventSink
       events(SearchScreen.Event.ChangeQuery("alpha"))
@@ -248,8 +255,8 @@ class SearchPresenterTest {
   }
 
   /**
-   * AC-59: a result the collection already links is badged `In Collection` with its item, and
-   * opens the item; an untracked one goes to the Add & Track sheet with the pick.
+   * AC-59: a result the collection already links is badged `In Collection` with its item, and opens
+   * the item; an untracked one goes to the Add & Track sheet with the pick.
    */
   @Test
   fun aTrackedResultIsBadgedAndOpensTheItemWhileAnUntrackedOneOpensTheSheet() = runTest {
@@ -285,7 +292,8 @@ class SearchPresenterTest {
       assertEquals("item-1", badge.itemId)
       val fresh = answered.results.first { it.remoteId == "1002" }
       assertFalse(fresh.inCollection)
-      events(SearchScreen.Event.Open("1001"))
+      // This state's sink closed over the ownedBy that has the badge; the first state's did not.
+      answered.eventSink(SearchScreen.Event.Open("1001"))
 
       assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
@@ -328,7 +336,13 @@ class SearchPresenterTest {
     val navigator = FakeNavigator(SearchScreen)
     presenter(navigator).test {
       val events = awaitItem().eventSink
-      events(SearchScreen.Event.CreateLocalItem(title = "Local Only", total = 7, status = Status.PLANNING))
+      events(
+        SearchScreen.Event.CreateLocalItem(
+          title = "Local Only",
+          total = 7,
+          status = Status.PLANNING,
+        ),
+      )
 
       navigator.awaitPop()
 
@@ -387,7 +401,9 @@ class SearchPresenterTest {
       tokensSeen += token
       searches += query
       gate?.await()
-      failures.removeFirstOrNull()?.let { return TrackerResult.Failed(it) }
+      failures.removeFirstOrNull()?.let {
+        return TrackerResult.Failed(it)
+      }
       return TrackerResult.Ok(answers[query].orEmpty())
     }
 
