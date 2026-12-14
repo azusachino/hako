@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -120,6 +121,53 @@ class ActivityLogTest {
   }
 
   /**
+   * A pull that advances the item's *status* appends its one `REMOTE_PULL` row too (rule 13): the
+   * remote change is newer than the local one, so rule 7 adopts it and the row carries both
+   * statuses and the progress the same pull brought.
+   */
+  @Test
+  fun aPullThatAdvancesStatusAppendsOneRemoteRow() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry = RemoteEntry("1", Status.CURRENT, progress = 0, updatedAt = NOW),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist),
+        tokens = tokens,
+      )
+    repository.addItem(
+      itemId = "adopted",
+      title = "Adopted",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "1")),
+    )
+    assertEquals(1, database.hakoDao().activityLog().size)
+
+    // The tracker marks it completed after the owner's last edit, so rule 7 adopts the status.
+    anilist.entry = RemoteEntry("1", Status.COMPLETED, progress = 3, updatedAt = NOW.plusSeconds(60))
+    repository.pull(NOW.plusSeconds(120))
+
+    val rows = database.hakoDao().activityLog().map { it.toModel() }
+    assertEquals(2, rows.size)
+    val pulled = rows.last()
+    assertEquals(ActivitySource.REMOTE_PULL, pulled.source)
+    assertEquals("adopted", pulled.itemId)
+    assertEquals(Status.CURRENT, pulled.previousStatus)
+    assertEquals(0, pulled.previousProgress)
+    assertEquals(Status.COMPLETED, pulled.newStatus)
+    assertEquals(3, pulled.newProgress)
+    assertEquals(3, pulled.delta)
+  }
+
+  /**
    * A downward *Correct progress* appends a `CORRECTION` row with its negative delta (rule 13): the
    * row names its action, so Stats' `via <Plugin>`-style source badges read the truth.
    */
@@ -200,6 +248,30 @@ class ActivityLogTest {
     // The drain really wrote, so its silence in the log is rule 13 and not a dead code path.
     assertEquals(listOf(Triple(TrackerId.ANILIST, Status.CURRENT, 1)), anilist.writes)
     assertNull(drained.item("written")!!.links.first().owed)
+  }
+
+  /**
+   * AC-67's read: the whole log arrives newest first, and the Detail page reads one item's slice,
+   * also newest first — the last-written row leads, the first add trails.
+   */
+  @Test
+  fun theLogReadsNewestFirstAndTheDetailSliceReadsOneItem() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem("first", "First", Kind.ANIME, Status.CURRENT, 12, emptyList())
+    repository.increment("first")
+    repository.addItem("second", "Second", Kind.BOOK, Status.CURRENT, null, emptyList())
+    repository.log("second", progress = 3)
+
+    val all = repository.activityLog().first()
+
+    assertEquals(listOf("second", "second", "first", "first"), all.map { it.itemId })
+    assertEquals(3, all.first().newProgress)
+    assertEquals(0, all.last().newProgress)
+
+    val slice = repository.itemActivity("first").first()
+
+    assertEquals(listOf("first", "first"), slice.map { it.itemId })
+    assertEquals(1, slice.first().newProgress)
   }
 
   /** Removing an item keeps its historical rows (rule 13). */

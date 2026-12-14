@@ -2,6 +2,7 @@ package com.azusachino.hako.data
 
 import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.activity.Action
+import com.azusachino.hako.core.activity.ActivityEvent
 import com.azusachino.hako.core.activity.ActivityLog
 import com.azusachino.hako.core.mapping.ProgressMapping
 import com.azusachino.hako.core.model.Item
@@ -71,6 +72,17 @@ class HakoRepository(
 
   /** AC-22: the entries that still match no link, which is also the home badge's count. */
   fun inbox(): Flow<List<InboxEntry>> = dao.observeInbox().map { rows -> rows.map { it.toModel() } }
+
+  /**
+   * Rule 13's log (AC-67), newest first: the Stats tab's Recent log reads it (AC-71), and a
+   * Room flow keeps every append arriving without a poll.
+   */
+  fun activityLog(): Flow<List<ActivityEvent>> =
+    dao.observeActivityLog().map { rows -> rows.map { it.toModel() } }
+
+  /** AC-63's Detail slice: one item's rows, newest first. */
+  fun itemActivity(itemId: String): Flow<List<ActivityEvent>> =
+    dao.observeItemActivity(itemId).map { rows -> rows.map { it.toModel() } }
 
   /**
    * AC-22's first answer: the entry becomes a link on an existing item, confirmed from what the
