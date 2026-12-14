@@ -293,9 +293,64 @@ class SearchPresenterTest {
       val fresh = answered.results.first { it.remoteId == "1002" }
       assertFalse(fresh.inCollection)
       // This state's sink closed over the ownedBy that has the badge; the first state's did not.
-      answered.eventSink(SearchScreen.Event.Open("1001"))
+      answered.eventSink(SearchScreen.Event.Open(TrackerId.BANGUMI, "1001"))
 
       assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-59: two plugins can answer the same remote id — the badge is keyed by (tracker, remote id),
+   * and a tap must open *its own row's* plugin: the tracked AniList hit opens the item, the
+   * untracked Bangumi hit with the same id opens the Add & Track sheet with Bangumi's pick.
+   */
+  @Test
+  fun aCollidingRemoteIdOpensItsOwnPluginsRow() = runTest {
+    repository.addItem(
+      itemId = "item-1",
+      title = "AniList Tracked",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.ANILIST, "1001")),
+      now = NOW,
+    )
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一", "Bangumi One")))
+    aniList.answers = mapOf(QUERY to listOf(Candidate("1001", "AniList One")))
+    val navigator = FakeNavigator(SearchScreen)
+    presenter(navigator).test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+
+      val answered = awaitState { state ->
+        state.searched &&
+          state.results.firstOrNull { it.tracker == TrackerId.ANILIST }?.inCollection == true
+      }
+
+      val tracked = answered.results.first { it.tracker == TrackerId.ANILIST }
+      val fresh = answered.results.first { it.tracker == TrackerId.BANGUMI }
+      assertTrue("the tracked AniList hit is badged", tracked.inCollection)
+      assertFalse("the same-id Bangumi hit is not", fresh.inCollection)
+
+      answered.eventSink(SearchScreen.Event.Open(tracked.tracker, tracked.remoteId))
+      assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
+
+      answered.eventSink(SearchScreen.Event.Open(fresh.tracker, fresh.remoteId))
+      assertEquals(
+        AddScreen(
+          prefill =
+            AddScreen.Prefill(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "1001",
+              kind = Kind.ANIME,
+              title = "番剧一",
+              original = "Bangumi One",
+            ),
+        ),
+        navigator.awaitNextScreen(),
+      )
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -311,7 +366,7 @@ class SearchPresenterTest {
       events(SearchScreen.Event.Search)
       awaitState { it.searched }
 
-      events(SearchScreen.Event.Open("1002"))
+      events(SearchScreen.Event.Open(TrackerId.BANGUMI, "1002"))
 
       assertEquals(
         AddScreen(

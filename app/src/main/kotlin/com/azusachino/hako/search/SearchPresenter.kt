@@ -140,7 +140,11 @@ class SearchPresenter(
         }
         SearchScreen.Event.Search -> search()
         is SearchScreen.Event.Open -> {
-          val row = rows.firstOrNull { it.remoteId == event.remoteId } ?: return@sink
+          // The identity is (tracker, remote id) — the same key the In Collection badge and the
+          // collection index use — because two plugins can answer the same remote id.
+          val row =
+            rows.firstOrNull { it.tracker == event.tracker && it.remoteId == event.remoteId }
+              ?: return@sink
           val itemId = ownedBy[row.tracker to row.remoteId]
           if (itemId != null) {
             navigator.goTo(ItemScreen(itemId))

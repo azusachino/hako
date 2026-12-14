@@ -68,8 +68,12 @@ data object SearchScreen : Screen {
     /** The search IME action: one concurrent query per pinned plugin. */
     data object Search : Event
 
-    /** A tapped result: the item when it is in the collection, the Add & Track sheet otherwise. */
-    data class Open(val remoteId: String) : Event
+    /**
+     * A tapped result: the item when it is in the collection, the Add & Track sheet otherwise. The
+     * row is named by its (tracker, remote id) — two plugins can answer the same id, and the tap
+     * must open the tapped row's plugin, not the first row that carries the id.
+     */
+    data class Open(val tracker: TrackerId, val remoteId: String) : Event
 
     data class RemoveRecent(val query: String) : Event
 

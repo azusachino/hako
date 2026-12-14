@@ -278,7 +278,7 @@ private fun Results(state: SearchScreen.State) {
     contentPadding = PaddingValues(bottom = 24.dp),
   ) {
     items(state.results, key = { "${it.tracker.name}:${it.remoteId}" }) { row ->
-      ResultRow(row) { state.eventSink(SearchScreen.Event.Open(row.remoteId)) }
+      ResultRow(row) { state.eventSink(SearchScreen.Event.Open(row.tracker, row.remoteId)) }
     }
   }
 }
