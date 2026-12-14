@@ -476,19 +476,51 @@ object HakoMigrations {
         // The column is NOT NULL, so SQLite needs a default before the rows are rewritten; the
         // backfill that follows replaces it with each item's own `statusChangedAt`.
         connection.execSQL("ALTER TABLE items ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
-        // AC-58: the cover and the names come from the item's links, first in the Library's
-        // display order (Bangumi, AniList, Hardcover) that a v0.2 grid read them in, and the
-        // last edit from `statusChangedAt`, which was the only clock the old schema kept.
+        // AC-58: the cover comes from the item's links, first in the Library's display order
+        // (Bangumi, AniList, Hardcover) that a v0.2 grid read it in, and the last edit from
+        // `statusChangedAt`, which was the only clock the old schema kept.
         connection.execSQL(
           "UPDATE items SET " +
             "coverUrl = (SELECT l.confirmed_coverUrl FROM links l " +
             "WHERE l.itemId = items.id AND l.confirmed_coverUrl IS NOT NULL " +
             "ORDER BY CASE l.tracker WHEN 'BANGUMI' THEN 0 WHEN 'ANILIST' THEN 1 ELSE 2 END LIMIT 1), " +
-            "titles = (SELECT l.confirmed_titles FROM links l " +
-            "WHERE l.itemId = items.id AND l.confirmed_titles IS NOT NULL " +
-            "ORDER BY CASE l.tracker WHEN 'BANGUMI' THEN 0 WHEN 'ANILIST' THEN 1 ELSE 2 END LIMIT 1), " +
             "updatedAt = statusChangedAt",
         )
+        // AC-58: the names merge the way v0.2's `Library.titles` read them — field by field
+        // across the links in display order, the first non-empty field per name winning. One
+        // whole blob would lose names: an empty `Titles()` encodes as the *non-NULL* `'|||'`,
+        // which would shadow a link that carries names, and a blob with only the original name
+        // would drop the romaji and english another link confirmed. That merge over the
+        // `|`-encoded blobs is unreadable in SQL, so it is one pass in Kotlin through the same
+        // [HakoConverters] the column reads and writes with.
+        val titleBlobs =
+          connection
+            .prepare(
+              "SELECT itemId, confirmed_titles FROM links WHERE confirmed_titles IS NOT NULL " +
+                "ORDER BY itemId, CASE tracker WHEN 'BANGUMI' THEN 0 WHEN 'ANILIST' THEN 1 ELSE 2 END",
+            )
+            .use { read ->
+              buildList {
+                while (read.step()) add(read.getText(0) to read.getText(1))
+              }
+            }
+        for ((itemId, blobs) in titleBlobs.groupBy({ it.first }, { it.second })) {
+          val confirmed = blobs.map(HakoConverters::titlesOf)
+          val merged =
+            Titles(
+              original = confirmed.firstNotNullOfOrNull { it.original },
+              localized = confirmed.firstNotNullOfOrNull { it.localized },
+              romaji = confirmed.firstNotNullOfOrNull { it.romaji },
+              english = confirmed.firstNotNullOfOrNull { it.english },
+            )
+          if (merged != Titles()) {
+            connection.prepare("UPDATE items SET titles = ? WHERE id = ?").use { write ->
+              write.bindText(1, HakoConverters.titlesTo(merged))
+              write.bindText(2, itemId)
+              write.step()
+            }
+          }
+        }
         // AC-69 and AC-75: an inbox row keeps the cover and names its pull read, so triage can
         // show them; rows already stored keep them empty, exactly as the v5 columns start.
         connection.execSQL("ALTER TABLE inbox ADD COLUMN coverUrl TEXT")

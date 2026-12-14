@@ -132,6 +132,84 @@ class Migration5To6Test {
     }
   }
 
+  /**
+   * AC-74: the names merge field by field across the links, the way v0.2's `Library.titles` read
+   * them — an empty `Titles()` encodes as the *non-NULL* `'|||'`, so a link that carried no names
+   * must not shadow one that did, and a Bangumi blob with only the original name keeps the romaji
+   * and english only AniList confirmed.
+   */
+  @Test
+  fun theTitlesBackfillMergesFieldByFieldAcrossTheLinks() = runTest {
+    val anilistNames =
+      Titles(romaji = "Sousou no Frieren", english = "Frieren: Beyond Journey's End")
+    helper.createDatabase(5).use { connection ->
+      // Item 'shadowed': a Bangumi read that carried no names ('|||', not NULL) and an AniList
+      // link whose blob has the romaji and english — v0.2 displayed both.
+      connection.execSQL(
+        "INSERT INTO items (id, kind, status, progress, total, statusChangedAt) " +
+          "VALUES ('shadowed', 'ANIME', 'CURRENT', 5, 12, 1000)",
+      )
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, offset, missing, " +
+          "confirmed_remoteId, confirmed_status, confirmed_progress, confirmed_updatedAt, " +
+          "confirmed_titles) VALUES ('shadowed', 'BANGUMI', '1001', 0, 0, '1001', 'CURRENT', 5, " +
+          "1600, '" +
+          HakoConverters.titlesTo(Titles()) +
+          "')",
+      )
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, offset, missing, " +
+          "confirmed_remoteId, confirmed_status, confirmed_progress, confirmed_updatedAt, " +
+          "confirmed_titles) VALUES ('shadowed', 'ANILIST', '21', 0, 0, '21', 'CURRENT', 5, " +
+          "1500, '" +
+          HakoConverters.titlesTo(anilistNames) +
+          "')",
+      )
+      // Item 'split': Bangumi carries only the original name; AniList only the romaji and
+      // english. v0.2 merged all three fields across the two links.
+      connection.execSQL(
+        "INSERT INTO items (id, kind, status, progress, total, statusChangedAt) " +
+          "VALUES ('split', 'MANGA', 'CURRENT', 2, NULL, 2000)",
+      )
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, offset, missing, " +
+          "confirmed_remoteId, confirmed_status, confirmed_progress, confirmed_updatedAt, " +
+          "confirmed_titles) VALUES ('split', 'BANGUMI', '1002', 0, 0, '1002', 'CURRENT', 2, " +
+          "1600, '" +
+          HakoConverters.titlesTo(Titles(original = "Bangumi Original")) +
+          "')",
+      )
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, offset, missing, " +
+          "confirmed_remoteId, confirmed_status, confirmed_progress, confirmed_updatedAt, " +
+          "confirmed_titles) VALUES ('split', 'ANILIST', '22', 0, 0, '22', 'CURRENT', 2, " +
+          "1500, '" +
+          HakoConverters.titlesTo(
+            Titles(romaji = "Frieren", english = "Frieren: Beyond Journey's End"),
+          ) +
+          "')",
+      )
+    }
+
+    helper.runMigrationsAndValidate(6, listOf(HakoMigrations.MIGRATION_5_6)).use { migrated ->
+      migrated.prepare("SELECT titles FROM items WHERE id = 'shadowed'").use { row ->
+        assertTrue(row.step())
+        assertEquals(anilistNames, HakoConverters.titlesOf(row.getText(0)))
+      }
+      migrated.prepare("SELECT titles FROM items WHERE id = 'split'").use { row ->
+        assertTrue(row.step())
+        assertEquals(
+          Titles(
+            original = "Bangumi Original",
+            romaji = "Frieren",
+            english = "Frieren: Beyond Journey's End",
+          ),
+          HakoConverters.titlesOf(row.getText(0)),
+        )
+      }
+    }
+  }
+
   private companion object {
     /** The helper deletes and recreates this file per test. */
     const val TEST_DATABASE: String = "hako-migration-5-6-test.db"
