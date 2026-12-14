@@ -2,6 +2,7 @@ package com.azusachino.hako.data
 
 import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.activity.Action
+import com.azusachino.hako.core.activity.ActivityEvent
 import com.azusachino.hako.core.activity.ActivityLog
 import com.azusachino.hako.core.mapping.ProgressMapping
 import com.azusachino.hako.core.model.Item
@@ -15,6 +16,8 @@ import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
+import com.azusachino.hako.core.sync.AutoMerge
+import com.azusachino.hako.core.sync.AutoMergeDecision
 import com.azusachino.hako.core.sync.SyncDriver
 import com.azusachino.hako.core.sync.SyncEngine
 import com.azusachino.hako.sync.SyncScheduler
@@ -69,6 +72,17 @@ class HakoRepository(
 
   /** AC-22: the entries that still match no link, which is also the home badge's count. */
   fun inbox(): Flow<List<InboxEntry>> = dao.observeInbox().map { rows -> rows.map { it.toModel() } }
+
+  /**
+   * Rule 13's log (AC-67), newest first: the Stats tab's Recent log reads it (AC-71), and a Room
+   * flow keeps every append arriving without a poll.
+   */
+  fun activityLog(): Flow<List<ActivityEvent>> =
+    dao.observeActivityLog().map { rows -> rows.map { it.toModel() } }
+
+  /** AC-63's Detail slice: one item's rows, newest first. */
+  fun itemActivity(itemId: String): Flow<List<ActivityEvent>> =
+    dao.observeItemActivity(itemId).map { rows -> rows.map { it.toModel() } }
 
   /**
    * AC-22's first answer: the entry becomes a link on an existing item, confirmed from what the
@@ -132,15 +146,23 @@ class HakoRepository(
   }
 
   /**
-   * AC-22: every pulled collection entry no link matches lands in the inbox; an entry already there
-   * — pending or ignored — is left exactly as it is, so ignoring survives the next pull. The reads
-   * are best effort: a tracker that fails here costs its entries this pull, never the pull itself.
+   * Rule 14 (AC-68): the collections a pull reads run through `:core`'s [AutoMerge]. An entry
+   * passing all six guards links onto its one matching item and merges through rules 6 to 8
+   * ([SyncEngine.hydrate]) — silently, because rule 13 gives a Rule 14 hydration zero rows. An
+   * entry failing any guard persists in `inbox` with its cover and names (AC-69); an entry already
+   * there — pending or ignored — is left exactly as it is, so ignoring survives the next pull. Rule
+   * 14's input is the *unlinked* entries: one already a link somewhere is nobody's candidate,
+   * whatever the guards would say. The reads are best effort: a tracker that fails here costs its
+   * entries this pull, never the pull itself.
    */
-  private suspend fun recordUnmatched(state: SyncState) {
-    val linked = state.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
-    val known = linked.toSet()
+  private suspend fun rule14(state: SyncState, now: Instant): SyncState {
+    var next = state
+    val hydrated = mutableListOf<Link>()
+    val triage = mutableListOf<InboxEntity>()
     for ((tracker, token) in tokenStore.all()) {
       val client = trackers[tracker] ?: continue
+      // Guard 3: the ids this tracker carries marked ignored, which plan() reads.
+      val ignored = dao.ignoredInboxIds(tracker).mapTo(mutableSetOf()) { tracker to it }
       val already = dao.inboxIds(tracker).toSet()
       val rows = mutableListOf<InboxEntity>()
       for (kind in Kind.entries.filter { tracker in it.trackers }) {
@@ -149,33 +171,48 @@ class HakoRepository(
             is TrackerResult.Failed -> continue
             is TrackerResult.Ok -> read.value
           }
-        rows +=
-          entries
-            .filter { (tracker to it.remoteId) !in known }
-            .filter { it.remoteId !in already }
-            .map { entry ->
-              InboxEntity(
-                tracker = tracker,
-                remoteId = entry.remoteId,
-                // AC-22: the tracker's own name for the entry, which is what makes a row readable.
-                title = entry.title.orEmpty(),
-                kind = kind,
-                status = entry.status,
-                progress = entry.progress,
-                updatedAt = entry.updatedAt,
-                ignored = false,
-                // AC-69: the cover and names triage shows, stored with the row (AC-75 carries
-                // them).
-                coverUrl = entry.coverUrl,
-                titles = entry.titles,
-              )
+        val linked = next.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
+        val batch =
+          entries.filter { (tracker to it.remoteId) !in linked.toSet() }.distinctBy { it.remoteId }
+        for (decision in AutoMerge.plan(next.items, tracker, kind, batch, ignored)) {
+          when (decision) {
+            is AutoMergeDecision.Link -> {
+              next = SyncEngine.hydrate(next, tracker, decision, now)
+              hydrated += Link(tracker, decision.entry.remoteId)
             }
+            is AutoMergeDecision.Triage ->
+              if (decision.entry.remoteId !in already)
+                rows += inboxRow(tracker, kind, decision.entry)
+          }
+        }
       }
       // One entry may answer for two kinds (AniList's anime and manga lists); it is one row.
-      val fresh = rows.distinctBy { it.remoteId }
-      if (fresh.isNotEmpty()) database.withWriteTransaction { dao.insertInbox(fresh) }
+      triage += rows.distinctBy { it.remoteId }
     }
+    database.withWriteTransaction {
+      dao.save(next)
+      dao.insertInbox(triage)
+      // A row left pending by an earlier pull goes once its entry passes the guards here.
+      dao.forgetLinked(hydrated)
+    }
+    return next
   }
+
+  /** One triage row for an entry a guard failed (AC-69): the cover and names stored with it. */
+  private fun inboxRow(tracker: TrackerId, kind: Kind, entry: RemoteEntry): InboxEntity =
+    InboxEntity(
+      tracker = tracker,
+      remoteId = entry.remoteId,
+      // AC-22: the tracker's own name for the entry, which is what makes a row readable.
+      title = entry.title.orEmpty(),
+      kind = kind,
+      status = entry.status,
+      progress = entry.progress,
+      updatedAt = entry.updatedAt,
+      ignored = false,
+      coverUrl = entry.coverUrl,
+      titles = entry.titles,
+    )
 
   /** One pure engine step (rules 1, 2, 5, 6 to 9 and 11), saved with its result. */
   suspend fun update(step: (SyncState) -> SyncState): SyncState = database.withWriteTransaction {
@@ -225,6 +262,65 @@ class HakoRepository(
       updateLogging(Action.LocalLog) { state -> SyncEngine.increment(state, itemId, clock()) }
     scheduler.enqueueDrain()
     return next
+  }
+
+  /**
+   * Rule 13's Undo (AC-62): after a local `+1` / `Finish`, one call restores the item's prior
+   * status and progress, gives every link back the owed write that prior state owes — rule 2
+   * recomputed against what the tracker last confirmed, so a tracker that already agreed owes
+   * nothing again — and deletes the action's transient `activity_log` row, leaving every older row
+   * untouched. The answer is `null` and nothing changes once the item has moved on (a pull adopted
+   * a newer progress): the row is transient only while the item stands where the action left it,
+   * and restoring behind a pull would clobber rule 6. The restored owed writes drain like any log
+   * action's, so the undo reaches the tracker too.
+   */
+  suspend fun undoLastLog(itemId: String): Item? {
+    val restored = database.withWriteTransaction {
+      val state = dao.readState()
+      val item = state.item(itemId) ?: return@withWriteTransaction null
+      val row = dao.latestLocalActivity(itemId) ?: return@withWriteTransaction null
+      if (row.newStatus != item.status || row.newProgress != item.progress) {
+        return@withWriteTransaction null
+      }
+      val restoredItem =
+        item.copy(
+          status = row.previousStatus,
+          progress = row.previousProgress,
+          // The model's invariants: a status change re-stamps `statusChangedAt`, every state
+          // change re-stamps `updatedAt`, on the same clock a log action would have used.
+          statusChangedAt =
+            if (row.previousStatus != item.status) clock() else item.statusChangedAt,
+          updatedAt = clock(),
+        )
+      val withOwed =
+        restoredItem.copy(
+          links =
+            restoredItem.links.map { link ->
+              val known = link.confirmed
+              val target =
+                ProgressMapping.toRemote(
+                  link.tracker,
+                  restoredItem.kind,
+                  restoredItem.progress,
+                  link.offset,
+                )
+              val agrees =
+                known != null &&
+                  known.status == restoredItem.status &&
+                  (target == null || known.progress == target)
+              link.copy(
+                owed =
+                  if (agrees) null
+                  else OwedWrite(status = restoredItem.status, progress = restoredItem.progress),
+              )
+            },
+        )
+      dao.save(state.withItem(withOwed))
+      dao.deleteActivityLog(row.id)
+      withOwed
+    }
+    if (restored != null) scheduler.enqueueDrain()
+    return restored
   }
 
   /**
@@ -400,8 +496,7 @@ class HakoRepository(
    * AC-14 and rules 6 to 9: pull, merge, then drain whatever the merge owes. Rule 13's rows are
    * appended inside the same transaction (AC-67): `ActivityLog` answers with a `REMOTE_PULL` row
    * only where local progress or status actually advanced, and an import or a Rule 14 hydration
-   * would answer with none. AC-22's inbox is recorded after that transaction, because finding the
-   * unmatched entries takes network reads.
+   * would answer with none — which is why the rows are written before Rule 14 runs.
    */
   suspend fun pull(now: Instant = clock()): SyncState {
     val merged = database.withWriteTransaction {
@@ -418,8 +513,16 @@ class HakoRepository(
       )
       drained
     }
-    recordUnmatched(merged)
-    return merged
+    // Rule 14 (AC-68): the collections the pull reads auto-link what passes the six guards and
+    // triage the rest. The step's reads take the network, so they run after the transaction above.
+    val autoMerged = rule14(merged, now)
+    // Rule 8: the fan-out a hydration owes drains like the pull's own merges, and rule 13 keeps
+    // the drain silent — a drain that only writes appends nothing.
+    return database.withWriteTransaction {
+      val next = driver.drain(autoMerged, tokenStore.all(), now).keepingDisplayDataOf(autoMerged)
+      dao.save(next)
+      next
+    }
   }
 
   /**

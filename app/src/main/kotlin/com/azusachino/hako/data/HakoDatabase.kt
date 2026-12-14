@@ -261,6 +261,10 @@ interface HakoDao {
   @Query("SELECT remoteId FROM inbox WHERE tracker = :tracker")
   suspend fun inboxIds(tracker: TrackerId): List<String>
 
+  /** Rule 14's guard 3: the ids this tracker's inbox rows carry marked ignored. */
+  @Query("SELECT remoteId FROM inbox WHERE tracker = :tracker AND ignored = 1")
+  suspend fun ignoredInboxIds(tracker: TrackerId): List<String>
+
   @Query("SELECT * FROM inbox WHERE ignored = 0 ORDER BY tracker, remoteId")
   fun observeInbox(): Flow<List<InboxEntity>>
 
@@ -307,6 +311,24 @@ interface HakoDao {
   /** AC-67: the whole log, oldest first, which a backup and the Stats screens read. */
   @Query("SELECT * FROM activity_log ORDER BY timestamp, id")
   suspend fun activityLog(): List<ActivityEventEntity>
+
+  /** AC-71's Recent log: the whole log newest first, as a Room flow every append reaches. */
+  @Query("SELECT * FROM activity_log ORDER BY timestamp DESC, id DESC")
+  fun observeActivityLog(): Flow<List<ActivityEventEntity>>
+
+  /** AC-63's Detail slice: one item's rows, newest first. */
+  @Query("SELECT * FROM activity_log WHERE itemId = :itemId ORDER BY timestamp DESC, id DESC")
+  fun observeItemActivity(itemId: String): Flow<List<ActivityEventEntity>>
+
+  /** Rule 13's Undo: the item's most recent `LOCAL` row, which is the transient one. */
+  @Query(
+    "SELECT * FROM activity_log WHERE itemId = :itemId AND source = 'LOCAL' " +
+      "ORDER BY timestamp DESC, id DESC LIMIT 1",
+  )
+  suspend fun latestLocalActivity(itemId: String): ActivityEventEntity?
+
+  /** Rule 13's Undo: the transient row leaves, its older neighbours stay. */
+  @Query("DELETE FROM activity_log WHERE id = :id") suspend fun deleteActivityLog(id: Long)
 
   /** AC-75: a restore replaces the log with the file's, so every row goes first. */
   @Query("DELETE FROM activity_log") suspend fun clearActivityLog()
