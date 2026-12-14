@@ -1,20 +1,23 @@
 package com.azusachino.hako.add
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -26,227 +29,229 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.TrackerId
-import com.azusachino.hako.shell.HakoScreenScaffold
 import com.azusachino.hako.ui.CoverImage
+import com.azusachino.hako.ui.components.TonalCard
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-5 to AC-8's screen. The result row is where AC-5's two names show; AC-34's prefill arrives as
- * the picked row, so the owner sees what the Search tab handed over; the suggestion block is AC-6's
- * and AC-7's confirm-or-skip; the link block is AC-8's re-search, remove and offset. The app bar
- * carries the title and the back arrow, so the body has neither.
- *
- * The keyboard rises over the content rather than under it: the scrolling body is padded with
- * `Modifier.imePadding()`, the documented way to keep a text field above the IME in an edge-to-edge
- * Compose window. Source: <https://developer.android.com/develop/ui/compose/system/insets>.
+ * AC-60's sheet: the pick's header, one suggestion row per other enabled, signed-in plugin for the
+ * kind — the best match pre-selected, `Confirm`, `Change` (an inline re-search) or `Skip` — and
+ * the sticky footer with `Add to Collection` and `Mark Finished` (AC-61's one-step save). A tap
+ * outside the sheet is `Close`, and nothing links without a confirm.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @CircuitInject(AddScreen::class, AppScope::class)
 @Inject
 class AddUi : Ui<AddScreen.State> {
   @Composable
   override fun Content(state: AddScreen.State, modifier: Modifier) {
-    HakoScreenScaffold(
-      title = if (state.links.isNotEmpty() || state.picked != null) "Add and link" else "Add",
+    ModalBottomSheet(
+      onDismissRequest = { state.eventSink(AddScreen.Event.Close) },
       modifier = modifier,
-      onBack = { state.eventSink(AddScreen.Event.Back) },
-    ) { innerPadding ->
-      Column(
-        modifier =
-          Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(innerPadding)
-            .imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (state.links.isNotEmpty()) LinkBlock(state)
-        KindRow(state)
-        SourceRow(state)
-        OutlinedTextField(
-          value = state.query,
-          onValueChange = { state.eventSink(AddScreen.Event.ChangeQuery(it)) },
-          modifier = Modifier.fillMaxWidth(),
-          label = { Text("Title or ISBN") },
-          singleLine = true,
-        )
-        Button(
-          onClick = { state.eventSink(AddScreen.Event.Search) },
-          enabled = state.query.isNotBlank(),
-        ) {
-          Text("Search ${state.source.label()}")
+    ) {
+      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Header(state)
+        if (state.loading) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
         }
         state.message?.let { message ->
           Text(
             text = message,
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(vertical = 4.dp),
           )
         }
-        // AC-34: a pick that came with the screen (a Search result) has no first-search rows, so
-        // the row says what is being added; a pick made here already shows among those rows.
-        if (state.picked != null && state.candidates.isEmpty()) {
-          PickedRow(state.picked, state.source)
-        }
-        state.candidates.forEach { row ->
-          CandidateRow(row) { state.eventSink(AddScreen.Event.Pick(row.remoteId)) }
-        }
-        if (state.counterpart != null) {
-          HorizontalDivider()
+        if (state.counterparts.isNotEmpty()) {
           Text(
-            text = "On ${state.counterpart.label()}: confirm the counterpart or skip it.",
+            text = "Track on other trackers",
             style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(vertical = 4.dp),
           )
-          state.suggestions.forEach { row ->
-            CandidateRow(row) {
-              state.eventSink(AddScreen.Event.Confirm(row.remoteId))
-            }
-          }
-          OutlinedButton(onClick = { state.eventSink(AddScreen.Event.Skip) }) {
-            Text("Skip ${state.counterpart.label()}")
+        }
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+          items(state.counterparts, key = { it.plugin.name }) { counterpart ->
+            CounterpartRow(state, counterpart)
           }
         }
+        Footer(state)
       }
     }
   }
 }
 
+/** The pick: its cover when the search carried one, its title, its kind and total. */
 @Composable
-private fun KindRow(state: AddScreen.State) {
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    Kind.entries.forEach { kind ->
-      FilterChip(
-        selected = state.kind == kind,
-        onClick = { state.eventSink(AddScreen.Event.ChooseKind(kind)) },
-        label = { Text(kind.label()) },
+private fun Header(state: AddScreen.State) {
+  val pick = state.picked ?: return
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    CoverImage(
+      url = pick.coverUrl,
+      contentDescription = pick.title,
+      modifier = Modifier.width(56.dp),
+    )
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = pick.title,
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
       )
-    }
-  }
-}
-
-/** AC-8: only the kind's trackers are offered, so a disallowed one cannot be chosen. */
-@Composable
-private fun SourceRow(state: AddScreen.State) {
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    state.sources.forEach { tracker ->
-      FilterChip(
-        selected = state.source == tracker,
-        onClick = { state.eventSink(AddScreen.Event.ChooseSource(tracker)) },
-        label = { Text(tracker.label()) },
+      val total = state.total
+      Text(
+        text = pick.tracker.label() + (total?.let { " · $it" } ?: ""),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }
 }
 
 /**
- * AC-5, AC-26 and AC-36: the candidate's cover, its names, and — when it is the pre-selected best
- * match — the word that says so. The row itself is the confirm tap the owner needs after a pick.
+ * AC-60: one plugin's suggestion row — the plugin's name, its candidates with the best match
+ * pre-selected and tap-to-confirm, and its own search state. `Change` swaps the row for an inline
+ * search; `Skip` removes the plugin from this save.
  */
 @Composable
-private fun CandidateRow(row: AddScreen.Row, onClick: () -> Unit) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    CoverImage(
-      url = row.coverUrl,
-      contentDescription = row.title,
-      modifier = Modifier.width(CoverWidth),
-    )
-    TextButton(onClick = onClick, modifier = Modifier.weight(1f)) {
-      Column {
-        Text(text = row.title, style = MaterialTheme.typography.bodyLarge)
-        row.alternateTitle?.let { alternate ->
-          Text(text = alternate, style = MaterialTheme.typography.bodySmall)
-        }
-        (row.titles - setOfNotNull(row.title, row.alternateTitle)).forEach { name ->
-          Text(text = name, style = MaterialTheme.typography.bodySmall)
-        }
-        row.total?.let { total ->
-          Text(text = "/ $total", style = MaterialTheme.typography.bodySmall)
-        }
-        if (row.selected) {
-          Text(
-            text = "Best match. This row is the confirm tap.",
-            style = MaterialTheme.typography.titleSmall,
-          )
-        }
-      }
-    }
-  }
-}
-
-/** AC-34: the pick a search result handed over, so the owner sees what this journey is adding. */
-@Composable
-private fun PickedRow(row: AddScreen.Row, source: TrackerId) {
-  Column {
-    Text(
-      text = "Adding ${row.title} from ${source.label()}",
-      style = MaterialTheme.typography.titleSmall,
-    )
-    row.alternateTitle?.let { alternate ->
-      Text(text = alternate, style = MaterialTheme.typography.bodySmall)
-    }
-  }
-}
-
-/** AC-8: each link can be re-searched, removed, and an anime one's offset set. */
-@Composable
-private fun LinkBlock(state: AddScreen.State) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    state.links.forEach { link ->
-      Column {
+private fun CounterpartRow(state: AddScreen.State, counterpart: AddScreen.Counterpart) {
+  var changing by remember(counterpart.plugin) { mutableStateOf(false) }
+  TonalCard(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
         Text(
-          text =
-            "${link.tracker.label()} · ${link.remoteId}" + if (link.missing) " · missing" else "",
+          text = counterpart.plugin.label(),
           style = MaterialTheme.typography.titleSmall,
+          modifier = Modifier.weight(1f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          OutlinedButton(onClick = { state.eventSink(AddScreen.Event.ReSearch(link.tracker)) }) {
-            Text("Re-search")
-          }
-          OutlinedButton(onClick = { state.eventSink(AddScreen.Event.RemoveLink(link.tracker)) }) {
-            Text("Remove")
+        TextButton(onClick = { changing = !changing }) { Text("Change") }
+        TextButton(onClick = { state.eventSink(AddScreen.Event.Skip(counterpart.plugin)) }) {
+          Text("Skip")
+        }
+      }
+      if (changing) {
+        ChangeField(state, counterpart)
+      } else if (counterpart.message != null) {
+        Text(
+          text = counterpart.message,
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodySmall,
+        )
+      } else if (counterpart.candidates.isEmpty() && !counterpart.searching) {
+        Text(
+          text = "No counterpart found.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      } else {
+        counterpart.candidates.forEach { candidate ->
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clickable {
+                  state.eventSink(AddScreen.Event.Confirm(counterpart.plugin, candidate.remoteId))
+                }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            CoverImage(
+              url = candidate.coverUrl,
+              contentDescription = candidate.title,
+              modifier = Modifier.width(40.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = candidate.title + if (candidate.selected) "  ✓" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              candidate.alternateTitle?.let { alternate ->
+                Text(
+                  text = alternate,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            if (candidate.selected) {
+              Button(onClick = { state.eventSink(AddScreen.Event.Confirm(counterpart.plugin, candidate.remoteId)) }) {
+                Text("Confirm")
+              }
+            }
           }
         }
-        if (link.editableOffset)
-          OffsetField(link) { offset ->
-            state.eventSink(AddScreen.Event.SetOffset(link.tracker, offset))
-          }
+        if (counterpart.searching) {
+          CircularProgressIndicator(modifier = Modifier.padding(vertical = 4.dp))
+        }
       }
-      HorizontalDivider()
     }
   }
 }
 
+/** AC-60's Change: this plugin alone is searched again, by the query typed here. */
 @Composable
-private fun OffsetField(link: AddScreen.LinkRow, onSet: (Int) -> Unit) {
-  var offset by remember(link.remoteId, link.offset) { mutableStateOf(link.offset.toString()) }
+private fun ChangeField(state: AddScreen.State, counterpart: AddScreen.Counterpart) {
   OutlinedTextField(
-    value = offset,
-    onValueChange = { text ->
-      offset = text
-      text.toIntOrNull()?.takeIf { it >= 0 }?.let(onSet)
+    value = counterpart.query,
+    onValueChange = {
+      state.eventSink(AddScreen.Event.ChangeQuery(counterpart.plugin, it))
     },
-    label = { Text("Episode offset") },
+    modifier = Modifier.fillMaxWidth(),
+    label = { Text("Search ${counterpart.plugin.label()}") },
     singleLine = true,
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+    keyboardActions =
+      KeyboardActions(onSearch = { state.eventSink(AddScreen.Event.SearchCounterpart(counterpart.plugin)) }),
+    trailingIcon = {
+      TextButton(onClick = { state.eventSink(AddScreen.Event.SearchCounterpart(counterpart.plugin)) }) {
+        Text("Search")
+      }
+    },
   )
 }
 
-internal fun Kind.label(): String =
-  when (this) {
-    Kind.ANIME -> "Anime"
-    Kind.MANGA -> "Manga"
-    Kind.BOOK -> "Book"
+/** AC-61's sticky footer: the one-step save, either status. */
+@Composable
+private fun Footer(state: AddScreen.State) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    if (state.saving) {
+      CircularProgressIndicator()
+    }
+    OutlinedButton(
+      enabled = !state.saving && state.picked != null,
+      onClick = { state.eventSink(AddScreen.Event.AddToCollection) },
+      modifier = Modifier.weight(1f),
+    ) {
+      Text("Add to Collection")
+    }
+    Button(
+      enabled = !state.saving && state.picked != null,
+      onClick = { state.eventSink(AddScreen.Event.MarkFinished) },
+      modifier = Modifier.weight(1f),
+    ) {
+      Text("Mark Finished")
+    }
   }
-
-/** The cover's width on a candidate row; [CoverImage] keeps the 2:3 portrait shape from it. */
-private val CoverWidth = 56.dp
+}
