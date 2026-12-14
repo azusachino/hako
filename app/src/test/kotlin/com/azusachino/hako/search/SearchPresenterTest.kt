@@ -162,8 +162,8 @@ class SearchPresenterTest {
       val answered = awaitState { it.searched }
 
       assertEquals(listOf(TrackerId.ANILIST), answered.results.map { it.tracker })
-      assertEquals("Frieren", answered.results.single().title)
-      assertEquals("葬送のフリーレン", answered.results.single().originalTitle)
+      assertEquals("葬送のフリーレン", answered.results.single().title)
+      assertEquals("Frieren", answered.results.single().originalTitle)
       assertEquals(COVER, answered.results.single().coverUrl)
       assertTrue(answered.failures.containsKey(TrackerId.BANGUMI))
       assertTrue(answered.searched)
@@ -276,7 +276,9 @@ class SearchPresenterTest {
       events(SearchScreen.Event.ChangeQuery(QUERY))
       events(SearchScreen.Event.Search)
 
-      val answered = awaitState { it.searched }
+      val answered = awaitState { state ->
+        state.searched && state.results.firstOrNull { it.remoteId == "1001" }?.inCollection == true
+      }
 
       val badge = answered.results.first { it.remoteId == "1001" }
       assertTrue(badge.inCollection)

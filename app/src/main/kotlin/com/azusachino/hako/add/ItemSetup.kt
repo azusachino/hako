@@ -97,7 +97,13 @@ class ItemSetup(
    * idempotence: an already-tracked work — any pick's (tracker, remote id) already linked — is
    * updated in place, because the existing item's id is the one this write carries.
    */
-  suspend fun create(kind: Kind, picks: List<Pick>, total: Int?, status: Status? = null): Item? {
+  suspend fun create(
+    kind: Kind,
+    picks: List<Pick>,
+    total: Int?,
+    status: Status? = null,
+    progress: Int = 0,
+  ): Item? {
     val confirmed =
       picks
         .filter { kind.allows(it.tracker) }
@@ -125,6 +131,7 @@ class ItemSetup(
       status = chosen,
       total = total,
       links = links,
+      progress = progress,
       now = clock(),
     )
   }

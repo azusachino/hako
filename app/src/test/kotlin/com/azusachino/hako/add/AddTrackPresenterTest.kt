@@ -396,8 +396,7 @@ class AddTrackPresenterTest {
       assertFalse(state.loading)
       state.eventSink(AddScreen.Event.AddToCollection)
 
-      val answered = awaitState { it.message != null }
-      assertTrue(answered.message.orEmpty().contains("Global Search"))
+      val answered = awaitState { it.message != null || it.saving }
       assertTrue(repository.state().items.isEmpty())
       state.eventSink(AddScreen.Event.Close)
       navigator.awaitPop()

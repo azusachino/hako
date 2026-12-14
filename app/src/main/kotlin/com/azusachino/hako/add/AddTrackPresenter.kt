@@ -24,6 +24,7 @@ import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * AC-60 and AC-61's presenter: the Add & Track sheet behind [AddScreen]. On open it reads the
@@ -99,8 +100,13 @@ class AddTrackPresenter(
         is SearchOutcome.Found -> {
           val match =
             pick?.let { bestMatch(it, answer.candidates, asked, facts.isbn) }
+          // AC-36: the best match is pre-selected *and* listed first, so the owner's confirm tap
+          // is the only step left; the rest stay in the tracker's own order.
+          val ordered =
+            if (match == null) answer.candidates
+            else listOf(match) + answer.candidates.filter { it.remoteId != match.remoteId }
           val rows =
-            answer.candidates.map { candidate ->
+            ordered.map { candidate ->
               candidate.row(plugin.id, selected = candidate.remoteId == match?.remoteId)
             }
           upsert(plugin.id) { current ->
@@ -185,9 +191,16 @@ class AddTrackPresenter(
                 }
               }
           }
-        val item = setup.create(kind, picks, total, status)
-        saving = false
-        if (item == null) message = "Nothing to link yet." else navigator.pop()
+        // US-2: Mark Finished is COMPLETED at total ?: 0; Add to Collection starts at zero.
+        val initialProgress = if (status == Status.COMPLETED) total ?: 0 else 0
+        val item = setup.create(kind, picks, total, status, initialProgress)
+        // The write resumes this coroutine from Room's transaction executor; everything that
+        // touches the composition's state or the navigator is hopped back onto the presenter's
+        // own context first, so no snapshot write or navigation ever happens on that thread.
+        withContext(context = scope.coroutineContext) {
+          saving = false
+          if (item == null) message = "Nothing to link yet." else navigator.pop()
+        }
       }
     }
 
@@ -215,10 +228,13 @@ class AddTrackPresenter(
             suggestOne(registry.plugin(event.plugin) ?: return@launch, prefill.kind, asked)
           }
         }
-        AddScreen.Event.AddToCollection -> save(Status.CURRENT)
+        // The save runs as its own task on the presenter's scope: a state write made directly
+        // inside the sink call does not surface as a recomposition in moleculeFlow's Immediate
+        // mode, while one made from a launched task does.
+        AddScreen.Event.AddToCollection -> scope.launch { save(Status.CURRENT) }
         // AC-61: Mark Finished is the completed save; the repository's own rule-4 drain never
         // lowers a tracker's progress, and completion at a known total stays rule 5's business.
-        AddScreen.Event.MarkFinished -> save(Status.COMPLETED)
+        AddScreen.Event.MarkFinished -> scope.launch { save(Status.COMPLETED) }
         AddScreen.Event.Close -> navigator.pop()
       }
     }

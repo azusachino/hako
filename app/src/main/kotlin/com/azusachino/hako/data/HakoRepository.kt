@@ -340,6 +340,7 @@ class HakoRepository(
     status: Status,
     total: Int?,
     links: List<Link>,
+    progress: Int = 0,
     now: Instant = clock(),
   ): Item {
     val (item, owed) =
@@ -356,14 +357,25 @@ class HakoRepository(
                     id = itemId,
                     kind = kind,
                     status = status,
-                    progress = 0,
+                    // US-2's Mark Finished: the add carries its initial progress (total ?: 0).
+                    progress = progress.coerceAtLeast(0),
                     total = total,
                     statusChangedAt = now,
                   ),
             )
-        } else if (existing.status != status || existing.total != total) {
-          // AC-61's idempotent add: an already-tracked item takes the owner's choice in place.
-          next = SyncEngine.log(next, itemId, now, status = status.takeIf { it != existing.status })
+        } else if (
+          existing.status != status || existing.total != total || existing.progress != progress
+        ) {
+          // AC-61's idempotent add: an already-tracked item takes the owner's choice in place,
+          // status and initial progress both (rule 13 appends the one row the change owes).
+          next =
+            SyncEngine.log(
+              next,
+              itemId,
+              now,
+              progress = progress.takeIf { it != existing.progress },
+              status = status.takeIf { it != existing.status },
+            )
           next = next.withItem(next.item(itemId)!!.copy(total = total))
         }
         for (link in links) {

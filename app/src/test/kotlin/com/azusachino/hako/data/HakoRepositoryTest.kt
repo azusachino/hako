@@ -675,4 +675,69 @@ class HakoRepositoryTest {
       database.hakoDao().activityLog().size,
     )
   }
+
+  /**
+   * US-2's *Mark Finished*: the add carries the initial progress, so a finished add is born
+   * `COMPLETED` at `total` (rule 5's direction already agrees), and on an already-tracked item the
+   * same add moves status and progress in place with no second item and no second row.
+   */
+  @Test
+  fun aFinishedAddIsBornCompletedAtItsTotalAndUpdatesInPlaceOnAnAlreadyTrackedItem() = runTest {
+    val repository = newRepository(database, scheduler)
+    val links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "21"))
+
+    val fresh =
+      repository.addItem(
+        itemId = "finished",
+        title = "Finished Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = links,
+        progress = 12,
+      )
+    assertEquals("a finished add is born at its total, not at zero", 12, fresh.progress)
+    assertEquals(Status.COMPLETED, fresh.status)
+
+    val repeat =
+      repository.addItem(
+        itemId = "finished",
+        title = "Finished Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = links,
+        progress = 12,
+      )
+    assertEquals("the repeat is the same item in place", "finished", repeat.id)
+    assertEquals(12, repeat.progress)
+    assertEquals(1, repository.state().items.size)
+    assertEquals("the repeat appends no new row", 1, database.hakoDao().activityLog().size)
+
+    // Mark Finished on an already-tracked item that is mid-way: it moves in place, once.
+    repository.addItem(
+      itemId = "midway",
+      title = "Midway Work",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = emptyList(),
+    )
+    val rowsBefore = database.hakoDao().activityLog().size
+    val finished =
+      repository.addItem(
+        itemId = "midway",
+        title = "Midway Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = emptyList(),
+        progress = 12,
+      )
+    assertEquals("midway", finished.id)
+    assertEquals("the finish moves the progress in place", 12, finished.progress)
+    assertEquals(Status.COMPLETED, finished.status)
+    assertEquals("the in-place finish appends its one row", rowsBefore + 1, database.hakoDao().activityLog().size)
+    assertEquals(2, repository.state().items.size)
+  }
 }
