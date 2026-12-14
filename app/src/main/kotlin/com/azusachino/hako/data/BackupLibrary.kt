@@ -1,6 +1,7 @@
 package com.azusachino.hako.data
 
 import androidx.room3.withWriteTransaction
+import com.azusachino.hako.core.backup.BackupActivityEvent
 import com.azusachino.hako.core.backup.BackupData
 import com.azusachino.hako.core.backup.BackupDocument
 import com.azusachino.hako.core.backup.BackupEntry
@@ -65,6 +66,16 @@ class BackupLibrary(
                 progress = item.progress,
                 total = item.total,
                 statusChangedAt = item.statusChangedAt,
+                // AC-75: the v6 app-owned fields travel with the rest of the item.
+                coverUrl = item.coverUrl,
+                titles =
+                  BackupTitles(
+                    original = item.titles?.original,
+                    localized = item.titles?.localized,
+                    romaji = item.titles?.romaji,
+                    english = item.titles?.english,
+                  ),
+                updatedAt = item.updatedAt,
               )
             },
           links =
@@ -104,8 +115,19 @@ class BackupLibrary(
                 progress = entry.progress,
                 updatedAt = entry.updatedAt,
                 ignored = entry.ignored,
+                // AC-75: the v6 cover and names travel so triage shows them on a restored device.
+                coverUrl = entry.coverUrl,
+                titles =
+                  BackupTitles(
+                    original = entry.titles?.original,
+                    localized = entry.titles?.localized,
+                    romaji = entry.titles?.romaji,
+                    english = entry.titles?.english,
+                  ),
               )
             },
+          // AC-75: Rule 13's rows are part of the library a backup carries.
+          activityLog = dao.activityLog().map { it.toDocument() },
           settings = BackupSettings.toDocument(settings.settings.first()),
         ),
     )
@@ -126,6 +148,7 @@ class BackupLibrary(
       dao.clearLinks()
       dao.clearItems()
       dao.clearInbox()
+      dao.clearActivityLog()
       dao.insertItems(
         data.items.map { item ->
           ItemEntity(
@@ -136,6 +159,15 @@ class BackupLibrary(
             progress = item.progress,
             total = item.total,
             statusChangedAt = item.statusChangedAt,
+            coverUrl = item.coverUrl,
+            titles =
+              Titles(
+                original = item.titles.original,
+                localized = item.titles.localized,
+                romaji = item.titles.romaji,
+                english = item.titles.english,
+              ),
+            updatedAt = item.updatedAt,
           )
         },
       )
@@ -176,9 +208,19 @@ class BackupLibrary(
             progress = entry.progress,
             updatedAt = entry.updatedAt,
             ignored = entry.ignored,
+            coverUrl = entry.coverUrl,
+            titles =
+              Titles(
+                original = entry.titles.original,
+                localized = entry.titles.localized,
+                romaji = entry.titles.romaji,
+                english = entry.titles.english,
+              ),
           )
         },
       )
+      // AC-75: Rule 13's rows restore whole; a v1 or v2 file arrives with the section empty.
+      dao.insertActivityLog(data.activityLog.map { it.toEntity() })
     }
     // AC-53 and AC-54: the settings the file carries, through the store's own mapping, so only the
     // keys this build knows reach it (BackupSettings.fromDocument drops the rest).
@@ -238,3 +280,45 @@ private fun BackupFailure.toModel(): TrackerFailure =
     is BackupFailure.RateLimited -> TrackerFailure.RateLimited(retryAfterMillis.milliseconds)
     is BackupFailure.Rejected -> TrackerFailure.Rejected(reason)
   }
+
+/** Rule 13's row as the document holds it: the same snapshots, nothing recomputed. */
+private fun ActivityEventEntity.toDocument(): BackupActivityEvent =
+  BackupActivityEvent(
+    timestamp = timestamp,
+    itemId = itemId,
+    itemTitles =
+      BackupTitles(
+        original = itemTitles.original,
+        localized = itemTitles.localized,
+        romaji = itemTitles.romaji,
+        english = itemTitles.english,
+      ),
+    kind = kind,
+    source = source,
+    previousStatus = previousStatus,
+    previousProgress = previousProgress,
+    newStatus = newStatus,
+    newProgress = newProgress,
+    delta = delta,
+  )
+
+/** ... and back, as Rule 13's append-only table holds it. */
+private fun BackupActivityEvent.toEntity(): ActivityEventEntity =
+  ActivityEventEntity(
+    timestamp = timestamp,
+    itemId = itemId,
+    itemTitles =
+      Titles(
+        original = itemTitles.original,
+        localized = itemTitles.localized,
+        romaji = itemTitles.romaji,
+        english = itemTitles.english,
+      ),
+    kind = kind,
+    source = source,
+    previousStatus = previousStatus,
+    previousProgress = previousProgress,
+    newStatus = newStatus,
+    newProgress = newProgress,
+    delta = delta,
+  )
