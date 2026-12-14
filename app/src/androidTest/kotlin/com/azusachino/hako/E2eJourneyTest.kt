@@ -1,10 +1,10 @@
 package com.azusachino.hako
 
 import android.content.Context
-import android.os.SystemClock
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
@@ -152,7 +152,7 @@ class E2eJourneyTest {
   }
 
   private fun awaitTexts(titles: List<String>, timeout: Long): Boolean =
-    awaitCondition(timeout = timeout) {
+    tryWaitUntil(timeout) {
       titles.all { title -> compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -284,7 +284,7 @@ class E2eJourneyTest {
   private fun awaitInCollection() {
     var tries = 0
     while (
-      !awaitCondition(timeout = ANSWER_TIMEOUT_MILLIS) {
+      !tryWaitUntil(ANSWER_TIMEOUT_MILLIS) {
         compose
           .onAllNodesWithText("In Collection", substring = true)
           .fetchSemanticsNodes()
@@ -297,18 +297,17 @@ class E2eJourneyTest {
   }
 
   /**
-   * The condition polled until it holds or [timeout] runs out — the Boolean the rule's own
-   * `waitUntil` would throw past, because these conditions may honestly fail once and a retry (a
-   * fresh ask, not a longer wait) is what answers them.
+   * The condition polled through Compose's own `waitUntil`, which idles while it waits — never a
+   * fixed sleep — and answers false on its timeout, because these conditions may honestly fail once
+   * and a retry (a fresh ask, not a longer wait) is what answers them.
    */
-  private fun awaitCondition(timeout: Long, condition: () -> Boolean): Boolean {
-    val deadline = SystemClock.elapsedRealtime() + timeout
-    while (!condition()) {
-      if (SystemClock.elapsedRealtime() >= deadline) return false
-      SystemClock.sleep(POLL_MILLIS)
+  private fun tryWaitUntil(timeout: Long, condition: () -> Boolean): Boolean =
+    try {
+      compose.waitUntil(timeout, condition)
+      true
+    } catch (_: ComposeTimeoutException) {
+      false
     }
-    return true
-  }
 
   private fun awaitContentDescription(description: String) {
     compose.waitUntil(TIMEOUT_MILLIS) {
@@ -493,9 +492,6 @@ class E2eJourneyTest {
 
     /** One search ask's patience before the ask is rolled again. */
     const val ANSWER_TIMEOUT_MILLIS: Long = 4_000
-
-    /** The poll's pause between two peeks. */
-    const val POLL_MILLIS: Long = 200
 
     /** What the owner types; neither saved title, so the row matchers stay unambiguous. */
     const val QUERY: String = "Earthsea"
