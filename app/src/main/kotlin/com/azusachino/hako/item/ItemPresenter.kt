@@ -9,14 +9,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.azusachino.hako.add.AddScreen
+import com.azusachino.hako.core.activity.ActivityEvent
+import com.azusachino.hako.core.activity.ActivitySource
+import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.sync.SyncEngine
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.tracking.TrackingSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -28,18 +33,13 @@ import dev.zacsweers.metro.AssistedInject
 import kotlinx.coroutines.launch
 
 /**
- * AC-10 to AC-12's presenter. Each action is one [HakoRepository] call: the engine replaces the
- * item's owed write for every link and the drain is queued behind it (rules 1 and 2), so the screen
- * shows the new state from [HakoRepository.library] without waiting for any tracker.
- *
- * AC-31 reads its header and its tracker rows out of the same [Library] emission: the cover and the
- * merged names are the read model's ([Library.cover], [Library.titles]) and each tracker's own name
- * comes from its link's confirmed entry, so nothing here changes what is synced.
- *
- * AC-32's related works are read once per screen, from [RelatedWorks], as soon as the item is
- * known: the read is off the page's own path, so the header and the tracker rows draw while the
- * section still shows its placeholders. A tap on a card opens the item the library already links or
- * the add flow prefilled with that work, which is AC-34's way in.
+ * AC-63's presenter: every local action is one [HakoRepository] call (the engine replaces the
+ * item's owed write for every link and the drain is queued behind it, rules 1 and 2), the header
+ * and the tracker rows read off the same [Library] emission (AC-31), AC-32's related works are read
+ * once per screen from [RelatedWorks], the item's own activity slice streams from
+ * [HakoRepository.itemActivity] (rule 13, newest first), and AC-64's [TrackingSheetPresenter] rides
+ * on the same state behind the `Tracking` button. *Remove* is rule 11: the engine's
+ * [SyncEngine.removeItem] through the repository, and no tracker hears about it.
  */
 @AssistedInject
 class ItemPresenter(
@@ -47,6 +47,7 @@ class ItemPresenter(
   @Assisted private val screen: ItemScreen,
   private val repository: HakoRepository,
   private val relatedWorks: RelatedWorks,
+  private val trackingSheet: TrackingSheetPresenter,
 ) : Presenter<ItemScreen.State> {
   @CircuitInject(ItemScreen::class, AppScope::class)
   @AssistedFactory
@@ -57,6 +58,8 @@ class ItemPresenter(
   @Composable
   override fun present(): ItemScreen.State {
     val library by repository.library().collectAsState(Library())
+    // AC-63: the item's own rows, newest first — the DAO's query orders them.
+    val activity by repository.itemActivity(screen.itemId).collectAsState(emptyList())
     var correction by remember { mutableStateOf<ItemScreen.Correction?>(null) }
     // AC-32: what the section's one read left, kept with the item it was read for, so the page can
     // tell *still reading this item* from *read, and this is the answer*.
@@ -95,6 +98,10 @@ class ItemPresenter(
       progress = item?.progress ?: 0,
       total = item?.total,
       trackers = item?.links.orEmpty().map { link -> link.row(syncs) },
+      trackingSummary = item.summary(syncs),
+      // AC-64: the sheet's state rides on this page's, exactly as Home's triage sheet does.
+      tracking = trackingSheet.present(screen.itemId),
+      activity = activity.map { it.row() },
       // AC-32: *in library* is the library's answer at the moment the page draws, so a card the
       // owner just added stops offering the add flow without the section being read again.
       related =
@@ -124,6 +131,12 @@ class ItemPresenter(
             }
           }
           ItemScreen.Event.CancelCorrection -> correction = null
+          ItemScreen.Event.Remove ->
+            scope.launch {
+              // Rule 11: nothing reaches a tracker; the page pops once the item is gone.
+              repository.update { SyncEngine.removeItem(it, screen.itemId) }
+              navigator.pop()
+            }
           is ItemScreen.Event.OpenRelated ->
             section.cards
               .firstOrNull { card ->
@@ -194,3 +207,55 @@ private fun Link.row(syncs: Map<TrackerId, LinkSync>): ItemScreen.TrackerRow {
     state = syncs[tracker] ?: LinkSync.Synced,
   )
 }
+
+/**
+ * AC-63's `Tracking` summary: `N trackers · Synced/Pending/Failed` — a failure or a signed-out
+ * tracker reads as failed (rule 10 shows both as a failure on the item), a write still owed as
+ * pending — and `Local only` for the 0-link item, which has nothing to sync.
+ */
+private fun Item?.summary(syncs: Map<TrackerId, LinkSync>): String {
+  this ?: return "Local only"
+  if (links.isEmpty()) return "Local only"
+  val overall =
+    when {
+      syncs.values.any { it is LinkSync.Failed || it == LinkSync.SignedOut } -> "Failed"
+      syncs.values.any { it == LinkSync.Pending } -> "Pending"
+      else -> "Synced"
+    }
+  return "${links.size} trackers · $overall"
+}
+
+/**
+ * AC-63: one of the item's own activity rows — the action's summary, and the badge its source
+ * earns: local logging and a correction happened on the device, a pull came from the trackers.
+ */
+private fun ActivityEvent.row(): ItemScreen.ActivityRow =
+  ItemScreen.ActivityRow(
+    summary = summary(),
+    badge =
+      when (source) {
+        ActivitySource.LOCAL,
+        ActivitySource.CORRECTION -> "Local"
+        ActivitySource.REMOTE_PULL -> "Pulled"
+      },
+    source = source,
+    timestamp = timestamp,
+  )
+
+/** The move when the units moved, the status when only it did, the position otherwise. */
+private fun ActivityEvent.summary(): String =
+  when {
+    delta > 0 -> "+$delta → $newProgress"
+    delta != 0 -> "$delta → $newProgress"
+    previousStatus != newStatus -> newStatus.label()
+    else -> "$newProgress"
+  }
+
+private fun Status.label(): String =
+  when (this) {
+    Status.PLANNING -> "Planning"
+    Status.CURRENT -> "Current"
+    Status.COMPLETED -> "Completed"
+    Status.PAUSED -> "Paused"
+    Status.DROPPED -> "Dropped"
+  }
