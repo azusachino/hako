@@ -88,6 +88,25 @@ class BindLinkTest {
   }
 
   @Test
+  fun ac64_bindingAdoptsARemoteStatusNewerThanTheLocalChangeAndOwesNothingToIt() {
+    // Rule 7 on a bind: the entry the tracker confirmed counts as changed against what the link
+    // confirmed *before* the bind, so a COMPLETED/12 stamped 00:01 replaces the local CURRENT of
+    // 00:00 — the same input SyncEngine.hydrate adopts COMPLETED on.
+    val before = state(anime(progress = 3, updatedAt = T0))
+    val newer = remote(TrackerId.ANILIST, status = Status.COMPLETED, progress = 12, updatedAt = T1)
+
+    val after = SyncEngine.bindLink(before, "a1", link(TrackerId.ANILIST), newer, T2)
+
+    val item = after.item("a1")!!
+    assertEquals(Status.COMPLETED, item.status)
+    assertEquals(12, item.progress)
+    // Rule 9: the tracker was just read and already holds the merged state, so it owes nothing —
+    // a queued write here would overwrite its COMPLETED with the stale local CURRENT.
+    assertNull(item.link(TrackerId.ANILIST)!!.owed)
+    assertEquals(newer, item.link(TrackerId.ANILIST)!!.confirmed)
+  }
+
+  @Test
   fun ac64_bindingKeepsTheLocalStatusWhenTheRemoteStatusIsOlder() {
     val before =
       state(

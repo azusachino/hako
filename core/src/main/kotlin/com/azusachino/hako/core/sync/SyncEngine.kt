@@ -92,8 +92,9 @@ object SyncEngine {
   /**
    * Rule 2's bind: the caller reads the remote entry best-effort first (rule 2), so [remote] is
    * `null` when offline or missing. What the tracker already confirmed is merged through rules 6 to
-   * 8 and fanned out to the other links; anything else queues the initial `OwedWrite` — except rule
-   * 9's case, where the remote already equals the target and nothing is owed.
+   * 8 — against the link's confirmed state *before* the bind, so rule 7 can see the just-read entry
+   * as a change — and fanned out to the other links; anything else queues the initial `OwedWrite` —
+   * except rule 9's case, where the remote already equals the target and nothing is owed.
    */
   fun bindLink(
     state: SyncState,
@@ -104,7 +105,11 @@ object SyncEngine {
   ): SyncState {
     val item = state.item(itemId) ?: return state
     if (!item.kind.allows(link.tracker)) return state
-    val bound = if (remote != null) link.copy(confirmed = remote) else link
+    // Rule 7's baseline is what this tracker confirmed *before* the bind: pre-setting
+    // `confirmed = remote` would make the merge see no change and never adopt a tracker status
+    // newer than the local statusChangedAt (AC-64). [mergePull] stamps the read entry into
+    // `confirmed` on the merged link, so the baseline only lives through the merge.
+    val bound = link.copy(confirmed = item.link(link.tracker)?.confirmed)
     val withLink =
       state.withItem(
         item.copy(links = item.links.filterNot { it.tracker == link.tracker } + bound),
@@ -127,7 +132,8 @@ object SyncEngine {
     }
     val target = ProgressMapping.toRemote(link.tracker, item.kind, item.progress, link.offset)
     if (remote.status == item.status && (target == null || remote.progress == target)) {
-      return withLink // rule 9: it already confirmed exactly this
+      // Rule 9: it already confirmed exactly this; the read only updates the confirmation.
+      return withLink.withLink(itemId, link.copy(confirmed = remote))
     }
     // Rules 6 to 8: adopt what the tracker confirmed, then fan the merge out to every other link.
     val merged = mergePull(withLink, listOf(PullReading(itemId, link.tracker, remote)), now)
