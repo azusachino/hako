@@ -105,7 +105,6 @@ class AddTrackPresenterTest {
     val navigator = FakeNavigator(screen)
     presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
-      println("DBG test got loading=false state")
 
       assertTrue(state.counterparts.isEmpty())
       assertEquals("中文标题一", state.picked?.title)
@@ -332,6 +331,7 @@ class AddTrackPresenterTest {
       val item = items.single()
       assertEquals(Status.CURRENT, item.status)
       assertEquals(28, item.total)
+      assertEquals(0, item.progress)
       assertEquals(
         setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
         item.links.map { it.tracker }.toSet(),
@@ -340,19 +340,87 @@ class AddTrackPresenterTest {
     }
   }
 
-  /** AC-61: `Mark Finished` saves completed in the same one step. */
+  /**
+   * AC-61: `Mark Finished` saves completed in the same one step — at the known total (US-2's
+   * `progress = total`), with exactly the confirmed links and the one LOCAL activity row.
+   */
   @Test
   fun markFinishedSavesCompleted() = runTest {
     aniList.searchResults = mapOf(ORIGINAL to listOf(Candidate("21", "Frieren")))
+    bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 28, isbn = null))
     val screen = AddScreen(prefill = PREFILL)
     val navigator = FakeNavigator(screen)
     presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
 
+      assertEquals(28, state.total)
+      state.eventSink(AddScreen.Event.Confirm(TrackerId.ANILIST, "21"))
       state.eventSink(AddScreen.Event.MarkFinished)
 
       navigator.awaitPop()
-      assertEquals(Status.COMPLETED, repository.state().items.single().status)
+      val item = repository.state().items.single()
+      assertEquals(Status.COMPLETED, item.status)
+      assertEquals(28, item.progress)
+      assertEquals(28, item.total)
+      assertEquals(
+        listOf(TrackerId.BANGUMI to REMOTE_ID, TrackerId.ANILIST to "21"),
+        item.links.map { it.tracker to it.remoteId },
+      )
+      assertEquals(1, repository.activityLog().first().size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-61, US-2: the search result carried the total and the facts do not (anime and manga get no
+   * total from facts) — `Mark Finished` still saves `progress == total`, not 0 at a null total.
+   */
+  @Test
+  fun markFinishedSavesTheSearchResultTotalWhenTheFactsCarryNone() = runTest {
+    aniList.searchResults = mapOf(ORIGINAL to listOf(Candidate("21", "Frieren")))
+    val screen = AddScreen(prefill = PREFILL.copy(total = 12))
+    val navigator = FakeNavigator(screen)
+    presenter(screen, navigator = navigator).test {
+      val state = awaitState { !it.loading }
+
+      assertEquals(12, state.total)
+      state.eventSink(AddScreen.Event.MarkFinished)
+
+      navigator.awaitPop()
+      val item = repository.state().items.single()
+      assertEquals(Status.COMPLETED, item.status)
+      assertEquals(12, item.progress)
+      assertEquals(12, item.total)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-60: confirming a different candidate moves the selection — the row flags the UI renders its
+   * checkmark and Confirm button from follow the confirmed remote id, so the old highlight goes and
+   * only the confirmed candidate can re-emit its id.
+   */
+  @Test
+  fun confirmingADifferentCandidateMovesTheSelection() = runTest {
+    aniList.searchResults =
+      mapOf(ORIGINAL to listOf(Candidate("21", ORIGINAL), Candidate("22", "Some Other Show")))
+    val screen = AddScreen(prefill = PREFILL)
+    presenter(screen).test {
+      val state = awaitState { !it.loading }
+
+      val preSelected = state.counterparts.single()
+      assertEquals("21", preSelected.selected)
+      assertTrue(preSelected.candidates.first().selected)
+
+      state.eventSink(AddScreen.Event.Confirm(TrackerId.ANILIST, "22"))
+
+      val confirmed = awaitState {
+        it.counterparts.single().candidates.first { c -> c.remoteId == "22" }.selected
+      }
+      val row = confirmed.counterparts.single()
+      assertEquals("22", row.selected)
+      assertFalse(row.candidates.first { it.remoteId == "21" }.selected)
+      assertTrue(row.candidates.first { it.remoteId == "22" }.selected)
       cancelAndIgnoreRemainingEvents()
     }
   }

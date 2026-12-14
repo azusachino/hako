@@ -37,6 +37,8 @@ data class AddScreen(val prefill: Prefill? = null) : Screen {
     val title: String,
     val original: String? = null,
     val coverUrl: String? = null,
+    /** The total the search result carried, before the pick's facts answer. */
+    val total: Int? = null,
   )
 
   data class State(

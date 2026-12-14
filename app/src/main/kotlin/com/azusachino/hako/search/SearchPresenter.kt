@@ -155,6 +155,7 @@ class SearchPresenter(
                     title = row.pickTitle,
                     original = row.originalTitle,
                     coverUrl = row.coverUrl,
+                    total = row.total,
                   ),
               ),
             )

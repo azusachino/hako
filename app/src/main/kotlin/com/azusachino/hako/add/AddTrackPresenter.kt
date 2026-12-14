@@ -57,7 +57,8 @@ class AddTrackPresenter(
   override fun present(): AddScreen.State {
     var kind by remember { mutableStateOf(screen.prefill?.kind ?: Kind.ANIME) }
     var picked by remember { mutableStateOf<AddScreen.Row?>(null) }
-    var total by remember { mutableStateOf<Int?>(null) }
+    // US-2: the total starts at what the search result carried, before the facts answer overrides.
+    var total by remember { mutableStateOf(screen.prefill?.total) }
     var counterparts by remember { mutableStateOf(emptyList<AddScreen.Counterpart>()) }
     var loading by remember { mutableStateOf(screen.prefill != null) }
     var saving by remember { mutableStateOf(false) }
@@ -131,6 +132,7 @@ class AddTrackPresenter(
           remoteId = prefill.remoteId,
           title = prefill.title,
           alternateTitle = prefill.original,
+          total = prefill.total,
         )
       pickCandidate = candidate
       picked =
@@ -200,8 +202,19 @@ class AddTrackPresenter(
 
     val sink: (AddScreen.Event) -> Unit = sink@{ event ->
       when (event) {
-        is AddScreen.Event.Confirm -> counterparts = counterparts.map {
-            if (it.plugin == event.plugin) it.copy(selected = event.remoteId) else it
+        is AddScreen.Event.Confirm -> counterparts = counterparts.map { counterpart ->
+            if (counterpart.plugin != event.plugin) counterpart
+            else
+              counterpart.copy(
+                selected = event.remoteId,
+                // The rows carry the highlight and the visible Confirm button (AddUi reads
+                // `candidate.selected`), so they follow the confirmed id and the old
+                // pre-selection lets go of both.
+                candidates =
+                  counterpart.candidates.map {
+                    it.copy(selected = it.remoteId == event.remoteId)
+                  },
+              )
           }
         is AddScreen.Event.Skip -> counterparts = counterparts.filterNot {
             it.plugin == event.plugin
