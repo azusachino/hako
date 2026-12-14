@@ -276,8 +276,7 @@ class ActivityLogTest {
 
   /** Removing an item keeps its historical rows (rule 13). */
   @Test
-  fun removingAnItemKeepsItsHistoricalRows() = runTest {
-    val repository = newRepository(database, scheduler)
+  fun removingAnItemKeepsItsHistoricalRows() = runTest {    val repository = newRepository(database, scheduler)
     repository.addItem(
       itemId = "gone",
       title = "Gone",
@@ -294,5 +293,112 @@ class ActivityLogTest {
     assertEquals(2, rows.size)
     assertEquals(listOf("gone", "gone"), rows.map { it.itemId })
     assertTrue(rows.all { it.toModel().source == ActivitySource.LOCAL })
+  }
+
+  /**
+   * Rule 13's Undo (AC-62): after a `+1`, one call restores the item's prior status and progress,
+   * gives the link back the owed write the prior state owes (rule 2 recomputed against what the
+   * tracker last confirmed), and deletes the `+1`'s transient row — the add's older row standing
+   * untouched.
+   */
+  @Test
+  fun anUndoAfterAPlusOneRestoresThePriorStateAndDeletesOnlyItsRow() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    // The tracker is behind: the add owes it the initial write, which is the prior state the
+    // undo has to bring back — not a blank.
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry = RemoteEntry("1", Status.PLANNING, progress = 0, updatedAt = NOW),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist),
+        tokens = tokens,
+      )
+    repository.addItem(
+      itemId = "undone",
+      title = "Undone",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "1")),
+    )
+    val addRow = database.hakoDao().activityLog().single()
+    repository.increment("undone")
+    assertEquals(Status.CURRENT, repository.state().item("undone")!!.link(TrackerId.ANILIST)!!.owed!!.status)
+    assertEquals(1, repository.state().item("undone")!!.link(TrackerId.ANILIST)!!.owed!!.progress)
+
+    val restored = repository.undoLastLog("undone")
+
+    assertEquals(Status.CURRENT, restored!!.status)
+    assertEquals(0, restored.progress)
+    val owed = restored.link(TrackerId.ANILIST)!!.owed!!
+    assertEquals("the prior owed write, rule 2 recomputed", Status.CURRENT, owed.status)
+    assertEquals(0, owed.progress)
+    assertEquals("the transient row is gone, the add's older row stands", addRow.id, database.hakoDao().activityLog().single().id)
+  }
+
+  /** The Undo reaches a `Finish` too: the completion rule 5 applied comes back off the item. */
+  @Test
+  fun anUndoAfterAFinishRestoresThePriorStatus() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem("done", "Done", Kind.ANIME, Status.CURRENT, 2, emptyList())
+    repository.increment("done")
+    repository.increment("done") // reaches the known total, so rule 5 completes the item
+    val finish = database.hakoDao().activityLog().last()
+    assertEquals(Status.COMPLETED, finish.toModel().newStatus)
+
+    val restored = repository.undoLastLog("done")
+
+    assertEquals(Status.CURRENT, restored!!.status)
+    assertEquals(1, restored.progress)
+    assertEquals("the Finish's row is gone; the add's and the +1's rows stand", 2, database.hakoDao().activityLog().size)
+  }
+
+  /**
+   * The row is transient only while the item still stands where the action left it: once a pull
+   * has moved the item on, the Undo answers `null` and changes nothing — restoring the prior
+   * state would clobber the pull's rule 6 adoption.
+   */
+  @Test
+  fun anUndoLeavesTheLogAloneOnceTheItemHasMovedOn() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry = RemoteEntry("1", Status.CURRENT, progress = 0, updatedAt = NOW),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist),
+        tokens = tokens,
+      )
+    repository.addItem(
+      itemId = "moved",
+      title = "Moved",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "1")),
+    )
+    repository.increment("moved")
+    assertEquals(2, database.hakoDao().activityLog().size)
+
+    anilist.entry = RemoteEntry("1", Status.CURRENT, progress = 4, updatedAt = NOW.plusSeconds(60))
+    repository.pull(NOW.plusSeconds(120))
+    assertEquals(4, repository.state().item("moved")!!.progress)
+
+    val undone = repository.undoLastLog("moved")
+
+    assertNull(undone)
+    assertEquals("the pull's adoption stands", 4, repository.state().item("moved")!!.progress)
+    assertEquals("add, +1 and `REMOTE_PULL` rows all stand", 3, database.hakoDao().activityLog().size)
   }
 }

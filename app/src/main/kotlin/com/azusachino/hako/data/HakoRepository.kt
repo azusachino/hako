@@ -265,6 +265,61 @@ class HakoRepository(
   }
 
   /**
+   * Rule 13's Undo (AC-62): after a local `+1` / `Finish`, one call restores the item's prior
+   * status and progress, gives every link back the owed write that prior state owes — rule 2
+   * recomputed against what the tracker last confirmed, so a tracker that already agreed owes
+   * nothing again — and deletes the action's transient `activity_log` row, leaving every older
+   * row untouched. The answer is `null` and nothing changes once the item has moved on (a pull
+   * adopted a newer progress): the row is transient only while the item stands where the action
+   * left it, and restoring behind a pull would clobber rule 6. The restored owed writes drain like
+   * any log action's, so the undo reaches the tracker too.
+   */
+  suspend fun undoLastLog(itemId: String): Item? {
+    val restored =
+      database.withWriteTransaction {
+        val state = dao.readState()
+        val item = state.item(itemId) ?: return@withWriteTransaction null
+        val row = dao.latestLocalActivity(itemId) ?: return@withWriteTransaction null
+        if (row.newStatus != item.status || row.newProgress != item.progress) {
+          return@withWriteTransaction null
+        }
+        val restoredItem =
+          item.copy(
+            status = row.previousStatus,
+            progress = row.previousProgress,
+            // The model's invariants: a status change re-stamps `statusChangedAt`, every state
+            // change re-stamps `updatedAt`, on the same clock a log action would have used.
+            statusChangedAt =
+              if (row.previousStatus != item.status) clock() else item.statusChangedAt,
+            updatedAt = clock(),
+          )
+        val withOwed =
+          restoredItem.copy(
+            links =
+              restoredItem.links.map { link ->
+                val known = link.confirmed
+                val target =
+                  ProgressMapping.toRemote(link.tracker, restoredItem.kind, restoredItem.progress, link.offset)
+                val agrees =
+                  known != null &&
+                    known.status == restoredItem.status &&
+                    (target == null || known.progress == target)
+                link.copy(
+                  owed =
+                    if (agrees) null
+                    else OwedWrite(status = restoredItem.status, progress = restoredItem.progress),
+                )
+              },
+          )
+        dao.save(state.withItem(withOwed))
+        dao.deleteActivityLog(row.id)
+        withOwed
+      }
+    if (restored != null) scheduler.enqueueDrain()
+    return restored
+  }
+
+  /**
    * AC-5 to AC-8 and AC-61: one new item and the links the owner confirmed, saved through the same
    * [SyncEngine] steps a log goes through, in one step. Rule 2: each link's remote entry is read
    * first (best-effort, `null` when offline or unreadable) and [SyncEngine.bindLink] owes the
