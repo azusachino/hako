@@ -14,11 +14,16 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
 import com.azusachino.hako.core.sync.SyncDriver
+import com.azusachino.hako.plugin.TrackerPluginRegistry
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.sync.SyncScheduler
 import java.io.File
 import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The test clock's zero; no test reads the real clock. */
 val NOW: Instant = Instant.parse("2026-12-12T00:00:00Z")
@@ -129,15 +134,28 @@ fun newRepository(
   trackers: Map<TrackerId, FakeTracker> = emptyMap(),
   tokens: TokenStore = TokenStore(File("/nonexistent-hako-tokens")),
   now: Instant = NOW,
+  store: SettingsStore = FakeSettingsStore(),
 ): HakoRepository =
   HakoRepository(
     database = database,
     driver = SyncDriver(trackers),
     tokenStore = tokens,
     scheduler = scheduler,
+    plugins = TrackerPluginRegistry(store),
     trackers = trackers,
     clock = { now },
   )
+
+/** An in-memory [SettingsStore], so a test can pause a plugin mid-test (AC-72). */
+class FakeSettingsStore(initial: Settings = Settings()) : SettingsStore {
+  val state = MutableStateFlow(initial)
+
+  override val settings: Flow<Settings> = state
+
+  override suspend fun update(transform: (Settings) -> Settings) {
+    state.value = transform(state.value)
+  }
+}
 
 /** A failure that the driver retries, used by rule 10's tests. */
 val TRANSIENT: TrackerFailure = TrackerFailure.Transient

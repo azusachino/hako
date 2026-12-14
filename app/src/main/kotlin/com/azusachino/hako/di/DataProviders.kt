@@ -157,7 +157,16 @@ object DataProviders {
     tokenStore: TokenStore,
     scheduler: SyncScheduler,
     trackers: Map<TrackerId, Tracker>,
-  ): HakoRepository = HakoRepository(database, driver, tokenStore, scheduler, trackers)
+    registry: TrackerPluginRegistry,
+  ): HakoRepository =
+    HakoRepository(
+      database = database,
+      driver = driver,
+      tokenStore = tokenStore,
+      scheduler = scheduler,
+      plugins = registry,
+      trackers = trackers,
+    )
 
   /**
    * AC-5 to AC-8: the add journey's searches and its one write, on the same tokens and repository
