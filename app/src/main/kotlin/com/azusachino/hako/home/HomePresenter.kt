@@ -7,24 +7,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import com.azusachino.hako.accounts.AccountsScreen
-import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.core.model.Item
-import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.progressLabel
-import com.azusachino.hako.inbox.InboxScreen
 import com.azusachino.hako.item.ItemScreen
-import com.azusachino.hako.settings.LibraryTab
-import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsStore
-import com.azusachino.hako.settings.SortOrder
+import com.azusachino.hako.shell.CollectionScreen
 import com.azusachino.hako.sync.SyncScheduler
+import com.azusachino.hako.triage.TriageSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -37,14 +32,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * AC-29 and AC-30's grid, read through AC-47's display options. Every card comes from
- * [HakoRepository.library], which the engine writes locally before any network call (rule 1), so +1
- * shows at once and owes its write afterwards. The status tab and the kind filter are the screen's
- * own view state, kept through a rotation by [rememberSaveable]; they are not stored and the engine
- * never reads them. AC-47: the opening tab, the sort order, the grid size and the progress badges
- * are the owner's settings, so they are read from [SettingsStore] — a change reaches the grid while
- * it is open, and a cold start opens on what was stored. The [Navigator] is Circuit's and arrives
- * as an assisted parameter. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
+ * AC-62's active desk, read through [HakoRepository.library] — rule 1's list, so `+1`, the keypad's
+ * page and `Finish` land before any network call and owe their writes afterwards. The cards are the
+ * `CURRENT` items only, newest edit first by [Item.updatedAt]; a completion moves off the desk. The
+ * snackbar's `Undo` goes through [HakoRepository.undoLastLog], which restores the item, its owed
+ * writes and deletes the action's transient `activity_log` row (rule 13). AC-69's triage banner and
+ * the [TriageSheetPresenter] behind its `Review` ride on the same state. AC-14 and AC-48: one pull
+ * on app open, unless *sync on app open* is off — the answer read from the store, not from the
+ * composition's copy. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
  */
 @AssistedInject
 class HomePresenter(
@@ -62,20 +57,16 @@ class HomePresenter(
   @Composable
   override fun present(): HomeScreen.State {
     val library by repository.library().collectAsState(Library())
+    // AC-69: the DAO's inbox query already leaves the ignored entries out, so the count is the
+    // open one — the banner's own number.
     val inbox by repository.inbox().collectAsState(emptyList())
-    val settings by store.settings.collectAsState(Settings())
+    val triage = remember(repository) { TriageSheetPresenter(repository) }.present()
     var refreshing by remember { mutableStateOf(false) }
-    // AC-30: the filter the grid opens with, which a rotation keeps.
-    var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
-    // AC-47: the tab the owner tapped, if any, so the stored tab is what an untouched grid opens on
-    // and a tap still wins for the rest of this visit.
-    var chosenTab by rememberSaveable { mutableStateOf<Status?>(null) }
-    val status = chosenTab ?: settings.libraryTab.status()
     val scope = rememberCoroutineScope()
 
-    // AC-14 and AC-48: one pull when the app opens on this screen, before the owner asks for
-    // anything — unless the owner turned *sync on app open* off. The answer comes from the store
-    // rather than from the composition's copy of it, so it is the stored one.
+    // AC-14 and AC-48: the pull before the owner asks for anything — unless the owner turned
+    // *sync on app open* off. The answer comes from the store rather than from the composition's
+    // copy of it, so it is the stored one.
     LaunchedEffect(Unit) {
       if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
     }
@@ -90,24 +81,27 @@ class HomePresenter(
     }
 
     return HomeScreen.State(
-      status = status,
-      kind = kind,
-      gridSize = settings.gridSize,
-      progressBadges = settings.progressBadges,
-      counts = library.counts(kind),
-      cards = library.cards(status, kind, settings.sortOrder),
-      emptyLibrary = library.items.isEmpty(),
-      refreshing = refreshing,
+      cards = library.desk(),
       inboxCount = inbox.size,
+      triage = triage,
+      refreshing = refreshing,
       eventSink = { event ->
         when (event) {
-          is HomeScreen.Event.SelectStatus -> chosenTab = event.status
-          is HomeScreen.Event.SelectKind -> kind = event.kind
           is HomeScreen.Event.Increment -> scope.launch { repository.increment(event.itemId) }
+          is HomeScreen.Event.SetPage ->
+            scope.launch { repository.log(event.itemId, progress = event.page) }
+          is HomeScreen.Event.Finish ->
+            // US-1: `Finish` is COMPLETED at the known total — at the progress read, when the
+            // total is unknown. One log action, so one owed write per link and one activity row.
+            library.item(event.itemId)?.let { item ->
+              scope.launch {
+                repository.log(event.itemId, progress = item.total, status = Status.COMPLETED)
+              }
+            }
+          is HomeScreen.Event.Undo -> scope.launch { repository.undoLastLog(event.itemId) }
           is HomeScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
-          HomeScreen.Event.OpenAccounts -> navigator.goTo(AccountsScreen)
-          HomeScreen.Event.OpenAdd -> navigator.goTo(AddScreen())
-          HomeScreen.Event.OpenInbox -> navigator.goTo(InboxScreen)
+          HomeScreen.Event.OpenSearch -> navigator.goTo(SearchScreen)
+          HomeScreen.Event.OpenCollection -> navigator.goTo(CollectionScreen)
           HomeScreen.Event.Refresh -> {
             refreshing = true
             scheduler.enqueuePullNow()
@@ -123,63 +117,27 @@ class HomePresenter(
 }
 
 /**
- * AC-30: the tab counts. Each is the number of items that tab would show under [kind], so a count
- * is never a promise the grid does not keep once the tab is tapped.
+ * AC-62: the desk's cards — the `CURRENT` items only, ordered by `updatedAt` descending, the way
+ * AC-58 stamps every edit; a tie falls back to the title, so the desk never reorders itself between
+ * two reads of the same library.
  */
-private fun Library.counts(kind: Kind?): Map<Status, Int> =
-  Status.entries.associateWith { status -> items.count { it.status == status && it.holds(kind) } }
-
-/**
- * AC-29: the selected tab's cards, narrowed by the kind filter, read through the [Library], and
- * ordered by AC-47's sort order.
- */
-private fun Library.cards(
-  status: Status,
-  kind: Kind?,
-  order: SortOrder,
-): List<HomeScreen.Card> =
+private fun Library.desk(): List<HomeScreen.Card> =
   items
-    .filter { it.status == status && it.holds(kind) }
-    .sortedWith(order.order(this))
+    .filter { it.status == Status.CURRENT }
+    .sortedWith(compareByDescending<Item> { it.updatedAt }.thenBy { title(it.id).lowercase() })
     .map { item ->
       HomeScreen.Card(
         id = item.id,
         title = title(item.id),
-        // AC-29: the cover comes from the read model, so every screen shows the same one.
-        coverUrl = cover(item.id),
+        // AC-58: the cover the app owns, not one a link confirmed.
+        coverUrl = item.coverUrl,
         kind = item.kind,
         progress = item.progress,
+        total = item.total,
         progressLabel = item.progressLabel(),
         needsAttention = trackers(item).any { it.state.warns },
       )
     }
-
-/**
- * AC-47's three orders. *Title* reads A to Z; *Last updated* puts the most recent change first,
- * which is the one [Item.statusChangedAt] records; *Progress* puts the furthest along first. A tie
- * falls back to the title, so the grid never reorders itself between two reads of the same library.
- */
-private fun SortOrder.order(library: Library): Comparator<Item> {
-  val byTitle = compareBy<Item> { library.title(it.id).lowercase() }
-  return when (this) {
-    SortOrder.TITLE -> byTitle
-    SortOrder.LAST_UPDATED -> compareByDescending<Item> { it.statusChangedAt }.then(byTitle)
-    SortOrder.PROGRESS -> compareByDescending<Item> { it.progress }.then(byTitle)
-  }
-}
-
-/** AC-47: the stored opening tab as the grid's own status, one to one. */
-private fun LibraryTab.status(): Status =
-  when (this) {
-    LibraryTab.CURRENT -> Status.CURRENT
-    LibraryTab.PLANNING -> Status.PLANNING
-    LibraryTab.COMPLETED -> Status.COMPLETED
-    LibraryTab.PAUSED -> Status.PAUSED
-    LibraryTab.DROPPED -> Status.DROPPED
-  }
-
-/** AC-30: a null filter is *All*; anything else narrows the tab to that kind. */
-private fun Item.holds(kind: Kind?): Boolean = kind == null || this.kind == kind
 
 /** AC-12 and AC-37: a link owes a write or its last write failed, so the card shows the dot. */
 private val LinkSync.warns: Boolean

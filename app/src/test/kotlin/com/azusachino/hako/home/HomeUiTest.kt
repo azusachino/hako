@@ -1,21 +1,17 @@
 package com.azusachino.hako.home
 
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
-import com.azusachino.hako.settings.GridSize
-import com.azusachino.hako.ui.CoverImagePlaceholderTag
-import com.azusachino.hako.ui.CoverImageTag
+import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.triage.TriageSheet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,134 +20,177 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * AC-29 and AC-30 from the screen's side: the grid draws a card's title and progress, the tabs say
- * what they hold, a tap opens the item and a long press logs one more — the card's only control, so
- * no +1 button is left to press. AC-47 adds the four display options' effect on what is drawn, and
- * AC-51 the import control the grid and its empty state no longer carry. The screen is driven from
- * a state the tests build, the way the presenter hands it one. Source:
+ * AC-62 and AC-69 from the screen's side: a card's `+1` and `Finish` send their log events and
+ * answer a snackbar whose `Undo` sends the undo; the progress label opens the keypad sheet whose
+ * `Set` sends the page; the triage banner shows only while the open inbox count is above zero and
+ * its `Review` opens `TriageSheet` with the three answers; and the empty desk offers Search and
+ * Collection with no import control (AC-51). The screen is driven from a state the tests build, the
+ * way the presenter hands it one. Source:
  * <https://developer.android.com/develop/ui/compose/testing>.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomeUiTest {
   @get:Rule val compose = createComposeRule()
 
-  /** AC-29: the card's title sits over the cover, its progress is the badge, and no +1 exists. */
+  /** AC-62: the card's title, its progress, and the two log pills. */
   @Test
-  fun aCardShowsItsTitleAndProgressAndNoIncrementButton() {
-    show(state(cards = listOf(card("a1", "First Title", progressLabel = "12 / 24"))))
+  fun aCardShowsItsTitleProgressAndControls() {
+    show(state(cards = listOf(card("a1", "First Title", progress = 12, total = 24))))
 
     compose.onNodeWithText("First Title").assertIsDisplayed()
     compose.onNodeWithText("12 / 24").assertIsDisplayed()
-    assertTrue(compose.onAllNodesWithText("+1").fetchSemanticsNodes().isEmpty())
+    compose.onNodeWithText("+1").assertIsDisplayed()
+    compose.onNodeWithText("Finish").assertIsDisplayed()
   }
 
-  /** AC-29: a card the trackers sent no cover for draws its letter, not a hole. */
+  /** AC-9: `+1` logs one more and the snackbar names it, with `Undo` behind it. */
   @Test
-  fun aCardWithNoCoverDrawsItsPlaceholder() {
-    show(state(cards = listOf(card("a1", "First Title"))))
-
-    compose.onNodeWithTag(CoverImagePlaceholderTag, useUnmergedTree = true).assertIsDisplayed()
-  }
-
-  /** AC-30: the tabs count what they hold under the kind filter, in the owner's order. */
-  @Test
-  fun theTabsShowTheirCounts() {
+  fun tappingPlusOneLogsAndOffersUndo() {
+    val events = mutableListOf<HomeScreen.Event>()
     show(
       state(
-        cards = listOf(card("a1", "First Title")),
-        counts = mapOf(Status.CURRENT to 1, Status.PLANNING to 4, Status.COMPLETED to 2),
+        cards = listOf(card("a1", "First Title", progress = 12, total = 24)),
+        onEvent = events::add,
       ),
     )
 
-    compose.onNodeWithText("Current 1").assertIsDisplayed()
-    compose.onNodeWithText("Planning 4").assertExists()
-    compose.onNodeWithText("Completed 2").assertExists()
-    compose.onNodeWithText("Paused 0").assertExists()
-    compose.onNodeWithText("Dropped 0").assertExists()
-  }
-
-  /** AC-30: the kind chips are here, with All selected while no kind is chosen. */
-  @Test
-  fun theKindChipsAreOnTheScreen() {
-    show(state(cards = listOf(card("a1", "First Title"))))
-
-    compose.onNodeWithText("All").assertIsDisplayed()
-    compose.onNodeWithText("Anime").assertIsDisplayed()
-    compose.onNodeWithText("Manga").assertIsDisplayed()
-    compose.onNodeWithText("Book").assertIsDisplayed()
-  }
-
-  /** AC-29: a tap opens the item, through the one event the card sends for it. */
-  @Test
-  fun tappingACardOpensTheItem() {
-    val events = mutableListOf<HomeScreen.Event>()
-    show(state(cards = listOf(card("a1", "First Title")), onEvent = events::add))
-
-    compose.onNodeWithText("First Title").performClick()
-
-    assertEquals(listOf(HomeScreen.Event.OpenItem("a1")), events)
-  }
-
-  /** AC-9: a long press logs one more, which is the card's own +1. */
-  @Test
-  fun holdingACardLogsOneMore() {
-    val events = mutableListOf<HomeScreen.Event>()
-    show(state(cards = listOf(card("a1", "First Title")), onEvent = events::add))
-
-    compose.onNodeWithTag(CoverImageTag).performTouchInput { longClick() }
+    compose.onNodeWithText("+1").performClick()
 
     assertEquals(listOf(HomeScreen.Event.Increment("a1")), events)
+    compose.onNodeWithText("Logged Episode 13").assertIsDisplayed()
+    compose.onNodeWithText("Undo").assertIsDisplayed()
+
+    compose.onNodeWithText("Undo").performClick()
+
+    assertEquals(
+      listOf(HomeScreen.Event.Increment("a1"), HomeScreen.Event.Undo("a1")),
+      events,
+    )
   }
 
-  /** AC-30: an empty tab says so, and an empty library still offers the way to add a title. */
+  /** AC-62: `Finish` logs the completion and the snackbar's `Undo` un-completes it. */
   @Test
-  fun anEmptyLibraryOffersAdd() {
-    show(state(cards = emptyList(), emptyLibrary = true))
-
-    compose.onNodeWithText("Nothing in Current").assertIsDisplayed()
-    compose.onNodeWithText("Add a title").assertIsDisplayed()
-  }
-
-  /** AC-51: the empty state names where a collection is imported, and carries no import control. */
-  @Test
-  fun anEmptyLibraryPointsToSettingsAndOffersNoImport() {
-    show(state(cards = emptyList(), emptyLibrary = true))
-
-    compose.onNodeWithText("Settings → Trackers", substring = true).assertIsDisplayed()
-    assertTrue(compose.onAllNodesWithText("Import from Bangumi").fetchSemanticsNodes().isEmpty())
-  }
-
-  /** AC-51: the app bar carries no import action either. */
-  @Test
-  fun theAppBarHasNoImportAction() {
-    show(state(cards = listOf(card("a1", "First Title"))))
-
-    assertTrue(compose.onAllNodesWithText("Import").fetchSemanticsNodes().isEmpty())
-  }
-
-  /** AC-47: with progress badges off, a card draws its cover and title and no badge. */
-  @Test
-  fun progressBadgesOffDrawsNoBadge() {
+  fun finishingShowsItsSnackbarWithUndo() {
+    val events = mutableListOf<HomeScreen.Event>()
     show(
       state(
-        cards = listOf(card("a1", "First Title", progressLabel = "12 / 24")),
-        progressBadges = false,
+        cards = listOf(card("a1", "First Title", progress = 12, total = 24)),
+        onEvent = events::add,
       ),
     )
 
-    compose.onNodeWithText("First Title").assertIsDisplayed()
-    compose.onAllNodesWithText("12 / 24").assertCountEquals(0)
+    compose.onNodeWithText("Finish").performClick()
+
+    assertEquals(listOf(HomeScreen.Event.Finish("a1")), events)
+    compose.onNodeWithText("Finished First Title").assertIsDisplayed()
+
+    compose.onNodeWithText("Undo").performClick()
+
+    assertEquals(
+      listOf(HomeScreen.Event.Finish("a1"), HomeScreen.Event.Undo("a1")),
+      events,
+    )
+  }
+
+  /** AC-62: the progress label opens the keypad sheet, and `Set` logs the exact page. */
+  @Test
+  fun theKeypadSetsAnExactPage() {
+    val events = mutableListOf<HomeScreen.Event>()
+    show(
+      state(
+        cards = listOf(card("a1", "First Title", progress = 12, total = 24)),
+        onEvent = events::add,
+      ),
+    )
+
+    compose.onNodeWithTag("home.progress").performClick()
+
+    compose.onNodeWithText("Set Episode").assertIsDisplayed()
+
+    compose.onNodeWithText("4").performClick()
+    compose.onNodeWithText("2").performClick()
+
+    compose.onNodeWithText("42").assertIsDisplayed()
+    compose.onNodeWithText("Set").performClick()
+
+    assertEquals(listOf(HomeScreen.Event.SetPage("a1", 42)), events)
   }
 
   /**
-   * AC-47: each grid size is one minimum cell width — compact 96.dp, comfortable 108.dp, large
-   * 136.dp — which [androidx.compose.foundation.lazy.grid.GridCells.Adaptive] turns into columns.
+   * AC-69: with zero open entries, the desk renders no banner node at all — and, checked at one
+   * open count, the banner and the sheet it opens in `theBannerOpensTheTriageSheet` below.
    */
   @Test
-  fun eachGridSizeIsOneMinimumCellWidth() {
-    assertEquals(96.dp, GridSize.COMPACT.minCellWidth())
-    assertEquals(108.dp, GridSize.COMFORTABLE.minCellWidth())
-    assertEquals(136.dp, GridSize.LARGE.minCellWidth())
+  fun noOpenEntriesRendersNoBanner() {
+    show(state(cards = listOf(card("a1", "First Title")), inboxCount = 0))
+
+    compose.onNodeWithTag("home.triageBanner").assertDoesNotExist()
+    compose.onNodeWithText("Review").assertDoesNotExist()
+  }
+
+  /**
+   * AC-69: at an open count above zero the banner shows, and its `Review` opens `TriageSheet` with
+   * the entry's names and its three answers; `Ignore` answers through the sheet's events.
+   */
+  @Test
+  fun theBannerOpensTheTriageSheet() {
+    val triageEvents = mutableListOf<TriageSheet.Event>()
+    show(
+      state(
+        cards = listOf(card("a1", "First Title")),
+        inboxCount = 1,
+        triage = triage(listOf("a1" to "Alpha"), onEvent = triageEvents::add),
+      ),
+    )
+
+    compose.onNodeWithTag("home.triageBanner").assertIsDisplayed()
+    compose.onNodeWithText("1 remote entry needs review").assertIsDisplayed()
+
+    compose.onNodeWithText("Review").performClick()
+
+    compose.onNodeWithText("Triage").assertIsDisplayed()
+    compose.onNodeWithText("Stray Entry").assertIsDisplayed()
+    compose.onNodeWithText("Link to…").assertIsDisplayed()
+    compose.onNodeWithText("Add to Collection").assertIsDisplayed()
+    compose.onNodeWithText("Ignore").assertIsDisplayed()
+
+    compose.onNodeWithText("Ignore").performClick()
+
+    assertEquals(
+      listOf(TriageSheet.Event.Ignore(TrackerId.ANILIST, "2002")),
+      triageEvents,
+    )
+  }
+
+  /** AC-69: `Link to…` with one candidate binds that one, chosen by the sheet's own tap. */
+  @Test
+  fun linkingWithOneTargetBindsItDirectly() {
+    val triageEvents = mutableListOf<TriageSheet.Event>()
+    show(
+      state(
+        cards = listOf(card("a1", "First Title")),
+        inboxCount = 1,
+        triage = triage(listOf("a1" to "Alpha"), onEvent = triageEvents::add),
+      ),
+    )
+
+    compose.onNodeWithText("Review").performClick()
+    compose.onNodeWithText("Link to…").performClick()
+
+    assertEquals(
+      listOf(TriageSheet.Event.Link(TrackerId.ANILIST, "2002", "a1")),
+      triageEvents,
+    )
+  }
+
+  /** US-1 and AC-51: the empty desk offers both ways onward and carries no import control. */
+  @Test
+  fun theEmptyDeskOffersSearchAndCollectionAndNoImport() {
+    show(state(cards = emptyList(), emptyLibrary = true))
+
+    compose.onNodeWithText("Search to Add").assertIsDisplayed()
+    compose.onNodeWithText("Browse Collection").assertIsDisplayed()
+    assertTrue(compose.onAllNodesWithText("Import").fetchSemanticsNodes().isEmpty())
   }
 
   private fun show(state: HomeScreen.State) {
@@ -162,7 +201,7 @@ class HomeUiTest {
     id: String,
     title: String,
     progress: Int = 0,
-    progressLabel: String = "0",
+    total: Int? = null,
   ): HomeScreen.Card =
     HomeScreen.Card(
       id = id,
@@ -170,30 +209,49 @@ class HomeUiTest {
       coverUrl = null,
       kind = Kind.ANIME,
       progress = progress,
-      progressLabel = progressLabel,
+      total = total,
+      progressLabel = if (total == null) "$progress" else "$progress / $total",
       needsAttention = false,
+    )
+
+  /** One open entry, the way the triage presenter reads it off the repository. */
+  private fun triage(
+    targets: List<Pair<String, String>>,
+    onEvent: (TriageSheet.Event) -> Unit,
+  ): TriageSheet.State =
+    TriageSheet.State(
+      entries =
+        listOf(
+          TriageSheet.Entry(
+            tracker = TrackerId.ANILIST,
+            remoteId = "2002",
+            title = "Stray Entry",
+            coverUrl = null,
+            titles = Titles(),
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            targets =
+              targets.mapIndexed { index, (itemId, title) ->
+                TriageSheet.Target(itemId, title, suggested = index == 0)
+              },
+          ),
+        ),
+      eventSink = onEvent,
     )
 
   private fun state(
     cards: List<HomeScreen.Card>,
-    status: Status = Status.CURRENT,
-    kind: Kind? = null,
-    counts: Map<Status, Int> = emptyMap(),
+    inboxCount: Int = 0,
+    triage: TriageSheet.State? = null,
     emptyLibrary: Boolean = false,
-    gridSize: GridSize = GridSize.COMFORTABLE,
-    progressBadges: Boolean = true,
     onEvent: (HomeScreen.Event) -> Unit = {},
   ): HomeScreen.State =
     HomeScreen.State(
-      status = status,
-      kind = kind,
-      gridSize = gridSize,
-      progressBadges = progressBadges,
-      counts = Status.entries.associateWith { counts[it] ?: 0 },
       cards = cards,
-      emptyLibrary = emptyLibrary,
+      inboxCount = inboxCount,
+      triage = triage,
       refreshing = false,
-      inboxCount = 0,
       eventSink = onEvent,
     )
 }

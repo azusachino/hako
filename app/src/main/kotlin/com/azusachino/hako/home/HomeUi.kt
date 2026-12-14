@@ -1,69 +1,58 @@
 package com.azusachino.hako.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import com.azusachino.hako.R
-import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
-import com.azusachino.hako.core.model.Status
-import com.azusachino.hako.settings.GridSize
-import com.azusachino.hako.ui.CoverImagePlaceholderTag
-import com.azusachino.hako.ui.CoverImageTag
+import com.azusachino.hako.triage.TriageSheet
+import com.azusachino.hako.ui.CoverImage
+import com.azusachino.hako.ui.components.TonalCard
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -71,268 +60,375 @@ import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.launch
 
 /**
- * AC-29 and AC-30's Library: the app bar's Add, the status tabs with their counts, the kind chips,
- * and the items as a cover grid. A cover opens the item; a long press logs one more and says which
- * one it logged, so the grid needs no other control. AC-38's pull-to-refresh is the grid's own
- * gesture, over the same one-shot pull the app start asks for (AC-14). AC-51: the grid carries no
- * import control — a collection is brought in from Settings → Trackers, which the empty state
- * names. AC-47: the grid's density and the progress badge are the owner's settings, read off the
- * state.
- *
- * The app bar is drawn here rather than through `HakoScreenScaffold` because this screen's bar
- * carries an action, which that scaffold has no parameter for; the insets are handled the same way
- * — the bar pads for the status bar, the shell pads for the navigation bar, and the scaffold adds
- * neither twice (AC-35).
+ * AC-62's desk: the shell's flat top bar titles the tab, and between banner and cards this screen
+ * draws the logging itself — one tonal card per `CURRENT` item with its cover, its `+1` and
+ * `Finish` pills, the tappable progress label that opens the keypad sheet, and the snackbar whose
+ * `Undo` unlogs (rule 13). AC-69's triage banner sits atop the list only while pulled entries wait,
+ * and its `Review` opens the [TriageSheet] over the desk. AC-38's pull-to-refresh wraps it all,
+ * over the same one-shot pull the app start asks for (AC-14).
  */
 @CircuitInject(HomeScreen::class, AppScope::class)
 @Inject
 class HomeUi : Ui<HomeScreen.State> {
-  @OptIn(ExperimentalMaterial3Api::class)
   @Composable
   override fun Content(state: HomeScreen.State, modifier: Modifier) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
+    // The keypad sheet and the triage sheet are this visit's view state: which card is being
+    // edited, the digits typed so far, whether the triage sheet is up.
+    var keypadFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var keypadEntry by rememberSaveable { mutableStateOf("") }
+    var triageOpen by rememberSaveable { mutableStateOf(false) }
+
+    // Every entry answered closes the sheet; the banner goes with the next read of the inbox.
+    LaunchedEffect(state.triage?.entries?.isEmpty()) {
+      if (triageOpen && state.triage?.entries?.isEmpty() != false) triageOpen = false
+    }
 
     Scaffold(
       modifier = modifier.fillMaxSize(),
       contentWindowInsets = WindowInsets(0, 0, 0, 0),
-      topBar = { LibraryBar(state) },
       snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
-      PullToRefreshBox(
-        isRefreshing = state.refreshing,
-        onRefresh = { state.eventSink(HomeScreen.Event.Refresh) },
-        modifier = Modifier.fillMaxSize().padding(innerPadding),
-      ) {
-        LazyVerticalGrid(
-          columns = GridCells.Adaptive(minSize = state.gridSize.minCellWidth()),
-          modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(GRID_PADDING),
-          verticalArrangement = Arrangement.spacedBy(CARD_SPACING),
-          horizontalArrangement = Arrangement.spacedBy(CARD_SPACING),
-        ) {
-          if (state.cards.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { EmptyTab(state) }
-          } else {
-            items(state.cards, key = { it.id }) { card ->
-              CoverCard(
-                card = card,
-                showProgress = state.progressBadges,
-                onOpen = { state.eventSink(HomeScreen.Event.OpenItem(card.id)) },
-                onIncrement = {
-                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                  state.eventSink(HomeScreen.Event.Increment(card.id))
-                  val logged = "${card.kind.unit()} ${card.progress + 1}"
-                  scope.launch {
-                    snackbar.currentSnackbarData?.dismiss()
-                    snackbar.showSnackbar(logged)
-                  }
+      Box(Modifier.fillMaxSize().padding(innerPadding)) {
+        Column(Modifier.fillMaxSize()) {
+          if (state.inboxCount > 0) {
+            TriageBanner(state.inboxCount, onReview = { triageOpen = true })
+          }
+          PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = { state.eventSink(HomeScreen.Event.Refresh) },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+          ) {
+            if (state.cards.isEmpty()) {
+              EmptyDesk(state)
+            } else {
+              DeskList(
+                state,
+                snackbar,
+                scope,
+                onKeypad = { id ->
+                  keypadFor = id
+                  keypadEntry = ""
                 },
               )
             }
           }
         }
+        if (triageOpen) {
+          state.triage?.let { sheet ->
+            TriageSheet(sheet, onDismiss = { triageOpen = false })
+          }
+        }
+        state.cards
+          .firstOrNull { it.id == keypadFor }
+          ?.let { card ->
+            KeypadSheet(
+              card = card,
+              entry = keypadEntry,
+              onDigit = { if (keypadEntry.length < 6) keypadEntry += it },
+              onBackspace = { keypadEntry = keypadEntry.dropLast(1) },
+              onSet = {
+                keypadFor = null
+                keypadEntry
+                  .toIntOrNull()
+                  ?.takeIf { it > 0 }
+                  ?.let { page ->
+                    state.eventSink(HomeScreen.Event.SetPage(card.id, page))
+                    showUndoable(snackbar, scope, "Logged ${card.kind.unit()} $page", card) {
+                      state.eventSink
+                    }
+                  }
+              },
+              onDismiss = { keypadFor = null },
+            )
+          }
       }
     }
   }
 }
 
-/** AC-29 and AC-30: the title, the way into the app's own add, then the tabs and chips. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** US-1: the cards themselves, one tonal row per `CURRENT` item, newest edit first. */
 @Composable
-private fun LibraryBar(state: HomeScreen.State) {
-  Column {
-    TopAppBar(
-      title = { Text("Library") },
-      actions = {
-        IconButton(onClick = { state.eventSink(HomeScreen.Event.OpenAdd) }) {
-          Icon(painterResource(R.drawable.ic_nav_add), contentDescription = "Add")
-        }
-      },
-    )
-    // AC-30: the five statuses in the order the owner reads them, each with what it holds now.
-    PrimaryScrollableTabRow(
-      selectedTabIndex = TABS.indexOf(state.status).coerceAtLeast(0),
-      edgePadding = 16.dp,
+private fun DeskList(
+  state: HomeScreen.State,
+  snackbar: SnackbarHostState,
+  scope: kotlinx.coroutines.CoroutineScope,
+  onKeypad: (String) -> Unit,
+) {
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    items(state.cards, key = { it.id }) { card ->
+      DeskCard(
+        card = card,
+        onOpen = { state.eventSink(HomeScreen.Event.OpenItem(card.id)) },
+        onIncrement = {
+          state.eventSink(HomeScreen.Event.Increment(card.id))
+          showUndoable(
+            snackbar,
+            scope,
+            "Logged ${card.kind.unit()} ${card.progress + 1}",
+            card,
+          ) {
+            state.eventSink
+          }
+        },
+        onKeypad = { onKeypad(card.id) },
+        onFinish = {
+          state.eventSink(HomeScreen.Event.Finish(card.id))
+          showUndoable(snackbar, scope, "Finished ${card.title}", card) { state.eventSink }
+        },
+      )
+    }
+  }
+}
+
+/** AC-62: one Kazumi tonal card — cover, title, unit line, thin progress bar, the two pills. */
+@Composable
+private fun DeskCard(
+  card: HomeScreen.Card,
+  onOpen: () -> Unit,
+  onIncrement: () -> Unit,
+  onKeypad: () -> Unit,
+  onFinish: () -> Unit,
+) {
+  TonalCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+    Row(
+      modifier = Modifier.padding(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      TABS.forEach { status ->
-        Tab(
-          selected = status == state.status,
-          onClick = { state.eventSink(HomeScreen.Event.SelectStatus(status)) },
-          text = { Text("${status.label()} ${state.counts[status] ?: 0}") },
+      CoverImage(card.coverUrl, card.title, modifier = Modifier.size(80.dp, 120.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            card.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.W700,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (card.needsAttention) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+              modifier =
+                Modifier.size(8.dp)
+                  .background(MaterialTheme.colorScheme.error, CircleShape)
+                  .testTag(AttentionDotTag)
+                  .semantics { contentDescription = "waiting to sync" },
+            )
+          }
+        }
+        Text(
+          card.kind.unit(),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        card.total?.let { total ->
+          LinearProgressIndicator(
+            progress = { (card.progress.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(4.dp),
+          )
+        }
+        Row(
+          modifier = Modifier.padding(top = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          // AC-62: the progress label is the keypad sheet's own door — an exact page, not +1.
+          Text(
+            card.progressLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.clickable(onClick = onKeypad).testTag("home.progress"),
+          )
+          Spacer(Modifier.weight(1f))
+          TonalPill("+1", onClick = onIncrement)
+          TonalPill("Finish", onClick = onFinish, filled = true)
+        }
+      }
+    }
+  }
+}
+
+/** US-1's `40dp` tonal action pill; `Finish` is the filled one of the two. */
+@Composable
+private fun TonalPill(text: String, onClick: () -> Unit, filled: Boolean = false) {
+  val (container, content) =
+    if (filled) {
+      MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+    } else {
+      MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+    }
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(20.dp),
+    color = container,
+    contentColor = content,
+  ) {
+    Box(Modifier.height(40.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+      Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+  }
+}
+
+/** AC-69: the banner, only while the open inbox count is above zero — `Review` opens the sheet. */
+@Composable
+private fun TriageBanner(count: Int, onReview: () -> Unit) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier = Modifier.fillMaxWidth().testTag("home.triageBanner"),
+  ) {
+    Row(
+      modifier = Modifier.padding(start = 16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        "$count remote ${if (count == 1) "entry needs" else "entries need"} review",
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+      )
+      TextButton(onClick = onReview) { Text("Review") }
+    }
+  }
+}
+
+/**
+ * US-1: an empty desk still says where to go — *Search to Add* and *Browse Collection* — and, with
+ * the whole app, carries no import control: a collection is brought in from Settings → Trackers.
+ */
+@Composable
+private fun EmptyDesk(state: HomeScreen.State) {
+  Column(
+    modifier = Modifier.fillMaxSize().padding(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+  ) {
+    Text("Nothing in progress", style = MaterialTheme.typography.bodyLarge)
+    Text(
+      "Titles you are reading or watching sit here",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Button(
+      onClick = { state.eventSink(HomeScreen.Event.OpenSearch) },
+    ) {
+      Text("Search to Add")
+    }
+    OutlinedButton(
+      onClick = { state.eventSink(HomeScreen.Event.OpenCollection) },
+    ) {
+      Text("Browse Collection")
+    }
+  }
+}
+
+/**
+ * AC-62's keypad sheet: the same scrim-and-surface modal the [TriageSheet] draws, with a compact
+ * numeric pad — digits, backspace, `Set` — for an exact page (or episode, or chapter) on the card
+ * whose progress label opened it.
+ */
+@Composable
+private fun KeypadSheet(
+  card: HomeScreen.Card,
+  entry: String,
+  onDigit: (String) -> Unit,
+  onBackspace: () -> Unit,
+  onSet: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  SheetSurface(onDismiss = onDismiss) {
+    Text(
+      "Set ${card.kind.unit()}",
+      style = MaterialTheme.typography.headlineSmall,
+      fontWeight = FontWeight.W700,
+    )
+    Text(
+      "${card.title} — ${card.progressLabel}",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Box(
+      modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).height(48.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        entry.ifEmpty { "·" },
+        style = MaterialTheme.typography.displaySmall,
+      )
+    }
+    for (row in listOf("123", "456", "789")) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        for (digit in row) {
+          TextButton(onClick = { onDigit(digit.toString()) }, modifier = Modifier.weight(1f)) {
+            Text(digit.toString(), style = MaterialTheme.typography.headlineSmall)
+          }
+        }
       }
     }
     Row(
-      modifier =
-        Modifier.fillMaxWidth()
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 16.dp, vertical = 8.dp),
+      modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      FilterChip(
-        selected = state.kind == null,
-        onClick = { state.eventSink(HomeScreen.Event.SelectKind(null)) },
-        label = { Text("All") },
-      )
-      Kind.entries.forEach { kind ->
-        FilterChip(
-          selected = state.kind == kind,
-          onClick = { state.eventSink(HomeScreen.Event.SelectKind(kind)) },
-          label = { Text(kind.label()) },
-        )
+      TextButton(onClick = onBackspace, modifier = Modifier.weight(1f)) { Text("⌫") }
+      TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
+      TextButton(onClick = onSet, enabled = entry.isNotEmpty(), modifier = Modifier.weight(1f)) {
+        Text("Set")
       }
     }
   }
 }
 
-/**
- * AC-29's card: the cover under a scrim that carries the title, the progress as a tonal badge, and
- * the warning dot when a link still owes something (AC-12). Tapping opens the item and holding logs
- * one more, which is the whole of the card's own control. AC-47: the badge is drawn only while the
- * owner keeps progress badges on, so the cover is all a card shows when they are off.
- *
- * The cover is drawn here rather than with `CoverImage` for two reasons: this card's corners are
- * 10.dp where that composable clips to the theme's medium shape, and a card with no cover shows the
- * title's first letter where that one shows a generic icon. Coil's loading and error slots are the
- * same ones `CoverImage` uses: <https://coil-kt.github.io/coil/compose/>.
- */
+/** The `28dp` modal surface the visual tokens name, over a scrim that dismisses on tap. */
 @Composable
-private fun CoverCard(
-  card: HomeScreen.Card,
-  showProgress: Boolean,
-  onOpen: () -> Unit,
-  onIncrement: () -> Unit,
-) {
-  val context = LocalContext.current
+private fun SheetSurface(onDismiss: () -> Unit, content: @Composable () -> Unit) {
   Box(
     modifier =
-      Modifier.fillMaxWidth()
-        .aspectRatio(COVER_ASPECT_RATIO)
-        .clip(RoundedCornerShape(CARD_CORNER))
-        .background(MaterialTheme.colorScheme.surfaceVariant)
-        .combinedClickable(onClick = onOpen, onLongClick = onIncrement)
-        .testTag(CoverImageTag),
+      Modifier.fillMaxSize()
+        .background(Color.Black.copy(alpha = 0.4f))
+        .clickable(onClick = onDismiss),
+    contentAlignment = Alignment.BottomCenter,
   ) {
-    if (card.coverUrl.isNullOrBlank()) {
-      Placeholder(card.title)
-    } else {
-      SubcomposeAsyncImage(
-        model = ImageRequest.Builder(context).data(card.coverUrl).crossfade(true).build(),
-        contentDescription = card.title,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
-        loading = { Placeholder(card.title) },
-        error = { Placeholder(card.title) },
-      )
-    }
-    Box(
+    Surface(
+      shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+      color = MaterialTheme.colorScheme.surface,
       modifier =
-        Modifier.align(Alignment.BottomCenter)
-          .fillMaxWidth()
-          .background(Brush.verticalGradient(SCRIM))
-          .padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth()
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {},
+          ),
     ) {
-      Text(
-        text = card.title,
-        style = MaterialTheme.typography.labelLarge,
-        color = Color.White,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    if (showProgress) {
-      Text(
-        text = card.progressLabel,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier =
-          Modifier.align(Alignment.TopStart)
-            .padding(6.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-      )
-    }
-    if (card.needsAttention) {
-      Box(
-        modifier =
-          Modifier.align(Alignment.TopEnd)
-            .padding(8.dp)
-            .size(8.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.error)
-            .testTag(AttentionDotTag)
-            .semantics { contentDescription = "waiting to sync" },
-      )
+      Column(Modifier.padding(16.dp)) { content() }
     }
   }
 }
 
 /**
- * AC-29: a card with no art still reads as a card — the work's first letter on its own surface,
- * never a hole in the grid.
+ * US-1: the snackbar reads `Logged <Unit> <n>` — or `Finished <Title>` — with `Undo`, which sends
+ * the card's [HomeScreen.Event.Undo]; one snack at a time, so a fast second log replaces the first.
  */
-@Composable
-private fun Placeholder(title: String) {
-  Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-    Text(
-      text = title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
-      style = MaterialTheme.typography.displaySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.testTag(CoverImagePlaceholderTag),
-    )
+private fun showUndoable(
+  snackbar: SnackbarHostState,
+  scope: kotlinx.coroutines.CoroutineScope,
+  message: String,
+  card: HomeScreen.Card,
+  eventSink: () -> (HomeScreen.Event) -> Unit,
+) {
+  scope.launch {
+    snackbar.currentSnackbarData?.dismiss()
+    val result = snackbar.showSnackbar(message, actionLabel = "Undo")
+    if (result == SnackbarResult.ActionPerformed) eventSink()(HomeScreen.Event.Undo(card.id))
   }
 }
 
-/**
- * AC-29's empty states: one icon and one line per tab, plus the one way to start a library when
- * there is nothing at all yet. AC-51: no import control — the line names where a collection is
- * brought in instead, which is Settings → Trackers.
- */
-@Composable
-private fun EmptyTab(state: HomeScreen.State) {
-  Column(
-    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Icon(
-      painter = painterResource(R.drawable.ic_nav_library),
-      contentDescription = null,
-      modifier = Modifier.size(48.dp),
-      tint = MaterialTheme.colorScheme.primary,
-    )
-    Text(
-      text = "Nothing in ${state.status.label()}",
-      style = MaterialTheme.typography.bodyLarge,
-    )
-    if (state.emptyLibrary) {
-      Button(onClick = { state.eventSink(HomeScreen.Event.OpenAdd) }) { Text("Add a title") }
-      Text(
-        text = "To bring in a collection, open Settings → Trackers",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-  }
-}
-
-/** AC-30: the tabs in the owner's order, which is not [Status]'s declaration order. */
-private val TABS: List<Status> =
-  listOf(Status.CURRENT, Status.PLANNING, Status.COMPLETED, Status.PAUSED, Status.DROPPED)
-
-/** AC-30 and AC-9: the tab's name, then the unit a long press logs for that kind of item. */
-private fun Status.label(): String =
-  when (this) {
-    Status.CURRENT -> "Current"
-    Status.PLANNING -> "Planning"
-    Status.COMPLETED -> "Completed"
-    Status.PAUSED -> "Paused"
-    Status.DROPPED -> "Dropped"
-  }
-
+/** AC-62: the unit the kind counts in, which `+1`, the keypad and the snackbar all name. */
 private fun Kind.unit(): String =
   when (this) {
     Kind.ANIME -> "Episode"
@@ -340,24 +436,5 @@ private fun Kind.unit(): String =
     Kind.BOOK -> "Page"
   }
 
-/** The tag the grid's warning dot carries, for the tests that read sync state off a card. */
+/** The tag the card's warning dot carries, for the tests that read sync state off a card. */
 const val AttentionDotTag: String = "card-needs-attention"
-
-/**
- * AC-47: a grid size as the smallest width one card may take, which is what [GridCells.Adaptive]
- * turns into a column count. Compact fits more covers on a phone, Large fewer and bigger ones, and
- * Comfortable is the size the grid had before this was a setting.
- */
-internal fun GridSize.minCellWidth(): Dp =
-  when (this) {
-    GridSize.COMPACT -> 96.dp
-    GridSize.COMFORTABLE -> 108.dp
-    GridSize.LARGE -> 136.dp
-  }
-
-private val SCRIM: List<Color> = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
-
-private val CARD_SPACING = 8.dp
-private val GRID_PADDING = 12.dp
-private val CARD_CORNER = 10.dp
-private const val COVER_ASPECT_RATIO: Float = 2f / 3f

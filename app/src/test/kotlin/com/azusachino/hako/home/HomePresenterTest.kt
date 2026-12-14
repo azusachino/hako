@@ -1,8 +1,6 @@
 package com.azusachino.hako.home
 
 import android.content.Context
-import com.azusachino.hako.accounts.AccountsScreen
-import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
@@ -12,17 +10,16 @@ import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.ItemEntity
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
-import com.azusachino.hako.inbox.InboxScreen
 import com.azusachino.hako.item.ItemScreen
-import com.azusachino.hako.settings.GridSize
-import com.azusachino.hako.settings.LibraryTab
+import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
-import com.azusachino.hako.settings.SortOrder
+import com.azusachino.hako.shell.CollectionScreen
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
@@ -35,7 +32,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -44,10 +41,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-29, AC-30 and AC-38 from the grid's side: which cards the selected tab shows, what the kind
- * filter and the tab counts say, where a card's cover and title come from, what a long-press and a
- * tap do, and that a pull runs on app start and on pull-to-refresh. AC-47 adds the four display
- * options the grid reads, and AC-48 the stored answer that skips the app-start pull.
+ * AC-62 from the desk's side: the cards are the `CURRENT` items only, newest edit first; `+1`, the
+ * keypad's page and `Finish` log through the repository with no tracker reachable; the snackbar's
+ * `Undo` after `+1` and after `Finish` restores the prior state; a pull runs on app start and on
+ * pull-to-refresh; and the triage banner answers the open inbox count. AC-69's half: the banner is
+ * there at an open count of one and gone at zero.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomePresenterTest {
@@ -56,7 +54,7 @@ class HomePresenterTest {
   private lateinit var scheduler: FakeScheduler
 
   /**
-   * A [SettingsStore] in memory: the grid's reads, with no DataStore file. A test that writes to it
+   * A [SettingsStore] in memory: the desk's reads, with no DataStore file. A test that writes to it
    * writes the same way a section does, so a change is the `Flow` emit a restart would replay.
    */
   private class FakeStore(initial: Settings = Settings()) : SettingsStore {
@@ -84,163 +82,68 @@ class HomePresenterTest {
   /** No tracker is wired and no token is stored: every test here runs without a network. */
   private fun repository(): HakoRepository = newRepository(database, scheduler)
 
-  /** AC-30: the grid opens on *Current*, unfiltered, with every tab counting nothing. */
-  @Test
-  fun theGridOpensOnCurrentWithNothingToShow() = runTest {
-    presenter(repository()).test {
-      val state = awaitItem()
-
-      assertEquals(Status.CURRENT, state.status)
-      assertNull(state.kind)
-      assertEquals(Status.entries.toSet(), state.counts.keys)
-      assertTrue(state.counts.values.all { it == 0 })
-      assertTrue(state.cards.isEmpty())
-      assertTrue(state.emptyLibrary)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
   /**
-   * AC-30: each tab's count is how many of its status the library holds, whatever the tabs' order.
+   * AC-62: the desk holds the `CURRENT` items only, ordered by `updatedAt` descending, and an empty
+   * inbox — the banner's zero.
    */
   @Test
-  fun everyTabCountsWhatItHolds() = runTest {
+  fun theDeskListsOnlyCurrentItemsNewestEditFirst() = runTest {
     val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
-    add(repository, "b1", "Second Title", Status.CURRENT, total = null, progress = 7)
-    add(repository, "c1", "Third Title", Status.PAUSED, total = 30, progress = 3)
+    seed(repository, "a1", "Alpha", Status.CURRENT, updatedAt = NOW.plusSeconds(1))
+    seed(repository, "b1", "Beta", Status.CURRENT, updatedAt = NOW.plusSeconds(3))
+    seed(repository, "c1", "Gamma", Status.PAUSED)
+    seed(repository, "d1", "Delta", Status.COMPLETED)
 
     presenter(repository).test {
       val state = awaitState { it.cards.size == 2 }
 
-      assertEquals(2, state.counts[Status.CURRENT])
-      assertEquals(1, state.counts[Status.PAUSED])
-      assertEquals(0, state.counts[Status.PLANNING])
-      assertEquals(0, state.counts[Status.COMPLETED])
-      assertEquals(0, state.counts[Status.DROPPED])
-      // AC-9: the card's progress is `n / total` when the total is known, else `n`.
-      assertEquals(listOf("5 / 12", "7"), state.cards.map { it.progressLabel })
-      assertEquals(false, state.emptyLibrary)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-30: a tab shows its own status's items, and only those. */
-  @Test
-  fun switchingStatusShowsThatStatusItems() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
-    add(repository, "c1", "Third Title", Status.PAUSED, total = 30, progress = 3)
-    add(repository, "d1", "Fourth Title", Status.PLANNING, total = 8)
-
-    presenter(repository).test {
-      awaitState { it.cards.size == 1 }.eventSink(HomeScreen.Event.SelectStatus(Status.PLANNING))
-
-      val planning = awaitState { it.status == Status.PLANNING }
-
-      assertEquals(listOf("Fourth Title"), planning.cards.map { it.title })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-30: the kind chips narrow the grid, and the counts narrow with it. */
-  @Test
-  fun theKindFilterNarrowsTheTabAndItsCounts() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
-    add(repository, "m1", "Manga Title", Status.CURRENT, total = 24, kind = Kind.MANGA)
-    add(repository, "c1", "Third Title", Status.PAUSED, total = 30, progress = 3)
-
-    presenter(repository).test {
-      awaitState { it.cards.size == 2 }.eventSink(HomeScreen.Event.SelectKind(Kind.MANGA))
-
-      val manga = awaitState { it.cards.size == 1 }
-
-      assertEquals(Kind.MANGA, manga.kind)
-      assertEquals(listOf("Manga Title"), manga.cards.map { it.title })
-      assertEquals(1, manga.counts[Status.CURRENT])
-      assertEquals(0, manga.counts[Status.PAUSED])
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-30: *All* is the filter with no kind, and it brings the other kinds back. */
-  @Test
-  fun choosingAllRemovesTheKindFilter() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
-    add(repository, "m1", "Manga Title", Status.CURRENT, total = 24, kind = Kind.MANGA)
-
-    presenter(repository).test {
-      awaitState { it.cards.size == 2 }.eventSink(HomeScreen.Event.SelectKind(Kind.MANGA))
-      awaitState { it.cards.size == 1 }.eventSink(HomeScreen.Event.SelectKind(null))
-
-      val all = awaitState { it.cards.size == 2 }
-
-      assertNull(all.kind)
-      assertEquals(2, all.counts[Status.CURRENT])
+      assertEquals(listOf("b1", "a1"), state.cards.map { it.id })
+      assertEquals(listOf("Beta", "Alpha"), state.cards.map { it.title })
+      assertFalse(state.cards.any { it.id == "c1" || it.id == "d1" })
+      // AC-69: an open inbox count of zero is no banner.
+      assertEquals(0, state.inboxCount)
       cancelAndIgnoreRemainingEvents()
     }
   }
 
   /**
-   * AC-29: the card's cover is the one a link confirmed, read through the library's display order.
+   * AC-58 and AC-62: a `+1` stamps its own edit time on `updatedAt`, so the card the owner just
+   * logged jumps first — the desk is ordered by the edit, not by the status move.
    */
   @Test
-  fun theCoverComesFromTheLinkTheTrackerConfirmed() = runTest {
+  fun aPlusOneBumpsUpdatedAtAndReordersTheDesk() = runTest {
     val repository = repository()
-    add(
+    seed(
       repository,
       "a1",
-      "First Title",
+      "Alpha",
       Status.CURRENT,
       total = 12,
-      links =
-        listOf(
-          Link(
-            TrackerId.BANGUMI,
-            "remote-bangumi",
-            confirmed = entry(TrackerId.BANGUMI, coverUrl = "https://example.test/bangumi.jpg"),
-          ),
-          Link(
-            TrackerId.ANILIST,
-            "remote-anilist",
-            confirmed = entry(TrackerId.ANILIST, coverUrl = "https://example.test/anilist.jpg"),
-          ),
-        ),
+      progress = 6,
+      updatedAt = NOW.minusSeconds(2),
     )
+    seed(repository, "b1", "Beta", Status.CURRENT, total = 12, updatedAt = NOW.minusSeconds(1))
 
     presenter(repository).test {
-      val card = awaitState { it.cards.isNotEmpty() }.cards.single()
+      val before = awaitState { it.cards.size == 2 }
 
-      assertEquals("https://example.test/bangumi.jpg", card.coverUrl)
-      assertEquals("First Title", card.title)
+      assertEquals(listOf("b1", "a1"), before.cards.map { it.id })
+
+      before.eventSink(HomeScreen.Event.Increment("a1"))
+
+      val after = awaitState { it.cards.firstOrNull()?.id == "a1" }
+
+      assertEquals(listOf("a1", "b1"), after.cards.map { it.id })
+      assertEquals("7 / 12", after.cards.first().progressLabel)
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** AC-29: an item whose trackers sent no cover still has a card; it draws its placeholder. */
+  /** AC-9 and rule 1: a card's `+1` lands at once, with no tracker reachable and no network. */
   @Test
-  fun anItemWithNoConfirmedCoverHasNoCoverUrl() = runTest {
+  fun incrementLogsThroughTheRepository() = runTest {
     val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
-
-    presenter(repository).test {
-      val card = awaitState { it.cards.isNotEmpty() }.cards.single()
-
-      assertNull(card.coverUrl)
-      assertEquals(Kind.ANIME, card.kind)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /**
-   * AC-9 and rule 1: a card's long-press lands at once, with no tracker reachable and no network.
-   */
-  @Test
-  fun incrementUpdatesTheCardAtOnceWithNoTrackerReachable() = runTest {
-    val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12, progress = 5)
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 5)
 
     presenter(repository).test {
       awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
@@ -249,34 +152,107 @@ class HomePresenterTest {
 
       assertEquals("6 / 12", after.cards.single().progressLabel)
       assertEquals(6, repository.state().item("a1")!!.progress)
-      assertEquals(listOf(kotlin.time.Duration.ZERO), scheduler.drains)
+      assertTrue(scheduler.drains.isNotEmpty())
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** AC-11 and rule 5: the +1 that reaches the total completes the item, so it leaves this tab. */
+  /** AC-62: the keypad sheet's set logs the exact page — one log action, like a page edit. */
   @Test
-  fun reachingTheKnownTotalLeavesTheTab() = runTest {
+  fun keypadSetLogsThePageThroughTheRepository() = runTest {
     val repository = repository()
-    add(
-      repository,
-      "a1",
-      "First Title",
-      Status.CURRENT,
-      total = 12,
-      progress = 11,
-      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
-    )
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 5)
 
     presenter(repository).test {
-      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.SetPage("a1", 42))
+
+      val after = awaitState { it.cards.single().progress == 42 }
+
+      assertEquals("42 / 100", after.cards.single().progressLabel)
+      assertEquals(42, repository.state().item("a1")!!.progress)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-62 and AC-11: `Finish` is `COMPLETED` at the known total, and the card moves off the desk.
+   */
+  @Test
+  fun finishCompletesAtTheKnownTotal() = runTest {
+    val repository = repository()
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 3)
+
+    presenter(repository).test {
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Finish("a1"))
 
       val after = awaitState { it.cards.isEmpty() }
 
-      assertTrue(after.cards.isEmpty())
-      assertEquals(1, after.counts[Status.COMPLETED])
-      assertEquals(0, after.counts[Status.CURRENT])
-      assertEquals(Status.COMPLETED, repository.state().item("a1")!!.status)
+      val item = repository.state().item("a1")!!
+      assertEquals(Status.COMPLETED, item.status)
+      assertEquals(12, item.progress)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-62: a `Finish` with no known total completes at the progress the item already reads. */
+  @Test
+  fun finishWithAnUnknownTotalKeepsTheProgress() = runTest {
+    val repository = repository()
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = null, progress = 3)
+
+    presenter(repository).test {
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Finish("a1"))
+
+      val after = awaitState { it.cards.isEmpty() }
+
+      val item = repository.state().item("a1")!!
+      assertEquals(Status.COMPLETED, item.status)
+      assertEquals(3, item.progress)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Rule 13: `Undo` after a `+1` calls `undoLastLog` — the item reads its prior progress again and
+   * the desk shows the prior state.
+   */
+  @Test
+  fun undoAfterAPlusOneRestoresThePriorState() = runTest {
+    val repository = repository()
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 5)
+
+    presenter(repository).test {
+      awaitState { it.cards.size == 1 && it.cards[0].progress == 5 }
+        .eventSink(HomeScreen.Event.Increment("a1"))
+
+      awaitState { it.cards.size == 1 && it.cards[0].progress == 6 }
+        .eventSink(HomeScreen.Event.Undo("a1"))
+
+      val undone = awaitState { it.cards.size == 1 && it.cards[0].progress == 5 }
+
+      assertEquals("5 / 12", undone.cards[0].progressLabel)
+      assertEquals(5, repository.state().item("a1")!!.progress)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** Rule 13: `Undo` after a `Finish` un-completes — the item returns to the desk where it was. */
+  @Test
+  fun undoAfterAFinishRestoresThePriorStatus() = runTest {
+    val repository = repository()
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 3)
+
+    presenter(repository).test {
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Finish("a1"))
+
+      awaitState { it.cards.isEmpty() }.eventSink(HomeScreen.Event.Undo("a1"))
+
+      val undone = awaitState { it.cards.size == 1 }
+
+      assertEquals("3 / 12", undone.cards.single().progressLabel)
+      val item = repository.state().item("a1")!!
+      assertEquals(Status.CURRENT, item.status)
+      assertEquals(3, item.progress)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -287,16 +263,16 @@ class HomePresenterTest {
   @Test
   fun aCardWarnsWhileALinkOwesAWrite() = runTest {
     val repository = repository()
-    add(
+    seed(
       repository,
       "a1",
-      "First Title",
+      "Alpha",
       Status.CURRENT,
       total = 12,
-      // Born confirmed at the target, so the add itself owes nothing (rule 2) and the baseline
-      // is a synced card; the increment's write is the one that warns.
       links =
         listOf(
+          // Born confirmed at the target, so the baseline is a synced card; the increment's write
+          // is the one that warns.
           Link(TrackerId.BANGUMI, "remote-bangumi", confirmed = entry(TrackerId.BANGUMI)),
         ),
     )
@@ -318,7 +294,7 @@ class HomePresenterTest {
   @Test
   fun openItemNavigatesToTheItemScreen() = runTest {
     val repository = repository()
-    add(repository, "a1", "First Title", Status.CURRENT, total = 12)
+    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12)
     val navigator = FakeNavigator(HomeScreen)
     HomePresenter(navigator, repository, scheduler, FakeStore()).test {
       awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.OpenItem("a1"))
@@ -328,39 +304,26 @@ class HomePresenterTest {
     }
   }
 
-  /** Settings → Accounts goes through Circuit's [com.slack.circuit.runtime.Navigator]. */
+  /** US-1: the empty desk's *Search to Add* opens Global Search, the top bar's own screen. */
   @Test
-  fun openAccountsNavigatesToTheAccountsScreen() = runTest {
+  fun openSearchNavigatesToTheSearchScreen() = runTest {
     val navigator = FakeNavigator(HomeScreen)
     HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
-      awaitItem().eventSink(HomeScreen.Event.OpenAccounts)
+      awaitItem().eventSink(HomeScreen.Event.OpenSearch)
 
-      assertEquals(AccountsScreen, navigator.awaitNextScreen())
+      assertEquals(SearchScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** AC-5 to AC-8: the app bar's Add opens the add journey, through the same navigator. */
+  /** US-1: the empty desk's *Browse Collection* opens the shelf. */
   @Test
-  fun openAddNavigatesToTheAddScreen() = runTest {
+  fun openCollectionNavigatesToTheCollectionScreen() = runTest {
     val navigator = FakeNavigator(HomeScreen)
     HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
-      awaitItem().eventSink(HomeScreen.Event.OpenAdd)
+      awaitItem().eventSink(HomeScreen.Event.OpenCollection)
 
-      assertEquals(AddScreen(), navigator.awaitNextScreen())
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-22: the app bar reaches the inbox, one event away. */
-  @Test
-  fun homeOpensTheInbox() = runTest {
-    val repository = repository()
-    val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository, scheduler, FakeStore()).test {
-      awaitItem().eventSink(HomeScreen.Event.OpenInbox)
-
-      assertEquals(InboxScreen, navigator.awaitNextScreen())
+      assertEquals(CollectionScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -406,17 +369,24 @@ class HomePresenterTest {
     }
   }
 
-  /** AC-22: the inbox's count is on the state, so the shell's badge can show it. */
+  /**
+   * AC-69: the banner's count is the open inbox's. One pulled entry no rule 14 guard could place
+   * puts the banner on the desk; with none pulled, the count reads zero.
+   */
   @Test
-  fun homeCountsTheInbox() = runTest {
+  fun theBannerAppearsAtAnOpenCountOfOne() = runTest {
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.ANILIST, "anilist-token")
     val aniList =
       FakeTracker(
         TrackerId.ANILIST,
-        collectionEntries = listOf(RemoteEntry("2002", Status.PLANNING, 0, NOW)),
+        collectionEntries =
+          listOf(
+            RemoteEntry("2002", Status.PLANNING, 0, NOW, title = "Stray Entry"),
+          ),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
+    // The pull reads the tracker's collection and rule 14 inboxes the entry no guard could place.
     repository.pull()
 
     presenter(repository).test {
@@ -436,148 +406,48 @@ class HomePresenterTest {
     return scheduler.pullsNow
   }
 
-  /** AC-47: the grid opens on the stored tab, not on a build-time default. */
-  @Test
-  fun theGridOpensOnTheStoredTab() = runTest {
-    val repository = repository()
-    add(repository, "d1", "Fourth Title", Status.PLANNING, total = 8)
-
-    presenter(repository, FakeStore(Settings(libraryTab = LibraryTab.PLANNING))).test {
-      val state = awaitState { it.status == Status.PLANNING && it.cards.isNotEmpty() }
-
-      assertEquals(Status.PLANNING, state.status)
-      assertEquals(listOf("Fourth Title"), state.cards.map { it.title })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-47: the grid size the store holds is the grid size the Library draws with. */
-  @Test
-  fun theGridSizeComesFromTheStore() = runTest {
-    presenter(repository(), FakeStore(Settings(gridSize = GridSize.LARGE))).test {
-      assertEquals(GridSize.LARGE, awaitState { it.gridSize == GridSize.LARGE }.gridSize)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-47: progress badges are the store's answer, so turning them off is visible on the state. */
-  @Test
-  fun progressBadgesComeFromTheStore() = runTest {
-    presenter(repository(), FakeStore(Settings(progressBadges = false))).test {
-      assertEquals(false, awaitState { !it.progressBadges }.progressBadges)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-47: *Title* reads A to Z, whatever the library's own order is. */
-  @Test
-  fun sortByTitleOrdersTheCardsAlphabetically() = runTest {
-    val repository = repository()
-    add(repository, "c1", "Gamma", Status.CURRENT, total = 100, progress = 10)
-    add(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 1)
-    add(repository, "b1", "Beta", Status.CURRENT, total = 100, progress = 5)
-
-    presenter(repository, FakeStore(Settings(sortOrder = SortOrder.TITLE))).test {
-      val state = awaitState { it.cards.size == 3 }
-
-      assertEquals(listOf("Alpha", "Beta", "Gamma"), state.cards.map { it.title })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-47: *Last updated* puts the most recently changed item first. */
-  @Test
-  fun sortByLastUpdatedPutsTheMostRecentFirst() = runTest {
-    val repository = repository()
-    add(repository, "a1", "Alpha", Status.CURRENT, total = 10, now = NOW.plusSeconds(1))
-    add(repository, "b1", "Beta", Status.CURRENT, total = 10, now = NOW.plusSeconds(3))
-    add(repository, "c1", "Gamma", Status.CURRENT, total = 10, now = NOW.plusSeconds(2))
-
-    presenter(repository, FakeStore(Settings(sortOrder = SortOrder.LAST_UPDATED))).test {
-      val state = awaitState { it.cards.size == 3 }
-
-      assertEquals(listOf("Beta", "Gamma", "Alpha"), state.cards.map { it.title })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-47: *Progress* puts the furthest along first, tie or no tie. */
-  @Test
-  fun sortByProgressPutsTheFurthestAlongFirst() = runTest {
-    val repository = repository()
-    add(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 30)
-    add(repository, "b1", "Beta", Status.CURRENT, total = 100, progress = 5)
-    add(repository, "c1", "Gamma", Status.CURRENT, total = 100, progress = 10)
-
-    presenter(repository, FakeStore(Settings(sortOrder = SortOrder.PROGRESS))).test {
-      val state = awaitState { it.cards.size == 3 }
-
-      assertEquals(listOf("Alpha", "Gamma", "Beta"), state.cards.map { it.title })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
   /**
-   * AC-47: a setting written while the grid is open reaches it, because both read one `Flow` — the
-   * write a section makes is the change a restart would otherwise be needed for.
+   * One stored item with everything app-owned under the test's control, straight into Room — so the
+   * only log action in the test is the one under it, and `updatedAt` is whatever the case needs.
    */
-  @Test
-  fun aStoredChangeReachesTheOpenGrid() = runTest {
-    val repository = repository()
-    add(repository, "a1", "Alpha", Status.CURRENT, total = 100, progress = 5)
-    add(repository, "b1", "Beta", Status.CURRENT, total = 100, progress = 30)
-    val store = FakeStore()
-
-    presenter(repository, store).test {
-      // The default order ties on the same timestamp, so the titles decide: Alpha, then Beta.
-      val before = awaitState { it.cards.size == 2 }
-      assertEquals(listOf("Alpha", "Beta"), before.cards.map { it.title })
-
-      store.update { it.copy(sortOrder = SortOrder.PROGRESS, gridSize = GridSize.COMPACT) }
-
-      val after = awaitState { it.gridSize == GridSize.COMPACT }
-
-      // Both options ride on the state, so the Library redraws from the stored answer.
-      assertEquals(listOf("Beta", "Alpha"), after.cards.map { it.title })
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** One stored item, optionally already advanced and stamped, so each test reads as it shows. */
-  private suspend fun add(
+  private suspend fun seed(
     repository: HakoRepository,
     id: String,
     title: String,
     status: Status,
-    total: Int?,
-    progress: Int = 0,
     kind: Kind = Kind.ANIME,
+    total: Int? = null,
+    progress: Int = 0,
     links: List<Link> = emptyList(),
-    now: Instant = NOW,
+    updatedAt: Instant = NOW,
   ) {
-    repository.addItem(
-      itemId = id,
-      title = title,
-      kind = kind,
-      status = status,
-      total = total,
-      links = links,
-      now = now,
-    )
-    if (progress > 0) repository.log(id, progress = progress, exact = false)
-    // Only the action under test should owe a drain.
-    scheduler.drains.clear()
+    database
+      .hakoDao()
+      .insertItems(
+        listOf(
+          ItemEntity(
+            id = id,
+            title = title,
+            kind = kind,
+            status = status,
+            progress = progress,
+            total = total,
+            statusChangedAt = NOW,
+            updatedAt = updatedAt,
+          ),
+        ),
+      )
+    repository.update { it.withItem((it.item(id) ?: error("seed lost")).copy(links = links)) }
   }
 
-  /** One tracker's own answer for a link, which is where a card's cover comes from. */
-  private fun entry(tracker: TrackerId, coverUrl: String? = null): RemoteEntry =
+  /** One tracker's own answer for a link, which is where a card's confirmed baseline comes from. */
+  private fun entry(tracker: TrackerId): RemoteEntry =
     RemoteEntry(
       remoteId = "remote-${tracker.name.lowercase()}",
       status = Status.CURRENT,
       progress = 0,
       updatedAt = NOW,
-      title = "First Title",
-      coverUrl = coverUrl,
+      title = "Alpha",
     )
 
   private fun presenter(
