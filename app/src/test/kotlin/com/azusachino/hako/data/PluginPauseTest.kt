@@ -104,12 +104,15 @@ class PluginPauseTest {
     val (repository, aniList, tokens) = repository(store)
     repository.saveOwedItem()
 
-    // Disabled: the pull asks the plugin for nothing — no read, so no merge from it either.
+    // Disabled: the pull asks the plugin for nothing — no read, no collection read either, so no
+    // merge from it at all. Any call recorded means the pause leaked.
     val pulled = repository.pull()
-    assertTrue("pull asked a disabled plugin", aniList.calls.none { it == "read" })
+    assertTrue("pull asked a disabled plugin", aniList.calls.isEmpty())
 
-    // Disabled: the drain sends none of its owed writes; they stay queued for the resume.
+    // Disabled: the drain sends none of its owed writes; they stay queued for the resume. It
+    // asks nothing of the plugin either — no read, no write, no call of any kind.
     val drained = repository.drain()
+    assertTrue("drain asked a disabled plugin", aniList.calls.isEmpty())
     val held = repository.state().item("a1")!!.link(TrackerId.ANILIST)!!
     assertTrue("the owed write did not survive the pause", held.owed != null)
     assertEquals(4, held.owed!!.progress)

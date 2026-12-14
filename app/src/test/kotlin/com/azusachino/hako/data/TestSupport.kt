@@ -92,8 +92,12 @@ class FakeTracker(
   override suspend fun collection(
     token: String,
     kind: Kind,
-  ): TrackerResult<List<RemoteEntry>> =
-    TrackerResult.Ok(if (collectionEntries.isEmpty()) listOfNotNull(entry) else collectionEntries)
+  ): TrackerResult<List<RemoteEntry>> {
+    calls += "collection"
+    return TrackerResult.Ok(
+      if (collectionEntries.isEmpty()) listOfNotNull(entry) else collectionEntries,
+    )
+  }
 }
 
 /** Records what would have been enqueued, so a worker test can read the delay back. */
