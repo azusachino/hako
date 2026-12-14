@@ -23,24 +23,17 @@ class TrackerPluginTest {
   }
 
   @Test
-  fun ac72_searchRequiresAuthIsTheOnlyAuthGateSearchReads() {
-    val public =
+  fun ac72_theAuthGateDefaultsToPublicSearchSoABlankTokenCanSearch() {
+    // AC-59: Bangumi and AniList search publicly when the token is blank, so the descriptor's
+    // default must stay public search; a plugin without auth opts in by leaving it unset.
+    val descriptor =
       TrackerPlugin(
         id = TrackerId.BANGUMI,
         displayName = "Bangumi",
         kinds = setOf(Kind.ANIME, Kind.MANGA, Kind.BOOK),
-        searchRequiresAuth = false,
-      )
-    val gated =
-      TrackerPlugin(
-        id = TrackerId.HARDCOVER,
-        displayName = "Hardcover",
-        kinds = setOf(Kind.BOOK),
-        searchRequiresAuth = true,
       )
 
-    assertFalse(public.searchRequiresAuth)
-    assertTrue(gated.searchRequiresAuth)
+    assertFalse(descriptor.searchRequiresAuth)
   }
 
   @Test
