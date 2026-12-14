@@ -1,8 +1,14 @@
 package com.azusachino.hako.shell
 
 import android.content.Context
+import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
@@ -13,7 +19,6 @@ import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
 import com.azusachino.hako.home.HomeScreen
-import com.azusachino.hako.inbox.InboxScreen
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsScreen
@@ -22,9 +27,13 @@ import com.slack.circuit.runtime.screen.CircuitSaver
 import com.slack.circuit.runtime.screen.LocalCircuitSaver
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.test
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,8 +41,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-28 from the shell's side: which tab the bar shows, that a tab switch keeps the stack it left,
- * that tapping the selected tab drops back to its root, and that the badge counts the inbox.
+ * AC-57 from the presenter's side: the three tabs and their screens, that each tab's back stack
+ * survives a tab switch, that Search and Settings open above the current tab, and AC-37's overall
+ * sync state, which the top-bar pill reads out of the repository's owed writes and failures.
  */
 @RunWith(RobolectricTestRunner::class)
 class ShellPresenterTest {
@@ -67,109 +77,6 @@ class ShellPresenterTest {
     ShellPresenter(repository).test(LocalCircuitSaver provides CircuitSaver.NoOp) { block() }
   }
 
-  /** AC-28: the app opens on Library, with no badge while the inbox is empty. */
-  @Test
-  fun appOpensOnLibraryWithNoBadge() = presenterTest {
-    val state = awaitItem()
-
-    assertEquals(Destination.LIBRARY, state.selected)
-    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
-    assertEquals(0, state.inboxCount)
-    cancelAndIgnoreRemainingEvents()
-  }
-
-  /** AC-28: every destination is a real screen, so the bar can switch to it. */
-  @Test
-  fun everyDestinationHasItsRootScreen() {
-    assertEquals(
-      listOf(HomeScreen, SearchScreen, InboxScreen, SettingsScreen),
-      Destination.entries.map { it.screen },
-    )
-  }
-
-  /**
-   * AC-46: the fourth tab reads Settings, and its screen names the six sections the settings slices
-   * fill in — Appearance, Library, Sync, Trackers, Backup and About.
-   */
-  @Test
-  fun theFourthTabIsSettingsAndNamesItsSixSections() {
-    val fourth = Destination.entries[3]
-
-    assertEquals("Settings", fourth.label)
-    assertEquals(SettingsScreen, fourth.screen)
-    assertEquals(
-      listOf("Appearance", "Library", "Sync", "Trackers", "Backup", "About"),
-      SettingsSection.entries.map { it.title },
-    )
-  }
-
-  /** AC-28: a tab switch makes that destination's screen the stack's root. */
-  @Test
-  fun selectingATabSwitchesItsRoot() = presenterTest {
-    val state = awaitItem()
-
-    state.eventSink(ShellScreen.Event.Select(Destination.SEARCH))
-
-    val switched = awaitState { it.selected == Destination.SEARCH }
-    assertEquals(SearchScreen, switched.navStack.rootRecord?.screen)
-    cancelAndIgnoreRemainingEvents()
-  }
-
-  /** AC-28: leaving a tab and coming back restores what that tab had pushed. */
-  @Test
-  fun returningToATabRestoresItsStack() = presenterTest {
-    val state = awaitItem()
-    state.navStack.push(ItemScreen("a1"))
-
-    state.eventSink(ShellScreen.Event.Select(Destination.SETTINGS))
-    val onSettings = awaitState { it.selected == Destination.SETTINGS }
-    onSettings.eventSink(ShellScreen.Event.Select(Destination.LIBRARY))
-
-    val back = awaitState { it.selected == Destination.LIBRARY }
-    assertEquals(HomeScreen, back.navStack.rootRecord?.screen)
-    assertEquals(ItemScreen("a1"), back.navStack.topRecord?.screen)
-    cancelAndIgnoreRemainingEvents()
-  }
-
-  /**
-   * AC-28: tapping the tab already showing pops it back to its root. The stacks are mutated in the
-   * same frame the event is handled, so the assertion is on the stack itself rather than on a state
-   * emission: the bar shows the same tab and the same badge either way.
-   */
-  @Test
-  fun reselectingTheCurrentTabPopsItToItsRoot() = presenterTest {
-    val state = awaitItem()
-    state.navStack.push(ItemScreen("a1"))
-    assertEquals(2, state.navStack.size)
-
-    state.eventSink(ShellScreen.Event.Select(Destination.LIBRARY))
-
-    assertEquals(1, state.navStack.size)
-    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
-    assertEquals(HomeScreen, state.navStack.topRecord?.screen)
-    cancelAndIgnoreRemainingEvents()
-  }
-
-  /** AC-28: the badge counts the inbox that the pulls fill. */
-  @Test
-  fun theBadgeCountsTheInbox() {
-    val tokens = newTokenStore(context)
-    tokens.save(TrackerId.ANILIST, "anilist-token")
-    val aniList =
-      FakeTracker(
-        TrackerId.ANILIST,
-        collectionEntries = listOf(RemoteEntry("2002", Status.PLANNING, 0, NOW)),
-      )
-    val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
-    runTest { repository.pull() }
-
-    presenterTest(repository) {
-      val state = awaitState { it.inboxCount == 1 }
-      assertEquals(1, state.inboxCount)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
   private suspend fun CircuitReceiveTurbine<ShellScreen.State>.awaitState(
     predicate: (ShellScreen.State) -> Boolean,
   ): ShellScreen.State {
@@ -179,4 +86,270 @@ class ShellPresenterTest {
     }
     throw AssertionError("No emitted state matched after 20 items")
   }
+
+  /** AC-57: the bar has three tabs — Home, Collection, Stats — and the old fourth tab is gone. */
+  @Test
+  fun theBarHasThreeTabsAndTheOldOnesAreGone() {
+    assertEquals(listOf("Home", "Collection", "Stats"), Destination.entries.map { it.label })
+    assertTrue(Destination.entries.none { it.label == "Library" })
+    assertTrue(Destination.entries.none { it.label == "Inbox" })
+    assertTrue(Destination.entries.none { it.label == "Settings" })
+  }
+
+  /** AC-57: each tab roots its own screen, so a tab switch can save and restore its stack. */
+  @Test
+  fun theThreeTabsRootTheirOwnScreens() {
+    assertEquals(
+      listOf(HomeScreen, CollectionScreen, StatsScreen),
+      Destination.entries.map { it.screen },
+    )
+  }
+
+  /** AC-57: the app opens on Home. */
+  @Test
+  fun theAppOpensOnHome() = presenterTest {
+    val state = awaitItem()
+
+    assertEquals(Destination.HOME, state.selected)
+    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /** AC-57: a tab switch makes that tab's screen the stack's root. */
+  @Test
+  fun selectingATabSwitchesItsRoot() = presenterTest {
+    val state = awaitItem()
+
+    state.eventSink(ShellScreen.Event.Select(Destination.COLLECTION))
+
+    val switched = awaitState { it.selected == Destination.COLLECTION }
+    assertEquals(CollectionScreen, switched.navStack.rootRecord?.screen)
+    state.eventSink(ShellScreen.Event.Select(Destination.STATS))
+    val onStats = awaitState { it.selected == Destination.STATS }
+    assertEquals(StatsScreen, onStats.navStack.rootRecord?.screen)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /**
+   * AC-57: each tab keeps its own pushed screens; a switch saves the one leaving, restores the
+   * other.
+   */
+  @Test
+  fun eachTabKeepsItsOwnStack() = presenterTest {
+    val state = awaitItem()
+    state.navStack.push(ItemScreen("a1"))
+
+    state.eventSink(ShellScreen.Event.Select(Destination.COLLECTION))
+    val onCollection = awaitState { it.selected == Destination.COLLECTION }
+    onCollection.navStack.push(ItemScreen("b1"))
+
+    state.eventSink(ShellScreen.Event.Select(Destination.HOME))
+    val backHome = awaitState { it.selected == Destination.HOME }
+    assertEquals(HomeScreen, backHome.navStack.rootRecord?.screen)
+    assertEquals(ItemScreen("a1"), backHome.navStack.topRecord?.screen)
+
+    state.eventSink(ShellScreen.Event.Select(Destination.COLLECTION))
+    val backCollection = awaitState { it.selected == Destination.COLLECTION }
+    assertEquals(CollectionScreen, backCollection.navStack.rootRecord?.screen)
+    assertEquals(ItemScreen("b1"), backCollection.navStack.topRecord?.screen)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /**
+   * AC-57: tapping the tab already showing pops it back to its root. The stacks are mutated in the
+   * same frame the event is handled, so the assertion is on the stack itself rather than on a state
+   * emission: the bar shows the same tab either way.
+   */
+  @Test
+  fun reselectingTheCurrentTabPopsItToItsRoot() = presenterTest {
+    val state = awaitItem()
+    state.navStack.push(ItemScreen("a1"))
+    assertEquals(2, state.navStack.size)
+
+    state.eventSink(ShellScreen.Event.Select(Destination.HOME))
+
+    assertEquals(1, state.navStack.size)
+    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
+    assertEquals(HomeScreen, state.navStack.topRecord?.screen)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /** AC-57: Search opens above the current tab and pops back to it. */
+  @Test
+  fun searchOpensAboveTheCurrentTab() = presenterTest {
+    val state = awaitItem()
+
+    state.eventSink(ShellScreen.Event.OpenSearch)
+
+    assertEquals(SearchScreen, state.navStack.topRecord?.screen)
+    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
+    state.navStack.pop()
+    assertEquals(HomeScreen, state.navStack.topRecord?.screen)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /** AC-57: Settings is reachable from the top bar, above the current tab. */
+  @Test
+  fun settingsOpensAboveTheCurrentTab() = presenterTest {
+    val state = awaitItem()
+
+    state.eventSink(ShellScreen.Event.OpenSettings)
+
+    assertEquals(SettingsScreen, state.navStack.topRecord?.screen)
+    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /**
+   * AC-46 as amended by AC-57 and AC-73: Settings keeps its six sections — the titles its index
+   * names — wherever the shell holds them. Slice 11 renames "Library" to "Collection".
+   */
+  @Test
+  fun settingsNamesItsSixSections() {
+    assertEquals(
+      listOf("Appearance", "Library", "Sync", "Trackers", "Backup", "About"),
+      SettingsSection.entries.map { it.title },
+    )
+  }
+
+  /** AC-37: an empty repository owes nothing, so the pill reads synced. */
+  @Test
+  fun thePillReadsSyncedWhenNothingIsOwed() = presenterTest {
+    val state = awaitItem()
+
+    assertEquals(SyncPill.SYNCED, state.sync)
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /** AC-37: a link with an owed write that has not failed reads pending. */
+  @Test
+  fun thePillReadsPendingWhileAWriteIsOwed() {
+    val repository = repository()
+    runTest {
+      repository.save(
+        SyncState(
+          items =
+            listOf(
+              item(link = Link(TrackerId.ANILIST, "2002", owed = OwedWrite(progress = 1))),
+            ),
+        ),
+      )
+    }
+
+    presenterTest(repository) {
+      val state = awaitState { it.sync == SyncPill.PENDING }
+      assertEquals(SyncPill.PENDING, state.sync)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-37: a write that failed reads failed. */
+  @Test
+  fun thePillReadsFailedWhenAWriteFailed() {
+    val repository = repository()
+    runTest {
+      repository.save(
+        SyncState(
+          items =
+            listOf(
+              item(
+                link =
+                  Link(
+                    TrackerId.ANILIST,
+                    "2002",
+                    owed = OwedWrite(progress = 1, failure = TrackerFailure.Transient),
+                  ),
+              ),
+            ),
+        ),
+      )
+    }
+
+    presenterTest(repository) {
+      val state = awaitState { it.sync == SyncPill.FAILED }
+      assertEquals(SyncPill.FAILED, state.sync)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-37: rule 10's signed-out flag holds a write that cannot go out until the owner signs back
+   * in, so an owed write on a signed-out tracker reads failed; signed out with nothing owed reads
+   * synced, because nothing waits.
+   */
+  @Test
+  fun thePillReadsFailedWhileASignedOutTrackerOwesAWrite() {
+    val repository = repository()
+    runTest {
+      repository.save(
+        SyncState(
+          items =
+            listOf(item(link = Link(TrackerId.ANILIST, "2002", owed = OwedWrite(progress = 1)))),
+          signedOut = setOf(TrackerId.ANILIST),
+        ),
+      )
+    }
+
+    presenterTest(repository) {
+      val state = awaitState { it.sync == SyncPill.FAILED }
+      assertEquals(SyncPill.FAILED, state.sync)
+      state.eventSink(ShellScreen.Event.Select(Destination.COLLECTION))
+      awaitState { it.selected == Destination.COLLECTION }
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    runTest {
+      repository.save(
+        SyncState(
+          items = listOf(item(link = Link(TrackerId.ANILIST, "2002"))),
+          signedOut = setOf(TrackerId.ANILIST),
+        ),
+      )
+    }
+
+    presenterTest(repository) {
+      val state = awaitState { it.sync == SyncPill.SYNCED }
+      assertEquals(SyncPill.SYNCED, state.sync)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-37 (the Sync surface): tapping the pill runs pull + outbox drain now — the pull is the one
+   * the repository runs, and its unmatched entry landing in the inbox is the proof it ran.
+   */
+  @Test
+  fun tappingThePillPullsAndDrainsNow() {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "anilist-token")
+    val aniList =
+      FakeTracker(
+        TrackerId.ANILIST,
+        collectionEntries = listOf(RemoteEntry("2002", Status.PLANNING, 0, NOW)),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
+
+    presenterTest(repository) {
+      val state = awaitItem()
+      coroutineScope {
+        val pulled = async { repository.inbox().first { it.isNotEmpty() } }
+
+        state.eventSink(ShellScreen.Event.Sync)
+
+        pulled.await()
+      }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** One item with one link, the smallest state the pill's derivation reads. */
+  private fun item(link: Link): Item =
+    Item(
+      id = "a1",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      progress = 1,
+      statusChangedAt = NOW,
+      links = listOf(link),
+    )
 }
