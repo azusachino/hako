@@ -75,6 +75,9 @@ object BackupCodec {
       try {
         when (envelope.version) {
           FIRST_VERSION -> migrateV1(json.decodeFromJsonElement<BackupDataV1>(envelope.data))
+          // Version 2's shape is the current one minus the v6 fields and the activity section, so
+          // the same reader reads it: the missing fields arrive at their defaults (AC-75).
+          BACKUP_VERSION - 1,
           BACKUP_VERSION -> json.decodeFromJsonElement<BackupData>(envelope.data)
           else -> return BackupRead.Refused.Malformed("No reader for version ${envelope.version}")
         }
@@ -92,9 +95,11 @@ object BackupCodec {
   }
 
   /**
-   * Version 1 to version 2: it adds [BackupItem.title], so every item arrives without one. Nothing
-   * else moves, and no item, link, owed write, inbox entry or preference is dropped — a restore of
-   * a version 1 file keeps the library it held.
+   * Version 1 to version 3: it adds [BackupItem.title] and the v6 fields (AC-75), so every item
+   * arrives without a title, with no cover or titles, and with `updatedAt` backfilled from
+   * `statusChangedAt` — the same backfill `MIGRATION_5_6` does in Room. Nothing else moves, and no
+   * item, link, owed write, inbox entry or preference is dropped; the activity section stays
+   * empty, because a version 1 file predates it (rule 13).
    */
   private fun migrateV1(data: BackupDataV1): BackupData =
     BackupData(
@@ -108,11 +113,15 @@ object BackupCodec {
             progress = item.progress,
             total = item.total,
             statusChangedAt = item.statusChangedAt,
+            coverUrl = null,
+            titles = BackupTitles(),
+            updatedAt = item.statusChangedAt,
           )
         },
       links = data.links,
       outbox = data.outbox,
       inbox = data.inbox,
+      activityLog = emptyList(),
       settings = data.settings,
     )
 

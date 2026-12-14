@@ -1,5 +1,6 @@
 package com.azusachino.hako.core.backup
 
+import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
@@ -32,6 +33,15 @@ fun fullBackup(): BackupDocument =
               progress = 3,
               total = 12,
               statusChangedAt = BACKUP_AT,
+              coverUrl = "https://example.invalid/item-cover.jpg",
+              titles =
+                BackupTitles(
+                  original = "Placeholder Original",
+                  localized = "Placeholder Localized",
+                  romaji = null,
+                  english = null,
+                ),
+              updatedAt = BACKUP_AT,
             ),
           ),
         links =
@@ -102,6 +112,23 @@ fun fullBackup(): BackupDocument =
               progress = null,
               updatedAt = CONFIRMED_AT,
               ignored = false,
+              coverUrl = "https://example.invalid/inbox-cover.jpg",
+              titles = BackupTitles(original = "Placeholder Book"),
+            ),
+          ),
+        activityLog =
+          listOf(
+            BackupActivityEvent(
+              timestamp = CONFIRMED_AT,
+              itemId = "item-1",
+              itemTitles = BackupTitles(original = "Placeholder Original"),
+              kind = Kind.ANIME,
+              source = ActivitySource.LOCAL,
+              previousStatus = Status.CURRENT,
+              previousProgress = 2,
+              newStatus = Status.CURRENT,
+              newProgress = 3,
+              delta = 1,
             ),
           ),
         settings =
@@ -183,6 +210,38 @@ val versionOneFile: String =
           "ignored": false
         }
       ],
+      "settings": { "appearance.preset": "placeholder-preset" }
+    }
+  }
+  """
+    .trimIndent()
+
+/**
+ * A version 2 file's text, written out by hand like [versionOneFile]: it has [BackupItem.title]
+ * but none of the v3 fields — no `coverUrl`, `titles` or `updatedAt` on the item, no `activityLog`
+ * section — which is exactly what the same reader backfills with its defaults (AC-75).
+ */
+val versionTwoFile: String =
+  """
+  {
+    "format": "hako-backup",
+    "version": 2,
+    "createdAt": "2026-12-12T00:00:00Z",
+    "data": {
+      "items": [
+        {
+          "id": "item-1",
+          "title": "Placeholder Title",
+          "kind": "ANIME",
+          "status": "CURRENT",
+          "progress": 3,
+          "total": 12,
+          "statusChangedAt": "2026-12-12T00:00:00Z"
+        }
+      ],
+      "links": [],
+      "outbox": [],
+      "inbox": [],
       "settings": { "appearance.preset": "placeholder-preset" }
     }
   }
