@@ -22,12 +22,15 @@ data class Settings(
   val pureBlack: Boolean = false,
   /** AC-47: how dense the Library's grid is. */
   val gridSize: GridSize = GridSize.COMFORTABLE,
-  /** AC-47: the status tab the v0.2 Library opens on, which is the tab it opens on today. */
+  /**
+   * AC-47's v0.2 opening tab, still stored (and carried in backups) but offered nowhere since
+   * AC-73: the Collection section writes [collectionTab], and the v0.3 Collection screen reads that
+   * one. Nothing in the app reads this key anymore.
+   */
   val libraryTab: LibraryTab = LibraryTab.CURRENT,
   /**
-   * AC-73: the tab the v0.3 Collection opens on, `All` first, which is the default. The old
-   * [libraryTab] stays beside it until slice 11's settings screens replace it: the feature screens
-   * switch over `LibraryTab` exhaustively, and this slice does not edit them.
+   * AC-73: the tab the v0.3 Collection opens on, `All` first, which is the default. Written by
+   * Settings → Collection; the [libraryTab] key above is its retired v0.2 predecessor.
    */
   val collectionTab: CollectionTab = CollectionTab.ALL,
   /** AC-47: the Library's item order. */
@@ -77,7 +80,7 @@ enum class GridSize {
   LARGE,
 }
 
-/** AC-47: the status tab the v0.2 Library opens on, the five the grid's tabs carry. */
+/** AC-47's retired v0.2 opening tab, kept so its stored key and backups round-trip unchanged. */
 enum class LibraryTab {
   CURRENT,
   PLANNING,

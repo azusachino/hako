@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import com.azusachino.hako.settings.about.AboutScreen
 import com.azusachino.hako.settings.appearance.AppearanceScreen
 import com.azusachino.hako.settings.backup.BackupScreen
-import com.azusachino.hako.settings.library.LibrarySettingsScreen
+import com.azusachino.hako.settings.collection.CollectionSettingsScreen
 import com.azusachino.hako.settings.sync.SyncSettingsScreen
 import com.azusachino.hako.settings.trackers.TrackersScreen
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -20,9 +20,9 @@ import dev.zacsweers.metro.AssistedInject
  * so each section is pushed onto this tab's own stack and the shell's back stack per tab is what
  * carries it. Source: <https://slackhq.github.io/circuit/navigation/>.
  *
- * AC-46: every section has its own screen — Appearance (AC-44, AC-45), Library (AC-47), Sync
- * (AC-48), Trackers (AC-49), Backup (AC-53) and About (AC-56) — so the [when] is exhaustive and
- * there is no shared placeholder left for a section to fall back to.
+ * AC-46: every section has its own screen — Appearance (AC-44, AC-45), Collection (AC-47 as amended
+ * by AC-73), Sync (AC-48), Trackers (AC-49, AC-72), Backup (AC-53) and About (AC-56) — so the
+ * [when] is exhaustive and there is no shared placeholder left for a section to fall back to.
  */
 @AssistedInject
 class SettingsPresenter(@Assisted private val navigator: Navigator) :
@@ -43,7 +43,7 @@ class SettingsPresenter(@Assisted private val navigator: Navigator) :
             navigator.goTo(
               when (event.section) {
                 SettingsSection.APPEARANCE -> AppearanceScreen
-                SettingsSection.LIBRARY -> LibrarySettingsScreen
+                SettingsSection.COLLECTION -> CollectionSettingsScreen
                 SettingsSection.SYNC -> SyncSettingsScreen
                 SettingsSection.TRACKERS -> TrackersScreen
                 SettingsSection.BACKUP -> BackupScreen

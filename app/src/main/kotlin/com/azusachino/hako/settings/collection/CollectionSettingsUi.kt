@@ -1,4 +1,4 @@
-package com.azusachino.hako.settings.library
+package com.azusachino.hako.settings.collection
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -17,8 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.azusachino.hako.settings.CollectionTab
+import com.azusachino.hako.settings.CollectionViewMode
 import com.azusachino.hako.settings.GridSize
-import com.azusachino.hako.settings.LibraryTab
 import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -27,38 +28,52 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-47: the grid size as three choices, the opening tab as five, the sort order as three, and
- * progress badges as a switch — each drawn from the stored value the presenter read.
+ * AC-73: the opening tab as six choices with `All` first, the view as Grid/List, the grid size as
+ * three, the sort order as three, and progress badges as a switch — each drawn from the stored
+ * value the presenter read.
  */
-@CircuitInject(LibrarySettingsScreen::class, AppScope::class)
+@CircuitInject(CollectionSettingsScreen::class, AppScope::class)
 @Inject
-class LibrarySettingsUi : Ui<LibrarySettingsScreen.State> {
+class CollectionSettingsUi : Ui<CollectionSettingsScreen.State> {
   @Composable
-  override fun Content(state: LibrarySettingsScreen.State, modifier: Modifier) {
+  override fun Content(state: CollectionSettingsScreen.State, modifier: Modifier) {
     HakoScreenScaffold(
-      title = "Library",
+      title = "Collection",
       modifier = modifier,
-      onBack = { state.eventSink(LibrarySettingsScreen.Event.Back) },
+      onBack = { state.eventSink(CollectionSettingsScreen.Event.Back) },
     ) { innerPadding ->
       Column(
         modifier =
           Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(innerPadding),
       ) {
+        Heading("Open on")
+        CollectionTab.entries.forEach { tab ->
+          Choice(
+            title = tab.title(),
+            chosen = state.collectionTab == tab,
+            onChoose = {
+              state.eventSink(CollectionSettingsScreen.Event.SetCollectionTab(tab))
+            },
+          )
+        }
+        HorizontalDivider()
+        Heading("View")
+        CollectionViewMode.entries.forEach { mode ->
+          Choice(
+            title = mode.title(),
+            chosen = state.viewMode == mode,
+            onChoose = {
+              state.eventSink(CollectionSettingsScreen.Event.SetViewMode(mode))
+            },
+          )
+        }
+        HorizontalDivider()
         Heading("Grid size")
         GridSize.entries.forEach { gridSize ->
           Choice(
             title = gridSize.title(),
             chosen = state.gridSize == gridSize,
-            onChoose = { state.eventSink(LibrarySettingsScreen.Event.SetGridSize(gridSize)) },
-          )
-        }
-        HorizontalDivider()
-        Heading("Open on")
-        LibraryTab.entries.forEach { tab ->
-          Choice(
-            title = tab.title(),
-            chosen = state.libraryTab == tab,
-            onChoose = { state.eventSink(LibrarySettingsScreen.Event.SetLibraryTab(tab)) },
+            onChoose = { state.eventSink(CollectionSettingsScreen.Event.SetGridSize(gridSize)) },
           )
         }
         HorizontalDivider()
@@ -67,7 +82,7 @@ class LibrarySettingsUi : Ui<LibrarySettingsScreen.State> {
           Choice(
             title = order.title(),
             chosen = state.sortOrder == order,
-            onChoose = { state.eventSink(LibrarySettingsScreen.Event.SetSortOrder(order)) },
+            onChoose = { state.eventSink(CollectionSettingsScreen.Event.SetSortOrder(order)) },
           )
         }
         HorizontalDivider()
@@ -78,7 +93,7 @@ class LibrarySettingsUi : Ui<LibrarySettingsScreen.State> {
             Switch(
               checked = state.progressBadges,
               onCheckedChange = {
-                state.eventSink(LibrarySettingsScreen.Event.SetProgressBadges(it))
+                state.eventSink(CollectionSettingsScreen.Event.SetProgressBadges(it))
               },
             )
           },
@@ -107,22 +122,30 @@ private fun Choice(title: String, chosen: Boolean, onChoose: () -> Unit) {
   )
 }
 
+/** AC-73: the tab's name on the screen, which is the Collection's own tab label. */
+internal fun CollectionTab.title(): String =
+  when (this) {
+    CollectionTab.ALL -> "All"
+    CollectionTab.CURRENT -> "Current"
+    CollectionTab.PLANNING -> "Planning"
+    CollectionTab.COMPLETED -> "Completed"
+    CollectionTab.PAUSED -> "Paused"
+    CollectionTab.DROPPED -> "Dropped"
+  }
+
+/** AC-73: the view's name on the screen. */
+internal fun CollectionViewMode.title(): String =
+  when (this) {
+    CollectionViewMode.GRID -> "Grid"
+    CollectionViewMode.LIST -> "List"
+  }
+
 /** AC-47: the density's name on the screen. */
 internal fun GridSize.title(): String =
   when (this) {
     GridSize.COMPACT -> "Compact"
     GridSize.COMFORTABLE -> "Comfortable"
     GridSize.LARGE -> "Large"
-  }
-
-/** AC-47: the tab's name on the screen, which is the Library's own tab label. */
-internal fun LibraryTab.title(): String =
-  when (this) {
-    LibraryTab.CURRENT -> "Current"
-    LibraryTab.PLANNING -> "Planning"
-    LibraryTab.COMPLETED -> "Completed"
-    LibraryTab.PAUSED -> "Paused"
-    LibraryTab.DROPPED -> "Dropped"
   }
 
 /** AC-47: the order's name on the screen. */
