@@ -45,6 +45,8 @@ object SyncEngine {
         next = next.copy(status = Status.COMPLETED, statusChangedAt = now)
       }
     }
+    // AC-58: every status or progress change updates updatedAt (device clock, UTC).
+    if (next != item) next = next.copy(updatedAt = now)
     val owed = OwedWrite(status = next.status, progress = next.progress, exact = exact)
     return state.withItem(next.copy(links = next.links.map { it.copy(owed = owed) }))
   }
@@ -148,11 +150,14 @@ object SyncEngine {
         )
       }
 
+    val changed = status != item.status || progress != item.progress
+    // AC-58: a pull merge that advances the item bumps updatedAt on the same clock as a local edit.
     return item.copy(
       status = status,
       statusChangedAt = statusChangedAt,
       progress = progress,
       links = links,
+      updatedAt = if (changed) statusChangedAt else item.updatedAt,
     )
   }
 }
