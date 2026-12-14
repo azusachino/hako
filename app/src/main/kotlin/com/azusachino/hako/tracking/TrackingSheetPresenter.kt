@@ -63,9 +63,10 @@ class TrackingSheetPresenter(
       when (event) {
         TrackingSheet.Event.Retry ->
           scope.launch {
-            // AC-37: the engine clears rule 10's backoff; the drain then runs the write now.
+            // AC-37: the engine clears rule 10's backoff; the drain then runs the write now, and
+            // a write it leaves owed waits on rule 10's next attempt (AC-17).
             repository.update { SyncEngine.retry(it, itemId) }
-            repository.drain()
+            repository.rescheduleOwed(repository.drain())
           }
         is TrackingSheet.Event.Bind ->
           scope.launch {
@@ -79,11 +80,12 @@ class TrackingSheetPresenter(
           }
         is TrackingSheet.Event.SetOffset ->
           scope.launch {
-            // Rule 2: the offset recomputes that link's owed write; the drain sends it.
+            // Rule 2: the offset recomputes that link's owed write; the drain sends it, and a
+            // write it leaves owed waits on rule 10's next attempt (AC-17).
             repository.update {
               SyncEngine.changeOffset(it, itemId, event.tracker, event.offset, clock())
             }
-            repository.drain()
+            repository.rescheduleOwed(repository.drain())
           }
         is TrackingSheet.Event.OpenSearch ->
           if (picking?.plugin != event.tracker) {
@@ -134,14 +136,15 @@ class TrackingSheetPresenter(
    * AC-64's bind (and re-match — [SyncEngine.bindLink] replaces the link per tracker): rule 2's
    * best-effort remote read first (`null` when offline, unsigned-in, or failed), then the engine's
    * bind in one repository transaction — a read entry merges through rules 6–8, an unreadable one
-   * owes the initial write — and the drain it owes, immediately.
+   * owes the initial write — and the drain it owes, immediately, rescheduling rule 10's next
+   * attempt when that drain leaves a write owed (AC-17).
    */
   private suspend fun bind(itemId: String, tracker: TrackerId, remoteId: String) {
     val remote = readRemote(tracker, remoteId)
     repository.update {
       SyncEngine.bindLink(it, itemId, Link(tracker, remoteId), remote, clock())
     }
-    repository.drain()
+    repository.rescheduleOwed(repository.drain())
   }
 
   /** The entry as the tracker holds it now, best-effort (rule 2): `null` unread or offline. */

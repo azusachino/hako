@@ -11,6 +11,7 @@ import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
@@ -28,6 +29,7 @@ import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.test
 import java.io.File
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -48,7 +50,8 @@ import org.robolectric.RuntimeEnvironment
  * state inline, and the answers go through the repository and `:core`'s engine — `Retry` clears
  * rule 10's backoff and drains now (AC-37), bind and re-match run the engine's bind path (a remote
  * ahead merges through rules 6–8, an unreadable one owes the initial write), `Unlink` is rule 11,
- * and the anime offset recomputes that link's owed write and drains it.
+ * and the anime offset recomputes that link's owed write and drains it. A drain any of them leaves
+ * owed schedules rule 10's next attempt (AC-17), like every other repository write's drain.
  */
 @RunWith(RobolectricTestRunner::class)
 class TrackingSheetPresenterTest {
@@ -271,6 +274,60 @@ class TrackingSheetPresenterTest {
   }
 
   /**
+   * Rule 10 and AC-17: a Retry whose write fails *transiently* does not end the story — the sheet
+   * reschedules the ladder's next attempt at the write's new due time, like every other repository
+   * write's drain does. The seeded write waits out its backoff showing `Pending`, so the `Failed`
+   * frame only the drain can produce is the settled one.
+   */
+  @Test
+  fun aFailingDrainAfterRetryLeavesADelayedDrainScheduled() = runTest {
+    val repository = repository()
+    addItem(repository)
+    // The drain's read-before-write answers the tracker's own entry, so the write goes out...
+    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW)
+    // ...and fails transiently, as an offline moment would.
+    bangumi.writeResult = TrackerResult.Failed(TrackerFailure.Transient)
+    // A write waiting out rule 10's backoff — Retry is what runs it before it is due.
+    repository.save(
+      repository
+        .state()
+        .withLink(
+          ITEM_ID,
+          Link(
+            TrackerId.BANGUMI,
+            REMOTE_ID,
+            confirmed = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW),
+            owed =
+              OwedWrite(
+                status = Status.CURRENT,
+                progress = 6,
+                attempts = 1,
+                dueAt = NOW.plusSeconds(30),
+              ),
+          ),
+        ),
+    )
+    scheduler.drains.clear()
+
+    presenter(repository).test {
+      val waiting = awaitState { it.rows.isNotEmpty() && it.rows.first().sync is LinkSync.Pending }
+
+      waiting.eventSink(TrackingSheet.Event.Retry)
+
+      // The frame only the drain can produce: the write went out and failed transiently.
+      val settled = awaitState { it.rows.isNotEmpty() && it.rows.first().sync is LinkSync.Failed }
+
+      // The write went out and failed again; the ladder's first step (30 s) is scheduled.
+      assertEquals(listOf(Triple(TrackerId.BANGUMI, null, 6)), bangumi.writes)
+      assertEquals(listOf(30.seconds), scheduler.drains)
+      val owed = repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!.owed!!
+      assertEquals(TrackerFailure.Transient, owed.failure)
+      assertTrue(settled.rows.first().sync is LinkSync.Failed)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-64: binding reads the remote entry first (rule 2) and a remote *ahead* merges through rules
    * 6–8 — the local item adopts the tracker's progress and the other link is fanned out.
    */
@@ -358,6 +415,50 @@ class TrackingSheetPresenterTest {
     }
   }
 
+  /**
+   * Rule 10 and AC-17: a bind whose fan-out write fails *transiently* leaves the ladder's next
+   * attempt scheduled — the merge's owed write stays owed and waits out its new backoff.
+   */
+  @Test
+  fun aFailingDrainAfterBindLeavesADelayedDrainScheduled() = runTest {
+    val repository = repository()
+    // The item already tracks Bangumi; the bind adds AniList, whose remote is ahead.
+    addItem(repository)
+    // AniList holds the work at 9, ahead of the local 5; Bangumi answers its own read...
+    aniList.entry = RemoteEntry("anilist-9", Status.CURRENT, 9, NOW)
+    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW)
+    // ...but the fan-out write to it fails transiently, as an offline moment would.
+    bangumi.writeResult = TrackerResult.Failed(TrackerFailure.Transient)
+    aniList.searchResults = mapOf(TITLE to listOf(Candidate("anilist-9", TITLE)))
+    scheduler.drains.clear()
+
+    presenter(repository).test {
+      awaitState { it.rows.isNotEmpty() }
+        .eventSink(TrackingSheet.Event.OpenSearch(TrackerId.ANILIST))
+      val asking = awaitState { it.picking?.plugin == TrackerId.ANILIST }
+
+      asking.eventSink(TrackingSheet.Event.Search(TrackerId.ANILIST, TITLE))
+      val answered = awaitState { it.picking?.candidates?.isNotEmpty() == true }
+
+      answered.eventSink(TrackingSheet.Event.Bind(TrackerId.ANILIST, "anilist-9"))
+
+      // The merge adopts the 9 and fans it out; the drain runs at once and the write fails.
+      val settled = awaitState { state ->
+        state.rows.firstOrNull { it.tracker == TrackerId.BANGUMI }?.sync is LinkSync.Failed
+      }
+
+      assertEquals(listOf(Triple(TrackerId.BANGUMI, null, 9)), bangumi.writes)
+      assertEquals(listOf(30.seconds), scheduler.drains)
+      // The write waits, owed, and the tracker that already held the merged state heard nothing.
+      val owed = repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!.owed!!
+      assertEquals(9, owed.progress)
+      assertEquals(TrackerFailure.Transient, owed.failure)
+      assertTrue(aniList.writes.isEmpty())
+      assertTrue(settled.rows.first { it.tracker == TrackerId.ANILIST }.bound)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** AC-64: re-matching binds the same plugin to a different remote id — the link is replaced. */
   @Test
   fun reMatchReplacesTheLinkForThatTracker() = runTest {
@@ -425,6 +526,40 @@ class TrackingSheetPresenterTest {
       assertEquals(3, link.offset)
       assertNull(link.owed)
       assertEquals(8, link.confirmed?.progress)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Rule 10 and AC-17: an offset change whose recomputed write fails *transiently* leaves the
+   * ladder's next attempt scheduled — the write waits owed at its new due time.
+   */
+  @Test
+  fun aFailingDrainAfterAnOffsetChangeLeavesADelayedDrainScheduled() = runTest {
+    val repository = repository()
+    addItem(repository)
+    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW)
+    bangumi.writeResult = TrackerResult.Failed(TrackerFailure.Transient)
+    scheduler.drains.clear()
+
+    presenter(repository).test {
+      val state = awaitState { it.rows.firstOrNull { it.bound } != null }
+
+      state.eventSink(TrackingSheet.Event.SetOffset(TrackerId.BANGUMI, 3))
+
+      // The recomputed write (5 + 3) drained at once and failed; the ladder's first step (30 s)
+      // is scheduled and the write waits owed.
+      val settled = awaitState { it.rows.first().sync is LinkSync.Failed }
+
+      assertEquals(listOf(Triple(TrackerId.BANGUMI, null, 8)), bangumi.writes)
+      assertEquals(listOf(30.seconds), scheduler.drains)
+      // The owed write carries the local progress (rule 2); the offset maps it to remote 8 at
+      // write time — which the recorded write above is the proof of.
+      val link = repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!
+      assertEquals(3, link.offset)
+      assertEquals(5, link.owed!!.progress)
+      assertEquals(TrackerFailure.Transient, link.owed!!.failure)
+      assertTrue(settled.rows.first().sync is LinkSync.Failed)
       cancelAndIgnoreRemainingEvents()
     }
   }
