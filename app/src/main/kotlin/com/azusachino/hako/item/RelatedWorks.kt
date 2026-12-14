@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import dev.zacsweers.metro.Inject
 
 /**
@@ -17,13 +18,15 @@ import dev.zacsweers.metro.Inject
  * Nothing here is stored: a relation is the tracker's display data (AC-27) and the sync rules never
  * write it back, so the section is read once per screen and forgotten. The token is the same
  * [TokenStore] every other screen reads (AC-1) — `related` answers an empty list by default, so a
- * tracker with nothing to report costs no request and a tracker that is signed out is simply not
- * asked.
+ * tracker with nothing to report costs no request; a public-search plugin signed out is asked with
+ * the blank token (AC-59), while an auth-gated one is simply not asked.
  */
 @Inject
 class RelatedWorks(
   private val trackers: Map<TrackerId, Tracker>,
   private val tokens: TokenStore,
+  /** AC-59: the descriptor tells a public-search plugin from an auth-gated one. */
+  private val registry: TrackerPluginRegistry,
 ) {
   /**
    * AC-32: every relation the item's linked trackers report for it. A link without a stored token
@@ -35,7 +38,16 @@ class RelatedWorks(
    * hako does not collect — is dropped rather than drawn as a card that could never be added.
    */
   suspend fun of(item: Item): ItemScreen.Related {
-    val asked = item.links.mapNotNull { link -> tokens.token(link.tracker)?.let { link to it } }
+    // AC-59: a public-search plugin (Bangumi, AniList) is asked with the blank token when the
+    // owner is signed out — `token.orEmpty()`, no short-circuit, so a 0-tracker user's relations
+    // still load; an auth-gated plugin (Hardcover) without a token is not asked at all.
+    val asked =
+      item.links.mapNotNull { link ->
+        val token = tokens.token(link.tracker)
+        val public = registry.plugin(link.tracker)?.searchRequiresAuth == false
+        if (token == null && !public) return@mapNotNull null
+        link to token.orEmpty()
+      }
     if (asked.isEmpty()) return ItemScreen.Related()
 
     val cards = mutableListOf<ItemScreen.RelatedCard>()
