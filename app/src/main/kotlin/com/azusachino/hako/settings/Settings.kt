@@ -22,12 +22,28 @@ data class Settings(
   val pureBlack: Boolean = false,
   /** AC-47: how dense the Library's grid is. */
   val gridSize: GridSize = GridSize.COMFORTABLE,
-  /** AC-47: the status tab the Library opens on, which is the tab it opens on today. */
+  /** AC-47: the status tab the v0.2 Library opens on, which is the tab it opens on today. */
   val libraryTab: LibraryTab = LibraryTab.CURRENT,
+  /**
+   * AC-73: the tab the v0.3 Collection opens on, `All` first, which is the default. The old
+   * [libraryTab] stays beside it until slice 11's settings screens replace it: the feature screens
+   * switch over `LibraryTab` exhaustively, and this slice does not edit them.
+   */
+  val collectionTab: CollectionTab = CollectionTab.ALL,
   /** AC-47: the Library's item order. */
   val sortOrder: SortOrder = SortOrder.LAST_UPDATED,
   /** AC-47: progress badges drawn on the grid's cards. */
   val progressBadges: Boolean = true,
+  /**
+   * AC-72: the plugins whose pull, drain and search run, defaulting to every registered plugin so a
+   * fresh install syncs and searches with all of them; disabling one pauses it while preserving its
+   * stored `Link` rows.
+   */
+  val enabledPlugins: Set<TrackerId> = DEFAULT_ENABLED_PLUGINS,
+  /** AC-59 and AC-72: the plugins Global Search queries, defaulting to every plugin. */
+  val pinnedSearchPlugins: Set<TrackerId> = DEFAULT_ENABLED_PLUGINS,
+  /** AC-66: the Collection as a poster grid or a horizontal list of tonal tiles. */
+  val collectionViewMode: CollectionViewMode = CollectionViewMode.GRID,
   /** AC-48: the periodic pull's repeat interval; the spec's default is 6h. */
   val syncInterval: SyncInterval = SyncInterval.SIX_HOURS,
   /** AC-48: the pull waits for an unmetered network. */
@@ -61,8 +77,18 @@ enum class GridSize {
   LARGE,
 }
 
-/** AC-47: the status tab the Library opens on, the five the grid's tabs carry. */
+/** AC-47: the status tab the v0.2 Library opens on, the five the grid's tabs carry. */
 enum class LibraryTab {
+  CURRENT,
+  PLANNING,
+  COMPLETED,
+  PAUSED,
+  DROPPED,
+}
+
+/** AC-73: the Collection's tabs, `All` first with the five statuses beside it (AC-65). */
+enum class CollectionTab {
+  ALL,
   CURRENT,
   PLANNING,
   COMPLETED,
@@ -85,6 +111,15 @@ enum class SyncInterval {
   TWELVE_HOURS,
   TWENTY_FOUR_HOURS,
 }
+
+/** AC-66: the Collection's two views, persisted in DataStore. */
+enum class CollectionViewMode {
+  GRID,
+  LIST,
+}
+
+/** AC-72: the plugins every fresh install enables and pins, which is all of the registered ones. */
+val DEFAULT_ENABLED_PLUGINS: Set<TrackerId> = TrackerId.entries.toSet()
 
 /** AC-55: how often the automatic backup runs, or off. */
 enum class AutoBackup {
