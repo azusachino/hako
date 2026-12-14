@@ -460,6 +460,40 @@ class AddTrackPresenterTest {
     }
   }
 
+  /**
+   * AC-61's idempotence: *Add to Collection* on an already-progressed item carries no initial
+   * progress, so the repeat updates in place and keeps the progress it already had.
+   */
+  @Test
+  fun anAddToCollectionRepeatKeepsTheProgressOfAnAlreadyProgressedItem() = runTest {
+    aniList.searchResults = mapOf(ORIGINAL to listOf(Candidate("21", ORIGINAL)))
+    repository.addItem(
+      itemId = "item-1",
+      title = TITLE,
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 28,
+      links = listOf(Link(TrackerId.BANGUMI, REMOTE_ID)),
+      now = NOW,
+    )
+    repository.log("item-1", progress = 4)
+    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, progress = 4, updatedAt = NOW)
+    val screen = AddScreen(prefill = PREFILL)
+    val navigator = FakeNavigator(screen)
+    presenter(screen, navigator = navigator).test {
+      val state = awaitState { !it.loading }
+
+      state.eventSink(AddScreen.Event.AddToCollection)
+
+      navigator.awaitPop()
+      val item = repository.state().items.single()
+      assertEquals("item-1", item.id)
+      assertEquals("the repeat add does not wipe the progress", 4, item.progress)
+      assertEquals(Status.CURRENT, item.status)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** Without a prefill there is nothing to save; the sheet says where adding starts. */
   @Test
   fun withoutAPrefillTheSheetOffersNothingToSave() = runTest {

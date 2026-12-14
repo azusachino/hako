@@ -102,7 +102,7 @@ class ItemSetup(
     picks: List<Pick>,
     total: Int?,
     status: Status? = null,
-    progress: Int = 0,
+    progress: Int? = null,
   ): Item? {
     val confirmed =
       picks

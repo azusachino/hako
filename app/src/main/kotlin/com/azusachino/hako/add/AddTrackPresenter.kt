@@ -187,8 +187,10 @@ class AddTrackPresenter(
               }
             }
         }
-        // US-2: Mark Finished is COMPLETED at total ?: 0; Add to Collection starts at zero.
-        val initialProgress = if (status == Status.COMPLETED) total ?: 0 else 0
+        // US-2: Mark Finished is COMPLETED at total ?: 0; Add to Collection supplies no initial
+        // progress, so a repeat add on an already-progressed work keeps its progress (AC-61),
+        // and a fresh item still starts at the repository's zero.
+        val initialProgress = if (status == Status.COMPLETED) total ?: 0 else null
         val item = setup.create(kind, picks, total, status, initialProgress)
         // The write resumes this coroutine from Room's transaction executor; everything that
         // touches the composition's state or the navigator is hopped back onto the presenter's
