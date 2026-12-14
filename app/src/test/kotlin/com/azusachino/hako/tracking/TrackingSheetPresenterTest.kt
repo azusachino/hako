@@ -301,8 +301,12 @@ class TrackingSheetPresenterTest {
 
       answered.eventSink(TrackingSheet.Event.Bind(TrackerId.ANILIST, "anilist-9"))
 
-      val merged = awaitState {
-        it.rows.firstOrNull { it.tracker == TrackerId.ANILIST }?.bound == true
+      // The frame the *drain* settles into: `bound` alone arrives from the bind's transaction,
+      // before the fan-out drain has written Bangumi — Bangumi's Synced frame is what proves the
+      // drain's writes happened, so the reads below see them.
+      val merged = awaitState { state ->
+        state.rows.firstOrNull { it.tracker == TrackerId.BANGUMI }?.sync == LinkSync.Synced &&
+          state.rows.firstOrNull { it.tracker == TrackerId.ANILIST }?.bound == true
       }
 
       // The link is bound, the local item sits at the remote's 9, and Bangumi was fanned out to.
