@@ -11,11 +11,14 @@ import androidx.room3.Index
 import androidx.room3.Insert
 import androidx.room3.PrimaryKey
 import androidx.room3.Query
+import androidx.room3.Relation
 import androidx.room3.RoomDatabase
 import androidx.room3.Transaction
 import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
+import com.azusachino.hako.core.activity.ActivityEvent
+import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
@@ -49,6 +52,11 @@ object HakoConverters {
   @ColumnTypeConverter fun trackerOf(value: String): TrackerId = TrackerId.valueOf(value)
 
   @ColumnTypeConverter fun trackerTo(value: TrackerId): String = value.name
+
+  @ColumnTypeConverter
+  fun activitySourceOf(value: String): ActivitySource = ActivitySource.valueOf(value)
+
+  @ColumnTypeConverter fun activitySourceTo(value: ActivitySource): String = value.name
 
   @ColumnTypeConverter fun instantOf(value: Long): Instant = Instant.ofEpochMilli(value)
 
@@ -114,6 +122,17 @@ data class ItemEntity(
   val progress: Int,
   val total: Int?,
   val statusChangedAt: Instant,
+  /**
+   * AC-58's app-owned metadata: the cover, the names per language and the last edit, beside the
+   * engine's state. A 0-link item displays from these, so [HakoDao.save] preserves them exactly as
+   * it preserves [title], and `MIGRATION_5_6` backfills them from the links' confirmed entries.
+   */
+  val coverUrl: String? = null,
+  val titles: Titles? = null,
+  /** The ISBN the owner's add flow learned (Rule 14's guard 4), app-owned on the same terms. */
+  val isbn: String? = null,
+  /** AC-65's *Last updated* sort; an older install backfills it from `statusChangedAt`. */
+  val updatedAt: Instant = statusChangedAt,
 )
 
 /**
@@ -185,11 +204,39 @@ data class InboxEntity(
   val progress: Int?,
   val updatedAt: Instant,
   val ignored: Boolean,
+  /**
+   * AC-69's cover and names, stored with the row so TriageSheet can show them (AC-75 carries them
+   * in a backup too).
+   */
+  val coverUrl: String? = null,
+  val titles: Titles? = null,
 )
 
 /** Rule 10: a tracker whose token a 401 rejected, until the owner signs in again. */
 @Entity(tableName = "sign_in_state")
 data class SignInEntity(@PrimaryKey val tracker: TrackerId, val signedOut: Boolean)
+
+/**
+ * Rule 13's append-only row (AC-67): one activity event as Room stores it. The snapshots are the
+ * row's own, so Stats and the Recent log keep describing an item the owner later renamed or
+ * removed; nothing ever updates or deletes a row here except a backup restore replacing the whole
+ * table. Removing an item keeps its rows (no foreign key into `items`).
+ */
+@Entity(tableName = "activity_log")
+data class ActivityEventEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val timestamp: Instant,
+  val itemId: String,
+  val itemTitles: Titles,
+  val kind: Kind,
+  val source: ActivitySource,
+  val previousStatus: Status,
+  val previousProgress: Int,
+  val newStatus: Status,
+  val newProgress: Int,
+  /** Signed: a downward correction is negative, which lets Stats net it against its day. */
+  val delta: Int,
+)
 
 @Dao
 interface HakoDao {
@@ -217,6 +264,17 @@ interface HakoDao {
   @Query("SELECT * FROM inbox WHERE ignored = 0 ORDER BY tracker, remoteId")
   fun observeInbox(): Flow<List<InboxEntity>>
 
+  /**
+   * AC-74's atomic library snapshot (#1): every item with its links and their owed writes, read in
+   * **one** `@Transaction` query, so a multi-table write cannot be observed half-applied — a
+   * `combine` of three table flows emits one frame per changed table, and the frame between them
+   * shows a pending write beside the stale progress. Room re-emits this flow when any table the
+   * relations touch changes, and the emission is the post-commit state whole.
+   */
+  @Transaction
+  @Query("SELECT * FROM items")
+  fun observeItemsWithRelations(): Flow<List<ItemWithRelations>>
+
   @Insert suspend fun insertInbox(entries: List<InboxEntity>)
 
   @Query("DELETE FROM inbox WHERE tracker = :tracker AND remoteId = :remoteId")
@@ -243,6 +301,16 @@ interface HakoDao {
 
   @Insert suspend fun insertSignInState(signInState: List<SignInEntity>)
 
+  /** Rule 13: activity rows are appended, never updated. */
+  @Insert suspend fun insertActivityLog(events: List<ActivityEventEntity>)
+
+  /** AC-67: the whole log, oldest first, which a backup and the Stats screens read. */
+  @Query("SELECT * FROM activity_log ORDER BY timestamp, id")
+  suspend fun activityLog(): List<ActivityEventEntity>
+
+  /** AC-75: a restore replaces the log with the file's, so every row goes first. */
+  @Query("DELETE FROM activity_log") suspend fun clearActivityLog()
+
   @Query("DELETE FROM owed_writes") suspend fun clearOwedWrites()
 
   @Query("DELETE FROM links") suspend fun clearLinks()
@@ -261,25 +329,45 @@ interface HakoDao {
   /**
    * Saves one whole [SyncState]. Rule 2 keeps at most one owed write per link, so replacing every
    * table keeps the write and the items consistent; the caller owns the surrounding transaction.
+   *
+   * The app-owned columns — [ItemEntity.title], [ItemEntity.coverUrl], [ItemEntity.titles],
+   * [ItemEntity.isbn] and [ItemEntity.updatedAt] — are read back from the stored rows and
+   * rewritten: the engine's state cannot carry a display name, a cover or the names per language,
+   * so preserving them here is what keeps a sync write from blanking what is on screen (AC-74).
+   * `updatedAt` is the one app-owned column an edit *changes*: when the saved state's status or
+   * progress differs from the stored row's, the state's value (which `SyncEngine` stamped on the
+   * change, AC-58) wins, never below what was stored; when nothing changed, the stored value
+   * stands.
    */
   @Transaction
   suspend fun save(state: SyncState) {
-    // AC-9: the title is app data, so the engine's state cannot carry it across this rewrite.
-    val titles = items().associate { it.id to it.title }
+    val stored = items().associateBy { it.id }
     clearOwedWrites()
     clearLinks()
     clearItems()
     clearSignInState()
     insertItems(
       state.items.map {
+        val before = stored[it.id]
+        val changed =
+          before != null && (before.status != it.status || before.progress != it.progress)
         ItemEntity(
-          it.id,
-          titles[it.id],
-          it.kind,
-          it.status,
-          it.progress,
-          it.total,
-          it.statusChangedAt,
+          id = it.id,
+          title = before?.title,
+          kind = it.kind,
+          status = it.status,
+          progress = it.progress,
+          total = it.total,
+          statusChangedAt = it.statusChangedAt,
+          coverUrl = before?.coverUrl,
+          titles = before?.titles,
+          isbn = it.isbn ?: before?.isbn,
+          updatedAt =
+            when {
+              before == null -> it.updatedAt
+              changed -> maxOf(it.updatedAt, before.updatedAt)
+              else -> before.updatedAt
+            },
         )
       },
     )
@@ -372,8 +460,64 @@ object HakoMigrations {
       }
     }
 
+  /**
+   * v6 makes an item local-first (AC-58, AC-74): the app-owned cover, names, ISBN and last edit
+   * move onto `items` (backfilled from the links' confirmed entries and `statusChangedAt`, so a
+   * v0.2 library displays exactly as it did), a link's confirmed entry carries the ISBN and total
+   * Rule 14's guards read, the inbox row carries its cover and names, and Rule 13's `activity_log`
+   * arrives empty. No row is rewritten or dropped: every `ALTER` keeps the rows it has.
+   */
+  val MIGRATION_5_6: Migration =
+    object : Migration(5, 6) {
+      override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE items ADD COLUMN coverUrl TEXT")
+        connection.execSQL("ALTER TABLE items ADD COLUMN titles TEXT")
+        connection.execSQL("ALTER TABLE items ADD COLUMN isbn TEXT")
+        // The column is NOT NULL, so SQLite needs a default before the rows are rewritten; the
+        // backfill that follows replaces it with each item's own `statusChangedAt`.
+        connection.execSQL("ALTER TABLE items ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+        // AC-58: the cover and the names come from the item's links, first in the Library's
+        // display order (Bangumi, AniList, Hardcover) that a v0.2 grid read them in, and the
+        // last edit from `statusChangedAt`, which was the only clock the old schema kept.
+        connection.execSQL(
+          "UPDATE items SET " +
+            "coverUrl = (SELECT l.confirmed_coverUrl FROM links l " +
+            "WHERE l.itemId = items.id AND l.confirmed_coverUrl IS NOT NULL " +
+            "ORDER BY CASE l.tracker WHEN 'BANGUMI' THEN 0 WHEN 'ANILIST' THEN 1 ELSE 2 END LIMIT 1), " +
+            "titles = (SELECT l.confirmed_titles FROM links l " +
+            "WHERE l.itemId = items.id AND l.confirmed_titles IS NOT NULL " +
+            "ORDER BY CASE l.tracker WHEN 'BANGUMI' THEN 0 WHEN 'ANILIST' THEN 1 ELSE 2 END LIMIT 1), " +
+            "updatedAt = statusChangedAt",
+        )
+        // AC-69 and AC-75: an inbox row keeps the cover and names its pull read, so triage can
+        // show them; rows already stored keep them empty, exactly as the v5 columns start.
+        connection.execSQL("ALTER TABLE inbox ADD COLUMN coverUrl TEXT")
+        connection.execSQL("ALTER TABLE inbox ADD COLUMN titles TEXT")
+        // Slice 2's `RemoteEntry.isbn` and `RemoteEntry.total`, which Rule 14's guards 4 read:
+        // existing confirmations carry neither, which the nullable columns say.
+        connection.execSQL("ALTER TABLE links ADD COLUMN confirmed_isbn TEXT")
+        connection.execSQL("ALTER TABLE links ADD COLUMN confirmed_total INTEGER")
+        // Rule 13's append-only log (AC-67), created empty: history starts at the upgrade.
+        connection.execSQL(
+          "CREATE TABLE IF NOT EXISTS `activity_log` (" +
+            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+            "`timestamp` INTEGER NOT NULL, " +
+            "`itemId` TEXT NOT NULL, " +
+            "`itemTitles` TEXT NOT NULL, " +
+            "`kind` TEXT NOT NULL, " +
+            "`source` TEXT NOT NULL, " +
+            "`previousStatus` TEXT NOT NULL, " +
+            "`previousProgress` INTEGER NOT NULL, " +
+            "`newStatus` TEXT NOT NULL, " +
+            "`newProgress` INTEGER NOT NULL, " +
+            "`delta` INTEGER NOT NULL)",
+        )
+      }
+    }
+
   /** Every migration an existing install may need, oldest first. */
-  val ALL: List<Migration> = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+  val ALL: List<Migration> =
+    listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 }
 
 @Database(
@@ -384,13 +528,76 @@ object HakoMigrations {
       OwedWriteEntity::class,
       SignInEntity::class,
       InboxEntity::class,
+      ActivityEventEntity::class,
     ],
-  version = 5,
+  version = 6,
 )
 @ColumnTypeConverters(HakoConverters::class)
 abstract class HakoDatabase : RoomDatabase() {
   abstract fun hakoDao(): HakoDao
 }
+
+/**
+ * AC-74's #1: one item row with its links and their owed writes, read inside one `@Transaction`, so
+ * an observer never sees a pending write beside the stale progress.
+ */
+data class ItemWithRelations(
+  @Embedded val item: ItemEntity,
+  @Relation(parentColumns = ["id"], entityColumns = ["itemId"]) val links: List<LinkEntity>,
+  @Relation(parentColumns = ["id"], entityColumns = ["itemId"])
+  val owedWrites: List<OwedWriteEntity>,
+)
+
+/** One [ItemWithRelations] back to the model, with its owed writes and app-owned metadata. */
+fun ItemWithRelations.toItem(): Item {
+  val owedByLink = owedWrites.associateBy { it.tracker }
+  return item.toModel(links.map { it.toModel(owedByLink[it.tracker]?.toModel()) })
+}
+
+private fun ItemEntity.toModel(links: List<Link>): Item =
+  Item(
+    id = id,
+    kind = kind,
+    status = status,
+    progress = progress,
+    total = total,
+    statusChangedAt = statusChangedAt,
+    links = links,
+    coverUrl = coverUrl,
+    titles = titles ?: Titles(),
+    isbn = isbn,
+    updatedAt = updatedAt,
+  )
+
+/** Rule 13: one [ActivityEvent] as Room stores it — the snapshots copied, nothing recomputed. */
+fun ActivityEvent.row(): ActivityEventEntity =
+  ActivityEventEntity(
+    timestamp = timestamp,
+    itemId = itemId,
+    itemTitles = itemTitles,
+    kind = kind,
+    source = source,
+    previousStatus = previousStatus,
+    previousProgress = previousProgress,
+    newStatus = newStatus,
+    newProgress = newProgress,
+    delta = delta,
+  )
+
+/** ... and back, as Stats and the Recent log read it. */
+fun ActivityEventEntity.toModel(): ActivityEvent =
+  ActivityEvent(
+    timestamp = timestamp,
+    itemId = itemId,
+    itemTitles = itemTitles,
+    kind = kind,
+    source = source,
+    previousStatus = previousStatus,
+    previousProgress = previousProgress,
+    newStatus = newStatus,
+    newProgress = newProgress,
+    delta = delta,
+  )
 
 /** One [LinkEntity] back to the model, with its owed write and confirmation. */
 fun LinkEntity.toModel(owed: OwedWrite?): Link =
@@ -436,6 +643,10 @@ fun rowsToSyncState(
             linksByItem[item.id].orEmpty().map { link ->
               link.toModel(owedByLink[item.id to link.tracker]?.toModel())
             },
+          coverUrl = item.coverUrl,
+          titles = item.titles ?: Titles(),
+          isbn = item.isbn,
+          updatedAt = item.updatedAt,
         )
       },
     signedOut = signInState.filter { it.signedOut }.map { it.tracker }.toSet(),
