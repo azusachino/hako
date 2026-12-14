@@ -200,7 +200,12 @@ class HakoRepository(
     next
   }
 
-  /** Rules 1 and 2: log lands at once, and the drain it owes is queued behind any running one. */
+  /**
+   * Rules 1 and 2: log lands at once, and the drain it owes is queued behind any running one.
+   * [exact] is *Correct progress* (rule 4), and rule 13 classifies a row by its action, not by the
+   * diff: the correct appends a `CORRECTION` row — its downward use is the one the spec names —
+   * while every other log action appends a `LOCAL` one.
+   */
   suspend fun log(
     itemId: String,
     progress: Int? = null,
@@ -208,7 +213,7 @@ class HakoRepository(
     exact: Boolean = false,
   ): SyncState {
     val next =
-      updateLogging(Action.LocalLog) { state ->
+      updateLogging(if (exact) Action.Correction else Action.LocalLog) { state ->
         SyncEngine.log(state, itemId, clock(), progress, status, exact)
       }
     scheduler.enqueueDrain()

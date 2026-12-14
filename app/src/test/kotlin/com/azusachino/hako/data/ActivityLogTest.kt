@@ -119,6 +119,35 @@ class ActivityLogTest {
     assertEquals(2, database.hakoDao().activityLog().size)
   }
 
+  /**
+   * A downward *Correct progress* appends a `CORRECTION` row with its negative delta (rule 13): the
+   * row names its action, so Stats' `via <Plugin>`-style source badges read the truth.
+   */
+  @Test
+  fun aDownwardCorrectProgressAppendsACorrectionRow() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "corrected",
+      title = "Corrected",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = emptyList(),
+    )
+    repository.increment("corrected")
+
+    // The Correct dialog routes through `repository.log(..., exact = true)`.
+    repository.log("corrected", progress = 0, exact = true)
+
+    val rows = database.hakoDao().activityLog().map { it.toModel() }
+    assertEquals(3, rows.size)
+    val correction = rows.last()
+    assertEquals(ActivitySource.CORRECTION, correction.source)
+    assertEquals(1, correction.previousProgress)
+    assertEquals(0, correction.newProgress)
+    assertEquals(-1, correction.delta)
+  }
+
   /** A bulk import appends zero rows, however many titles arrive (rule 13). */
   @Test
   fun anImportAppendsNothing() = runTest {
