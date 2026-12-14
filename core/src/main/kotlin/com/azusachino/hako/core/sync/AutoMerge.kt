@@ -23,8 +23,8 @@ sealed interface AutoMergeDecision {
  * 3. Not ignored: `(plugin, remoteId)` is not marked ignored in the inbox.
  * 4. Exact identifier or title: an exact normalized ISBN-10/13 match — with *different* ISBNs
  *    disqualifying title matching, so Book Vol. 1 and Vol. 2 never merge — or an exact normalized
- *    title (at least 2 CJK or 4 ASCII alphanumeric characters, no fuzzy or substring matching)
- *    with a compatible `total`, so a TV series never merges with an OVA sharing a base alias.
+ *    title (at least 2 CJK or 4 ASCII alphanumeric characters, no fuzzy or substring matching) with
+ *    a compatible `total`, so a TV series never merges with an OVA sharing a base alias.
  * 5. Unique local target: exactly one item passes guards 1–4.
  * 6. Unique remote candidate: exactly one entry in the batch matches that item.
  *
@@ -38,18 +38,17 @@ object AutoMerge {
     kind: Kind,
     entries: List<RemoteEntry>,
     ignored: Set<Pair<TrackerId, String>>,
-  ): List<AutoMergeDecision> =
-    entries.map { entry ->
-      // Guard 3: an ignored entry never returns, whatever else matches.
-      if ((tracker to entry.remoteId) in ignored) return@map AutoMergeDecision.Triage(entry)
-      val localTargets = items.filter { matches(it, tracker, kind, entry) } // guards 1, 2, 4
-      if (localTargets.size != 1) return@map AutoMergeDecision.Triage(entry) // guard 5
-      val item = localTargets.single()
-      // Guard 6: the same item must not match two entries in this batch.
-      val remoteCandidates = entries.count { matches(item, tracker, kind, it) }
-      if (remoteCandidates != 1) return@map AutoMergeDecision.Triage(entry)
-      AutoMergeDecision.Link(entry, item)
-    }
+  ): List<AutoMergeDecision> = entries.map { entry ->
+    // Guard 3: an ignored entry never returns, whatever else matches.
+    if ((tracker to entry.remoteId) in ignored) return@map AutoMergeDecision.Triage(entry)
+    val localTargets = items.filter { matches(it, tracker, kind, entry) } // guards 1, 2, 4
+    if (localTargets.size != 1) return@map AutoMergeDecision.Triage(entry) // guard 5
+    val item = localTargets.single()
+    // Guard 6: the same item must not match two entries in this batch.
+    val remoteCandidates = entries.count { matches(item, tracker, kind, it) }
+    if (remoteCandidates != 1) return@map AutoMergeDecision.Triage(entry)
+    AutoMergeDecision.Link(entry, item)
+  }
 
   /** Guards 1, 2 and 4: whether one item and one pulled entry may pair at all. */
   internal fun matches(item: Item, tracker: TrackerId, kind: Kind, entry: RemoteEntry): Boolean {

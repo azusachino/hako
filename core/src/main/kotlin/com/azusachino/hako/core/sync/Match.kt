@@ -4,8 +4,8 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Titles
 
 /**
- * AC-60's counterpart suggestion: one pure function over the owner's chosen candidate and the
- * other plugin's search results. The rules are AC-36's, restated for `Add & Track`:
+ * AC-60's counterpart suggestion: one pure function over the owner's chosen candidate and the other
+ * plugin's search results. The rules are AC-36's, restated for `Add & Track`:
  *
  * - An exact ISBN match wins, and different ISBNs disqualify title matching — so a book's Volume 1
  *   never suggests Volume 2, however similar the titles.
@@ -27,14 +27,14 @@ object Match {
   }
 
   /** One side's comparable title strings: its display title plus every per-language name. */
-  internal fun titlesOf(title: String?, titles: Titles): List<String> =
-    buildList {
-      add(title.orEmpty())
-      add(titles.original.orEmpty())
-      add(titles.localized.orEmpty())
-      add(titles.romaji.orEmpty())
-      add(titles.english.orEmpty())
-    }.filter { it.isNotBlank() }
+  internal fun titlesOf(title: String?, titles: Titles): List<String> = buildList {
+    add(title.orEmpty())
+    add(titles.original.orEmpty())
+    add(titles.localized.orEmpty())
+    add(titles.romaji.orEmpty())
+    add(titles.english.orEmpty())
+  }
+    .filter { it.isNotBlank() }
 
   internal fun normalized(title: String): String =
     title.replace(Regex("\\s+"), " ").trim().lowercase()

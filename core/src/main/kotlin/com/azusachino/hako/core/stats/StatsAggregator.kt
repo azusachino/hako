@@ -7,8 +7,8 @@ import java.time.ZoneOffset
 
 /**
  * AC-70's `:core` math: the Stats tab's daily bars and this-month total, computed from Rule 13's
- * `activity_log` rows on a controllable clock — an event's day is its timestamp read in UTC, and
- * no function here reads the real clock.
+ * `activity_log` rows on a controllable clock — an event's day is its timestamp read in UTC, and no
+ * function here reads the real clock.
  *
  * The aggregation is per item per day: each item-day sums its signed deltas and clamps at `>= 0`
  * (`sumOf { it.delta }.coerceAtLeast(0)`), so a same-day downward *Correct progress* nets against
@@ -24,7 +24,9 @@ object StatsAggregator {
         val day = itemDayEvents.first().timestamp.atZone(ZoneOffset.UTC).toLocalDate()
         day to itemDayEvents.sumOf { it.delta }.coerceAtLeast(0)
       }
-      .fold(emptyMap<LocalDate, Int>()) { acc, (day, units) -> acc + (day to (acc[day] ?: 0) + units) }
+      .fold(emptyMap<LocalDate, Int>()) { acc, (day, units) ->
+        acc + (day to (acc[day] ?: 0) + units)
+      }
       .toSortedMap()
 
   /** AC-70's This-month hero number: the net units logged inside `now`'s UTC calendar month. */

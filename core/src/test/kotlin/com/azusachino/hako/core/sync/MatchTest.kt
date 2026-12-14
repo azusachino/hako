@@ -29,7 +29,8 @@ class MatchTest {
   @Test
   fun ac60_differentIsbnsDisqualifyTheTitleMatch() {
     val seed = Candidate(remoteId = "seed", title = "Placeholder Novel", isbn = "9784041010000")
-    val candidates = listOf(Candidate(remoteId = "c1", title = "Placeholder Novel", isbn = "9784049999999"))
+    val candidates =
+      listOf(Candidate(remoteId = "c1", title = "Placeholder Novel", isbn = "9784049999999"))
 
     assertNull(Match.bestMatch(seed, candidates))
   }

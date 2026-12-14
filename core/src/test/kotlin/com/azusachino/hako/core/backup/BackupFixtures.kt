@@ -217,8 +217,8 @@ val versionOneFile: String =
     .trimIndent()
 
 /**
- * A version 2 file's text, written out by hand like [versionOneFile]: it has [BackupItem.title]
- * but none of the v3 fields — no `coverUrl`, `titles` or `updatedAt` on the item, no `activityLog`
+ * A version 2 file's text, written out by hand like [versionOneFile]: it has [BackupItem.title] but
+ * none of the v3 fields — no `coverUrl`, `titles` or `updatedAt` on the item, no `activityLog`
  * section — which is exactly what the same reader backfills with its defaults (AC-75).
  */
 val versionTwoFile: String =

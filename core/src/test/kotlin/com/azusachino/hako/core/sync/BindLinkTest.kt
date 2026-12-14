@@ -69,8 +69,7 @@ class BindLinkTest {
         ),
       )
     // The tracker already confirmed more than the local item has: rule 6 adopts it.
-    val ahead =
-      remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 9, updatedAt = T1)
+    val ahead = remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 9, updatedAt = T1)
 
     val after =
       SyncEngine.bindLink(
@@ -94,8 +93,7 @@ class BindLinkTest {
       state(
         anime(status = Status.PAUSED, progress = 3, statusChangedAt = T1, updatedAt = T1),
       )
-    val stale =
-      remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 3, updatedAt = T0)
+    val stale = remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 3, updatedAt = T0)
 
     val after = SyncEngine.bindLink(before, "a1", link(TrackerId.ANILIST), stale, T1)
 
@@ -111,7 +109,10 @@ class BindLinkTest {
         anime(
           progress = 3,
           updatedAt = T0,
-          links = listOf(link(TrackerId.ANILIST, owed = OwedWrite(status = Status.CURRENT, progress = 1))),
+          links =
+            listOf(
+              link(TrackerId.ANILIST, owed = OwedWrite(status = Status.CURRENT, progress = 1)),
+            ),
         ),
       )
 
@@ -119,7 +120,10 @@ class BindLinkTest {
       SyncEngine.bindLink(
         before,
         "a1",
-        link(TrackerId.ANILIST, confirmed = remote(TrackerId.ANILIST, progress = 3, updatedAt = T0)),
+        link(
+          TrackerId.ANILIST,
+          confirmed = remote(TrackerId.ANILIST, progress = 3, updatedAt = T0),
+        ),
         remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 3, updatedAt = T0),
         T1,
       )
@@ -152,7 +156,11 @@ class BindLinkTest {
     val confirmed = remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 3, updatedAt = T0)
     val before =
       state(
-        anime(progress = 3, updatedAt = T0, links = listOf(link(TrackerId.ANILIST, confirmed = confirmed))),
+        anime(
+          progress = 3,
+          updatedAt = T0,
+          links = listOf(link(TrackerId.ANILIST, confirmed = confirmed)),
+        ),
       )
 
     val after = SyncEngine.changeOffset(before, "a1", TrackerId.ANILIST, offset = 2, now = T1)
@@ -169,7 +177,11 @@ class BindLinkTest {
     val confirmed = remote(TrackerId.ANILIST, status = Status.CURRENT, progress = 5, updatedAt = T0)
     val before =
       state(
-        anime(progress = 3, updatedAt = T0, links = listOf(link(TrackerId.ANILIST, confirmed = confirmed))),
+        anime(
+          progress = 3,
+          updatedAt = T0,
+          links = listOf(link(TrackerId.ANILIST, confirmed = confirmed)),
+        ),
       )
 
     // offset 2 maps the local 3 to the tracker's 5, which is exactly what it confirmed: rule 9.
@@ -219,7 +231,14 @@ class BindLinkTest {
         progress = 4,
         failure = TrackerFailure.Rejected("placeholder"),
       )
-    val before = state(anime(progress = 4, updatedAt = T0, links = listOf(link(TrackerId.BANGUMI, owed = rejected))))
+    val before =
+      state(
+        anime(
+          progress = 4,
+          updatedAt = T0,
+          links = listOf(link(TrackerId.BANGUMI, owed = rejected)),
+        ),
+      )
 
     val after = SyncEngine.retry(before, "a1")
 
@@ -234,5 +253,6 @@ class BindLinkTest {
     statusChangedAt: Instant = T0,
     updatedAt: Instant = statusChangedAt,
     links: List<Link> = emptyList(),
-  ): Item = Item("a1", Kind.ANIME, status, progress, total, statusChangedAt, links, updatedAt = updatedAt)
+  ): Item =
+    Item("a1", Kind.ANIME, status, progress, total, statusChangedAt, links, updatedAt = updatedAt)
 }

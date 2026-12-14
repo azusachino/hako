@@ -90,7 +90,10 @@ data class BackupData(
   val settings: Map<String, String>,
 )
 
-/** One library item. [title] and the v6 fields (AC-75) are app data: the engine's state carries none. */
+/**
+ * One library item. [title] and the v6 fields (AC-75) are app data: the engine's state carries
+ * none.
+ */
 @Serializable
 data class BackupItem(
   val id: String,
@@ -189,9 +192,9 @@ data class BackupInboxEntry(
 )
 
 /**
- * Rule 13's row as the document holds it (AC-75). The source is [ActivitySource]'s three cases,
- * and the snapshots are the row's own: they describe the item as it was when the row was written,
- * which is what the Recent log and Stats keep showing after a rename or a removal.
+ * Rule 13's row as the document holds it (AC-75). The source is [ActivitySource]'s three cases, and
+ * the snapshots are the row's own: they describe the item as it was when the row was written, which
+ * is what the Recent log and Stats keep showing after a rename or a removal.
  */
 @Serializable
 data class BackupActivityEvent(

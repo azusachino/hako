@@ -150,7 +150,10 @@ class BackupCodecTest {
     assertEquals("Placeholder Title", document.data.items.single().title)
     assertEquals(null, document.data.items.single().coverUrl)
     assertEquals(BackupTitles(), document.data.items.single().titles)
-    assertEquals(document.data.items.single().statusChangedAt, document.data.items.single().updatedAt)
+    assertEquals(
+      document.data.items.single().statusChangedAt,
+      document.data.items.single().updatedAt,
+    )
     assertTrue(document.data.activityLog.isEmpty())
   }
 

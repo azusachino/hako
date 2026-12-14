@@ -31,7 +31,8 @@ class ActivityLogTest {
   fun ac67_aLocalPlusOneAppendsOneLocalRowWithItsSignedDelta() {
     val before = state(anime(progress = 3, updatedAt = T0))
 
-    val events = ActivityLog.log(Action.LocalLog, before, SyncEngine.increment(before, "a1", T1), T1)
+    val events =
+      ActivityLog.log(Action.LocalLog, before, SyncEngine.increment(before, "a1", T1), T1)
 
     assertEquals(1, events.size)
     val event = events.single()
@@ -51,7 +52,12 @@ class ActivityLogTest {
     val before = state(anime(progress = 3, updatedAt = T0))
 
     val events =
-      ActivityLog.log(Action.LocalLog, before, SyncEngine.setStatus(before, "a1", Status.PAUSED, T1), T1)
+      ActivityLog.log(
+        Action.LocalLog,
+        before,
+        SyncEngine.setStatus(before, "a1", Status.PAUSED, T1),
+        T1,
+      )
 
     assertEquals(ActivitySource.LOCAL, events.single().source)
     assertEquals(0, events.single().delta)
@@ -148,11 +154,17 @@ class ActivityLogTest {
     assertTrue(ActivityLog.log(Action.SilentHydration, before, hydrated, T1).isEmpty())
   }
 
-  private fun remote(tracker: TrackerId, status: Status = Status.CURRENT, progress: Int? = null, updatedAt: Instant = T0) =
-    com.azusachino.hako.core.model.RemoteEntry("remote-$tracker", status, progress, updatedAt)
+  private fun remote(
+    tracker: TrackerId,
+    status: Status = Status.CURRENT,
+    progress: Int? = null,
+    updatedAt: Instant = T0,
+  ) = com.azusachino.hako.core.model.RemoteEntry("remote-$tracker", status, progress, updatedAt)
 
-  private fun link(tracker: TrackerId, confirmed: com.azusachino.hako.core.model.RemoteEntry? = null) =
-    com.azusachino.hako.core.model.Link(tracker, "remote-$tracker", confirmed = confirmed)
+  private fun link(
+    tracker: TrackerId,
+    confirmed: com.azusachino.hako.core.model.RemoteEntry? = null,
+  ) = com.azusachino.hako.core.model.Link(tracker, "remote-$tracker", confirmed = confirmed)
 
   /** The item under test: one anime with a snapshot title and the Bangumi link. */
   private fun anime(

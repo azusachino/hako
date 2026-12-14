@@ -98,8 +98,8 @@ object BackupCodec {
    * Version 1 to version 3: it adds [BackupItem.title] and the v6 fields (AC-75), so every item
    * arrives without a title, with no cover or titles, and with `updatedAt` backfilled from
    * `statusChangedAt` — the same backfill `MIGRATION_5_6` does in Room. Nothing else moves, and no
-   * item, link, owed write, inbox entry or preference is dropped; the activity section stays
-   * empty, because a version 1 file predates it (rule 13).
+   * item, link, owed write, inbox entry or preference is dropped; the activity section stays empty,
+   * because a version 1 file predates it (rule 13).
    */
   private fun migrateV1(data: BackupDataV1): BackupData =
     BackupData(

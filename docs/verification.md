@@ -79,13 +79,13 @@ The gates stay `make check`, `make validate`, and `make e2e`. Each v0.3 criterio
 | Criteria | Evidence |
 | --- | --- |
 | AC-57 | Slice 5's `make validate` plus `ShellPresenterTest` and Robolectric `ShellUiTest` covering the 3-tab bottom bar (`<600dp`), `NavigationRail` + Search FAB (`>=600dp`), and flat top bar (`Search`, `Sync`, `Settings`) |
-| AC-58 | Slice 2's `:core` `SyncEngineTest` (0-link log and completion) and Slice 4's Room `HakoRepositoryTest` (app-owned `coverUrl`, `titles`, `updatedAt`) |
+| AC-58 | Slice 2's `:core` `SyncEngineTest` (`ac58_a0LinkItemLogsOfflineWithNoOwedWrites`, `ac58_a0LinkItemCompletesAtItsKnownTotal`, the `updatedAt` bumps) and Slice 4's Room `HakoRepositoryTest` (app-owned `coverUrl`, `titles`, `updatedAt`) |
 | AC-59 | Slice 3's `:trackers` `MockEngine` tests (blank token omits `Authorization` on Bangumi/AniList `search`/`facts`/`related`; Hardcover still requires auth) and Slice 8's `SearchPresenterTest` (concurrent pinned search, recent queries, `In Collection` badge, *Create local item*) |
 | AC-60 | Slice 2's `MatchTest` and Slice 8's `AddTrackPresenterTest` covering 0, 1, and N signed-in plugins, match, no-match, and ambiguous cases |
 | AC-61 | Slice 8's `AddTrackPresenterTest` and Slice 4's `HakoRepositoryTest`: initial `OwedWrite` queued + drain enqueued when remote differs, 1 `LOCAL` activity row appended, idempotent update on an already-tracked item |
 | AC-62 | Slice 6's `HomePresenterTest` (`+1`, page edit keypad, `Finish`, snackbar `Undo` reverting item + outbox + transient `activity_log` row) and Robolectric `HomeUiTest` |
 | AC-63 | Slice 9's `make validate`, `ItemPresenterTest`, and Robolectric `ItemUiTest` (blurred hero, poster, multi-language titles, local controls, `Tracking` button, related works -> `Add & Track`, item activity slice) |
-| AC-64 | Slice 9's `TrackingSheetPresenterTest` and Slice 2's `:core` engine tests for bind-sync (merge or initial `OwedWrite`), anime offset owed recompute, unlink (rule 11), and 1-tap retry clearing backoff (AC-37) |
+| AC-64 | Slice 9's `TrackingSheetPresenterTest` and Slice 2's `:core` `BindLinkTest` (bind-sync: merge or initial `OwedWrite`, anime offset owed recompute) and `SyncEngineRuleTest` (`rule11_*`), plus 1-tap retry clearing backoff (`BindLinkTest.ac37_*`, AC-37) |
 | AC-65 | Slice 7's `CollectionPresenterTest` (live kind-filtered status counts, multi-language inline search across `Item.title` and `Item.titles`, `updatedAt` sort after `+1`) |
 | AC-66 | Slice 7's `CollectionPresenterTest`, Slice 4's `SettingsStoreTest`, and Robolectric `CollectionUiTest` (clean-cover poster grid with footer below art, horizontal tonal list tiles, `ConnectedButtonGroup` toggle persisted) |
 | AC-67 | Slice 2's and Slice 4's `ActivityLogTest`: local `+1`, page edit, `Finish`, remote-pull advance append rows; bulk `importItem` and Rule 14 silent hydration append 0 rows; deleting an item preserves historical log rows |
@@ -93,7 +93,7 @@ The gates stay `make check`, `make validate`, and `make e2e`. Each v0.3 criterio
 | AC-69 | Slice 6's `TriagePresenterTest` and Robolectric `HomeUiTest` (0 open entries renders no banner node; `> 0` renders banner opening `TriageSheet` with covers, `Link to…`, `Add to Collection`, `Ignore`) |
 | AC-70 | Slice 2's `:core` `StatsAggregatorTest` (controllable clock, same-day `+1`/`-1` correction nets to `0`, older-item downward correction clamps day at `0`) and Slice 10's `StatsPresenterTest` |
 | AC-71 | Slice 10's `StatsPresenterTest` (in-progress breakdown by kind, reverse-chronological Recent log with covers, `Local` / `via <Plugin>` badges, tap-to-open `ItemScreen`) |
-| AC-72 | Slice 4's `TrackerPluginRegistryTest` and `SettingsStoreTest`, plus Slice 11's `TrackersPresenterTest` (enable/disable pauses pull, drain, and search while preserving `Link` rows; pin toggles Global Search) |
+| AC-72 | Slice 2's `:core` `TrackerPluginTest` (the descriptor's kinds, auth gate and link URL), Slice 4's `TrackerPluginRegistryTest` and `SettingsStoreTest`, plus Slice 11's `TrackersPresenterTest` (enable/disable pauses pull, drain, and search while preserving `Link` rows; pin toggles Global Search) |
 | AC-73 | Slice 11's `make validate`, `SettingsPresenterTest`, and `CollectionSettingsPresenterTest` (top-bar Settings, 6 sections, `Collection` default tab including `All` and Grid/List persistence) |
 | AC-74 | Slice 4's `Migration5To6Test` on a real SQLite v5 fixture (backfilling `items` cover/titles/`updatedAt`, adding `inbox` cover/titles, creating `activity_log`) and `LibrarySnapshotEmissionTest` (no pending+old-progress frame after `+1`, `#1`) |
 | AC-75 | Slice 2's `:core` `BackupCodecTest` (`v1 -> v3`, `v2 -> v3`, `v3` round-trip, `v4` refused) and Slice 4's `BackupLibraryTest` (zero credentials) |

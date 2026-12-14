@@ -11,9 +11,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * AC-70's `:core` half: daily aggregation with a controllable clock — no test reads the real one.
- * A same-day downward correction nets against that day's increment, and each item-day clamps at
- * `>= 0`, so correcting an older entry never turns a day negative.
+ * AC-70's `:core` half: daily aggregation with a controllable clock — no test reads the real one. A
+ * same-day downward correction nets against that day's increment, and each item-day clamps at `>=
+ * 0`, so correcting an older entry never turns a day negative.
  */
 class StatsAggregatorTest {
 

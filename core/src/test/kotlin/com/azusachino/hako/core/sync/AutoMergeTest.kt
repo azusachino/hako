@@ -7,7 +7,6 @@ import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
-import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,13 +19,23 @@ class AutoMergeTest {
 
   private val items = listOf(book(progress = 0, isbn = "9784041010000"))
 
-  // Guard 1: exact Kind match — a pulled Book entry never merges into an Anime item of the same name.
+  // Guard 1: exact Kind match — a pulled Book entry never merges into an Anime item of the same
+  // name.
   @Test
   fun guard01_aKindMismatchFallsToTriage() {
-    val anime = listOf(Item(id = "a1", kind = Kind.ANIME, statusChangedAt = T0, titles = Titles(original = "Placeholder")))
+    val anime =
+      listOf(
+        Item(
+          id = "a1",
+          kind = Kind.ANIME,
+          statusChangedAt = T0,
+          titles = Titles(original = "Placeholder"),
+        ),
+      )
     val entry = entry(isbn = "9784041010000")
 
-    val decisions = AutoMerge.plan(anime, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry), ignored = emptySet())
+    val decisions =
+      AutoMerge.plan(anime, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry), ignored = emptySet())
 
     assertTrue(decisions.single() is AutoMergeDecision.Triage)
   }
@@ -39,7 +48,8 @@ class AutoMergeTest {
         book(progress = 0, isbn = "9784041010000", links = listOf(link(TrackerId.HARDCOVER))),
       )
 
-    val decisions = AutoMerge.plan(linked, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+    val decisions =
+      AutoMerge.plan(linked, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
 
     assertTrue(decisions.single() is AutoMergeDecision.Triage)
   }
@@ -60,7 +70,8 @@ class AutoMergeTest {
   fun guard04_conflictingIsbnsFallToTriage() {
     val otherVolume = entry(isbn = "9784049999999", title = "Placeholder Novel")
 
-    val decisions = AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, listOf(otherVolume), emptySet())
+    val decisions =
+      AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, listOf(otherVolume), emptySet())
 
     assertTrue(decisions.single() is AutoMergeDecision.Triage)
   }
@@ -103,7 +114,8 @@ class AutoMergeTest {
         book(progress = 0, isbn = "9784041010000", id = "b2"),
       )
 
-    val decisions = AutoMerge.plan(twins, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+    val decisions =
+      AutoMerge.plan(twins, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
 
     assertTrue(decisions.single() is AutoMergeDecision.Triage)
   }
@@ -149,7 +161,8 @@ class AutoMergeTest {
         title = "placeholder   novel",
       )
 
-    val decisions = AutoMerge.plan(noIsbnItem, TrackerId.HARDCOVER, Kind.BOOK, listOf(titled), emptySet())
+    val decisions =
+      AutoMerge.plan(noIsbnItem, TrackerId.HARDCOVER, Kind.BOOK, listOf(titled), emptySet())
 
     assertTrue(decisions.single() is AutoMergeDecision.Link)
   }
