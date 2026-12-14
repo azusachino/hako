@@ -587,15 +587,20 @@ class HakoRepository(
     return update { it.copy(signedOut = it.signedOut - tracker) }
   }
 
-  /** Rule 10: a write still owed after a drain schedules the next attempt at its due time. */
-  fun rescheduleOwed(state: SyncState) {
-    val delay = SyncScheduler.nextRetryDelay(state, clock()) ?: return
+  /**
+   * Rule 10: a write still owed after a drain schedules the next attempt at its due time. A
+   * disabled plugin's owed writes are not on the timer (AC-72): nothing sends them until the plugin
+   * is re-enabled, and scheduling them would re-enqueue the drain with no delay and spin for as
+   * long as the pause held.
+   */
+  suspend fun rescheduleOwed(state: SyncState) {
+    val delay = SyncScheduler.nextRetryDelay(state, clock(), enabledPlugins()) ?: return
     scheduler.enqueueDrain(delay)
   }
 
   /** The next owed write's delay, or `null` when nothing is owed. */
-  fun owedRetryDelay(state: SyncState): kotlin.time.Duration? =
-    SyncScheduler.nextRetryDelay(state, clock())
+  suspend fun owedRetryDelay(state: SyncState): kotlin.time.Duration? =
+    SyncScheduler.nextRetryDelay(state, clock(), enabledPlugins())
 
   /** AC-72: the plugin ids whose pull, drain and search run, read once per step. */
   private suspend fun enabledPlugins(): Set<TrackerId> =

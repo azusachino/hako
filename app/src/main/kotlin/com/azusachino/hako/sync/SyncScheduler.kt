@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.SyncState
 import com.azusachino.hako.core.model.TrackerFailure
+import com.azusachino.hako.core.model.TrackerId
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
@@ -77,13 +78,21 @@ interface SyncScheduler {
      * on a timer. Rule 10: a write never attempted is due now; a transient or rate-limited failure
      * retries at its `dueAt`. An unauthorized write waits for sign-in, a rejected one for a new log
      * action and a transient failure past its backoff for the next pull, so none of those is put on
-     * a timer: scheduling them would re-enqueue the drain with no delay and spin.
+     * a timer: scheduling them would re-enqueue the drain with no delay and spin. The same holds
+     * for a disabled plugin's owed write (AC-72): the pull and the drain skip it until the plugin
+     * is re-enabled, so it waits for that, not for a timer — callers pass the enabled set they ran
+     * with.
      */
-    fun nextRetryDelay(state: SyncState, now: Instant): Duration? {
+    fun nextRetryDelay(
+      state: SyncState,
+      now: Instant,
+      enabled: Set<TrackerId>,
+    ): Duration? {
       val owed =
         state.items
           .flatMap { it.links }
           .filterNot { it.tracker in state.signedOut }
+          .filter { it.tracker in enabled }
           .mapNotNull { it.owed }
           .filter { it.isTimerRetryable() }
       if (owed.isEmpty()) return null

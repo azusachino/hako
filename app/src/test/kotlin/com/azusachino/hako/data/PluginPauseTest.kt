@@ -48,7 +48,7 @@ class PluginPauseTest {
   }
 
   /** AniList disabled in the store, its tracker signed in, one owed write waiting on its link. */
-  private fun repository(store: SettingsStore): Pair<HakoRepository, FakeTracker> {
+  private fun repository(store: SettingsStore): Triple<HakoRepository, FakeTracker, TokenStore> {
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.ANILIST, "token-anilist")
     val aniList =
@@ -67,7 +67,7 @@ class PluginPauseTest {
         trackers = byId,
         clock = { NOW },
       )
-    return repository to aniList
+    return Triple(repository, aniList, tokens)
   }
 
   private suspend fun HakoRepository.saveOwedItem() {
@@ -101,22 +101,34 @@ class PluginPauseTest {
   fun aDisabledPluginIsNotAskedItsOwedWritesStayQueuedAndTheyResumeWhenEnabled() = runTest {
     val store =
       FakeSettingsStore(Settings(enabledPlugins = setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER)))
-    val (repository, aniList) = repository(store)
+    val (repository, aniList, tokens) = repository(store)
     repository.saveOwedItem()
 
     // Disabled: the pull asks the plugin for nothing — no read, so no merge from it either.
-    repository.pull()
+    val pulled = repository.pull()
     assertTrue("pull asked a disabled plugin", aniList.calls.none { it == "read" })
 
     // Disabled: the drain sends none of its owed writes; they stay queued for the resume.
-    repository.drain()
+    val drained = repository.drain()
     val held = repository.state().item("a1")!!.link(TrackerId.ANILIST)!!
     assertTrue("the owed write did not survive the pause", held.owed != null)
     assertEquals(4, held.owed!!.progress)
     assertEquals(Status.CURRENT, held.owed!!.status)
+    // Held whole: never attempted, never failed, not waiting on a timer, the tracker neither
+    // signed out nor stripped of its token while the pause held.
+    assertEquals(0, held.owed!!.attempts)
+    assertEquals(null, held.owed!!.failure)
+    assertEquals(null, held.owed!!.dueAt)
+    assertFalse(TrackerId.ANILIST in repository.state().signedOut)
+    assertEquals("token-anilist", tokens.token(TrackerId.ANILIST))
     assertTrue(aniList.writes.isEmpty())
     // The link row itself survives whole.
     assertNotNull(held)
+    // Disabled: the workers' reschedule must not put the drain on a timer — nothing sends the
+    // write while the plugin is paused, so a zero-delay drain would spin until it is re-enabled.
+    repository.rescheduleOwed(pulled)
+    repository.rescheduleOwed(drained)
+    assertTrue("a disabled plugin's owed write scheduled a drain", scheduler.drains.isEmpty())
 
     // Re-enabled: the next drain sends the write it owed all along.
     store.update { it.copy(enabledPlugins = TrackerId.entries.toSet()) }
@@ -131,7 +143,7 @@ class PluginPauseTest {
   @Test
   fun anEnabledPluginIsReadAndWrittenAsUsual() = runTest {
     val store = FakeSettingsStore()
-    val (repository, aniList) = repository(store)
+    val (repository, aniList, _) = repository(store)
     repository.saveOwedItem()
 
     repository.pull()
