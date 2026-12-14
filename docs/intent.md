@@ -97,8 +97,31 @@ hako never writes a cover, a title or a relation back to a tracker: the synced f
 - Any desktop or iOS target.
 - Propagating deletions in either direction.
 
+## v0.3 scope
+
+v0.3 makes the collection genuinely local-first, modularizes trackers behind a plugin registry, adds truthful activity statistics, and adopts a focused 3-tab Kazumi-aligned Material 3 shell.
+Canonical user flows live in [user-stories.md](user-stories.md); the structural decisions live in [ADR 0005](decisions/0005-local-first-collection-tracker-plugins-and-kazumi-shell.md).
+
+- **Local-first collection (`0..N` links):** Items live in the app's own collection with app-owned cover, multi-language titles, and `updatedAt`, whether bound to 0, 1, or N trackers. Manual local items can be created offline with no tracker account.
+- **Modular `TrackerPlugin` registry:** Trackers register through a `:core` descriptor and `:app` registry, with per-plugin `Enable` and `Pin in Global Search` preferences in Settings. Bangumi and AniList support unauthenticated public search so 0-tracker users get covers and metadata before signing in.
+- **3-tab adaptive shell:** Bottom navigation holds **Home** (active daily logging desk), **Collection** (full shelf with `All` + 5 status pill tabs, kind filter, inline search, and Grid/List toggle), and **Stats** (hero totals, 14-day bar / 12-week heatmap, in-progress breakdown, recent activity log). Wide screens (`>=600dp`) use a `NavigationRail` with a leading Search FAB. **Search**, tonal **Sync**, and **Settings** sit in the flat top bar.
+- **1-step Search to `Add & Track` / `Mark Finished`:** Global Search queries pinned enabled plugins concurrently; tapping a result opens a modal sheet with pre-selected counterparts across other signed-in plugins and dual `Add to Collection` / `Mark Finished` actions that immediately queue owed writes and drain.
+- **Detail & `TrackingSheet`:** Blurred-cover hero header, clean `0.65` poster, local controls, related works, item activity slice, and a modal `TrackingSheet` for per-plugin status/progress, inline sync state + 1-tap Retry, bind/re-match, unlink, and anime episode offset.
+- **Silent auto-merge & exception-only Home triage:** Unlinked remote pull entries satisfying strict 1-to-1 guards link and merge silently; only ambiguous or unmatched entries appear in a conditional Home banner opening `TriageSheet` with cover art.
+- **Activity log & Backup v3:** An append-only `activity_log` records local logging and remote-pull advances (never bulk imports or silent hydrations) to drive Stats, exported in `hako-backup` `version: 3` with zero credentials.
+- **Kazumi M3 tonal aesthetic:** Zero-shadow surface hierarchy (`surface` -> `surfaceContainerLow` -> `surfaceContainerHigh` -> `surfaceContainerHighest`), clean covers with metadata footers below art, and Pure Black OLED contrast that keeps tonal cards raised.
+
+## Not in v0.3
+
+- Scores, notes, comments, start and finish dates, rewatch counts.
+- Propagating deletions in either direction.
+- Franchise grouping (v0.2 AC-33, deferred past v0.3 so Room v6 stays focused).
+- Streaming, airing schedules, community comments, or discovery feeds.
+- Widgets, quick-settings tiles, notifications, desktop or iOS targets.
+
 ## Prior art
 
-- Mihon: tracker UX patterns (sign-in, search, confirm).
+- Mihon: local-first collection model and tracker UX patterns (sign-in, search, confirm).
+- Kazumi: zero-shadow Material 3 tonal surface hierarchy, clean poster cards with metadata footers below art, adaptive 3-tab/rail shell, `CollectLibraryView` controls, `InfoPage` hero, `TrackingSheet`, and `MySpaceView` stats panel.
 
 This is a reference to read; hako copies no code wholesale.

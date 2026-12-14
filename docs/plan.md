@@ -64,6 +64,15 @@ AC-43 is the owner's live check after slice 23, extended by step 7 for the setti
 - If the Bangumi app is not registered, slices 19 and 20 stay blocked and v0.2 ships without Bangumi sign-in.
 - Slice 22 is the first to drop: it is the most speculative, and nothing depends on it.
 
+### Disposition of remaining v0.2 slices
+
+Four v0.2 slices remained unlanded when v0.3 was scoped:
+
+- **Slice 17 (`AC-37` sync state & retry):** folded into v0.3 Slice 5 (top-bar Sync pill) and Slice 9 (`TrackingSheet` inline status + 1-tap Retry).
+- **Slice 21 (`AC-41` owner sync fix):** kept reserved pending the owner's description on #7; v0.3 Slices 2 and 4 separately fix dropped initial `OwedWrite`s on add/bind/offset and `#1`'s multi-flow Room snapshot flicker (`AC-74`).
+- **Slice 22 (`AC-33` franchise grouping):** deferred past v0.3 so Room v6 serves local-first `items`, `inbox` covers, and `activity_log` cleanly.
+- **Slice 23 (`AC-42` v0.2 4-tab E2E):** superseded by v0.3 Slice 12 (`AC-77`, 3-tab E2E journey).
+
 ### Before slice 20: owner actions
 
 - Register the app at <https://bgm.tv/dev/app> with the redirect `hako://bangumi-auth`, and put its id and secret in the gitignored `local.properties` as `hako.bangumi.clientId` and `hako.bangumi.clientSecret`.
@@ -93,6 +102,32 @@ Paths are relative to `app/src/main/kotlin/com/azusachino/hako/`, except the tes
 - Slices 27 and 28 both touch `library/`, and 27 lands first.
 - Slice 30 is the only one whose work is in `:core`; it can start before the shell.
 - If the Bangumi app is not registered, slice 26 still lands AniList's browser-only cleanup, Hardcover's row and sign out; Bangumi's row shows *Sign in* only once slices 19 and 20 land.
+
+## v0.3
+
+Local-first `0..N` collection, `TrackerPlugin` registry, `activity_log` + Stats, Rule 14 silent auto-merge, and the 3-tab Kazumi shell ([user-stories.md](user-stories.md), [ADR 0005](decisions/0005-local-first-collection-tracker-plugins-and-kazumi-shell.md)).
+Criteria are `AC-57` to `AC-78`, proved in [verification.md](verification.md#v03-criterion-to-evidence).
+Paths under `app/` are relative to `app/src/main/kotlin/com/azusachino/hako/` (with matching tests under `app/src/test/kotlin/com/azusachino/hako/`) unless prefixed with `core/`, `trackers/`, `docs/`, or `app/src/`.
+
+| # | Slice | Covers | Owns | Deny | Depends on | Done when |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | **Spec first & ADR 0005.** `user-stories.md`, ADR 0005, updated `intent.md`, `spec.md` (Rules 13–14, AC-57..78), `verification.md`, `plan.md`, `README.md` | all v0.3 | `docs/**`, `README.md` | `core/**`, `trackers/**`, `app/**` | none | `make check` |
+| 2 | **`:core` plugins, `0..N` engine, Rules 13–14, Stats math, Backup v3.** `TrackerPlugin` descriptor, 0-link engine & initial `OwedWrite` on add/bind/offset, `AutoMerge` (Rule 14), `ActivityEvent` (Rule 13), `StatsAggregator`, `BackupDocument` v3 + v1/v2 migrations | AC-58, AC-60, AC-64, AC-67, AC-68, AC-70, AC-72, AC-75 | `core/**` | `trackers/**`, `app/**` | 1 | `./gradlew :core:test && make check` |
+| 3 | **`:trackers` plugin descriptors & unauthenticated public search.** Plugin descriptors for Bangumi, AniList, Hardcover; omit `Authorization` when `token.isBlank()` on Bangumi/AniList `search`/`facts`/`related` | AC-59, AC-72 | `trackers/**` | `core/**`, `app/**` | 2 | `./gradlew :trackers:test && make check` |
+| 4 | **Room v6, Repository, Backup v3 wiring, Settings keys & Pure Black contrast.** `MIGRATION_5_6` (items cover/titles/`updatedAt`, inbox cover/titles, `activity_log`), `HakoDao.save()` column preservation, atomic `@Transaction` `library()` snapshot (`#1`), `TrackerPluginRegistry`, `BackupLibrary` v3, DataStore keys (`enabledPlugins`, `pinnedSearchPlugins`, `collectionViewMode`, `All` default tab), `ThemePresets.withPureBlack()` keeping `surfaceContainerLow` distinct | AC-58, AC-61, AC-66, AC-67, AC-72, AC-74, AC-75, AC-76 | `data/`, `di/`, `plugin/`, `sync/`, `settings/Settings.kt`, `settings/SettingsStore.kt`, `ui/theme/`, `app/schemas/**` | `core/**`, `trackers/**`, feature UI dirs | 2, 3 | `make check`, including `Migration5To6Test`, `LibrarySnapshotEmissionTest`, `ThemePresetsTest` |
+| 5 | **Kazumi shared UI components & 3-tab adaptive Shell.** `SysAppBar`, `TonalCard`, `ConnectedButtonGroup`, pill `TabBar`, adaptive `NavigationBar` (`<600dp`) / `NavigationRail` + Search FAB (`>=600dp`), top-bar `Search` / tonal `Sync` pill / `Settings` | AC-37, AC-57, AC-76 | `ui/components/`, `shell/` | `core/**`, `trackers/**`, `data/`, feature dirs | 4 | `make validate` plus `ShellPresenterTest` and `ShellUiTest` |
+| 6 | *(Parallel)* **Home active desk + Triage banner & `TriageSheet`.** `CURRENT` list sorted by `updatedAt` desc, `+1`, progress keypad sheet, `Finish`, snackbar `Undo`, pull-to-refresh, conditional triage banner -> `TriageSheet` | AC-62, AC-69 | `home/`, `triage/` | `collection/`, `search/`, `add/`, `item/`, `tracking/`, `stats/`, `settings/` | 5 | `make validate` plus `HomePresenterTest`, `TriagePresenterTest`, `HomeUiTest` |
+| 7 | *(Parallel)* **Collection full shelf.** `All` + 5 status pill tabs with live counts, `Kind` chips, sort, multi-language inline search, `ConnectedButtonGroup` Grid/List toggle, clean-cover poster cards & tonal list tiles | AC-65, AC-66 | `collection/` | `home/`, `triage/`, `search/`, `add/`, `item/`, `tracking/`, `stats/`, `settings/` | 5 | `make validate` plus `CollectionPresenterTest`, `CollectionUiTest` |
+| 8 | *(Parallel)* **Global Search + `Add & Track` / `Mark Finished` sheet + Local item create.** Pinned `64dp` `SearchBar`, concurrent pinned-plugin search, recent queries, `In Collection` badge, *Create local item*, `Add & Track` modal sheet with counterpart pre-selection and idempotent 1-step save + drain | AC-59, AC-60, AC-61 | `search/`, `add/` | `home/`, `triage/`, `collection/`, `item/`, `tracking/`, `stats/`, `settings/` | 5 | `make validate` plus `SearchPresenterTest`, `AddTrackPresenterTest` |
+| 9 | *(Parallel)* **Kazumi Detail page + `TrackingSheet`.** Blurred-cover hero, `0.65` poster, local controls + Rule 4 correction, related works -> `Add & Track`, item activity slice, `TrackingSheet` (2-cell bar, inline sync state + 1-tap Retry, bind/re-match/unlink/offset) | AC-37, AC-63, AC-64 | `item/`, `tracking/` | `home/`, `triage/`, `collection/`, `search/`, `add/`, `stats/`, `settings/` | 5, 8 | `make validate` plus `ItemPresenterTest`, `TrackingSheetPresenterTest`, `ItemUiTest` |
+| 10 | *(Parallel)* **Stats tab.** `primaryContainer` `28dp` hero panel (Completed by kind, Active, This month), 14-day bar / 12-week heatmap, in-progress breakdown, reverse-chronological Recent log with tap-to-open `ItemScreen` | AC-70, AC-71 | `stats/` | `home/`, `triage/`, `collection/`, `search/`, `add/`, `item/`, `tracking/`, `settings/` | 5 | `make validate` plus `StatsPresenterTest` |
+| 11 | *(Parallel)* **Settings -> Trackers (enable/pin) & Collection display + retire `inbox/` tab.** Plugin Enable/Pin toggles in `Settings -> Trackers`, rename `Settings -> Library` to `Collection` (`All` tab, Grid/List), remove legacy `inbox/` screen | AC-72, AC-73 | `settings/trackers/`, `settings/library/`, `settings/SettingsScreen.kt`, `inbox/` (removed) | `home/`, `triage/`, `collection/`, `search/`, `add/`, `item/`, `tracking/`, `stats/` | 5, 6, 7 | `make validate` plus `TrackersPresenterTest`, `SettingsPresenterTest`, `CollectionSettingsPresenterTest` |
+| 12 | **v0.3 E2E emulator journey.** Fake trackers + `E2eJourneyTest` driving Settings sign-in, Global Search `Mark Finished` & `Add to Collection`, Home offline `+1`, drain, pull silent auto-merge + Home Triage banner, Stats verification | AC-77 | `app/src/androidTest/**`, `app/src/debug/**` | `core/**`, `trackers/**`, `docs/**` | 6, 7, 8, 9, 10, 11 | `make validate && make e2e` with `ANDROID_SERIAL` |
+
+AC-78 is the owner's live check on a physical phone after Slice 12.
+
+- Slices 1 -> 2 -> 3 -> 4 -> 5 form the serial spine; once Slice 5 lands, Slices 6, 7, 8, and 10 can run in parallel lanes with disjoint `Owns` directories.
+- Slice 9 depends on Slice 8's `Add & Track` sheet entry point for related works; Slice 11 removes legacy `inbox/` once Slice 6 replaces it with Home triage.
 
 ## Rules for every slice
 

@@ -72,6 +72,35 @@ The gates and the gate list above do not change; each v0.2 criterion is proved b
 | AC-55 | Slice 32's `make check` for the schedule choices, the retention count and the failure reason on the row; the owner's live check picks a real folder |
 | AC-56 | Slice 33's `make validate` plus a presenter test for the version, the license and the source link |
 
+## v0.3 criterion to evidence
+
+The gates stay `make check`, `make validate`, and `make e2e`. Each v0.3 criterion is proved by the *done when* of the slice that builds it, numbered as in the [v0.3 plan](plan.md#v03).
+
+| Criteria | Evidence |
+| --- | --- |
+| AC-57 | Slice 5's `make validate` plus `ShellPresenterTest` and Robolectric `ShellUiTest` covering the 3-tab bottom bar (`<600dp`), `NavigationRail` + Search FAB (`>=600dp`), and flat top bar (`Search`, `Sync`, `Settings`) |
+| AC-58 | Slice 2's `:core` `SyncEngineTest` (0-link log and completion) and Slice 4's Room `HakoRepositoryTest` (app-owned `coverUrl`, `titles`, `updatedAt`) |
+| AC-59 | Slice 3's `:trackers` `MockEngine` tests (blank token omits `Authorization` on Bangumi/AniList `search`/`facts`/`related`; Hardcover still requires auth) and Slice 8's `SearchPresenterTest` (concurrent pinned search, recent queries, `In Collection` badge, *Create local item*) |
+| AC-60 | Slice 2's `MatchTest` and Slice 8's `AddTrackPresenterTest` covering 0, 1, and N signed-in plugins, match, no-match, and ambiguous cases |
+| AC-61 | Slice 8's `AddTrackPresenterTest` and Slice 4's `HakoRepositoryTest`: initial `OwedWrite` queued + drain enqueued when remote differs, 1 `LOCAL` activity row appended, idempotent update on an already-tracked item |
+| AC-62 | Slice 6's `HomePresenterTest` (`+1`, page edit keypad, `Finish`, snackbar `Undo` reverting item + outbox + transient `activity_log` row) and Robolectric `HomeUiTest` |
+| AC-63 | Slice 9's `make validate`, `ItemPresenterTest`, and Robolectric `ItemUiTest` (blurred hero, poster, multi-language titles, local controls, `Tracking` button, related works -> `Add & Track`, item activity slice) |
+| AC-64 | Slice 9's `TrackingSheetPresenterTest` and Slice 2's `:core` engine tests for bind-sync (merge or initial `OwedWrite`), anime offset owed recompute, unlink (rule 11), and 1-tap retry clearing backoff (AC-37) |
+| AC-65 | Slice 7's `CollectionPresenterTest` (live kind-filtered status counts, multi-language inline search across `Item.title` and `Item.titles`, `updatedAt` sort after `+1`) |
+| AC-66 | Slice 7's `CollectionPresenterTest`, Slice 4's `SettingsStoreTest`, and Robolectric `CollectionUiTest` (clean-cover poster grid with footer below art, horizontal tonal list tiles, `ConnectedButtonGroup` toggle persisted) |
+| AC-67 | Slice 2's and Slice 4's `ActivityLogTest`: local `+1`, page edit, `Finish`, remote-pull advance append rows; bulk `importItem` and Rule 14 silent hydration append 0 rows; deleting an item preserves historical log rows |
+| AC-68 | Slice 2's `:core` `AutoMergeTest`: one named test per guard (kind mismatch, plugin slot taken, ignored, conflicting ISBN or `total`, 1-to-many local or batch ambiguity, happy 1-to-1 merge + fan-out) |
+| AC-69 | Slice 6's `TriagePresenterTest` and Robolectric `HomeUiTest` (0 open entries renders no banner node; `> 0` renders banner opening `TriageSheet` with covers, `Link to…`, `Add to Collection`, `Ignore`) |
+| AC-70 | Slice 2's `:core` `StatsAggregatorTest` (controllable clock, same-day `+1`/`-1` correction nets to `0`, older-item downward correction clamps day at `0`) and Slice 10's `StatsPresenterTest` |
+| AC-71 | Slice 10's `StatsPresenterTest` (in-progress breakdown by kind, reverse-chronological Recent log with covers, `Local` / `via <Plugin>` badges, tap-to-open `ItemScreen`) |
+| AC-72 | Slice 4's `TrackerPluginRegistryTest` and `SettingsStoreTest`, plus Slice 11's `TrackersPresenterTest` (enable/disable pauses pull, drain, and search while preserving `Link` rows; pin toggles Global Search) |
+| AC-73 | Slice 11's `make validate`, `SettingsPresenterTest`, and `CollectionSettingsPresenterTest` (top-bar Settings, 6 sections, `Collection` default tab including `All` and Grid/List persistence) |
+| AC-74 | Slice 4's `Migration5To6Test` on a real SQLite v5 fixture (backfilling `items` cover/titles/`updatedAt`, adding `inbox` cover/titles, creating `activity_log`) and `LibrarySnapshotEmissionTest` (no pending+old-progress frame after `+1`, `#1`) |
+| AC-75 | Slice 2's `:core` `BackupCodecTest` (`v1 -> v3`, `v2 -> v3`, `v3` round-trip, `v4` refused) and Slice 4's `BackupLibraryTest` (zero credentials) |
+| AC-76 | Slice 4's `ThemePresetsTest` asserting `pureBlackScheme.surface == Color.Black` and `pureBlackScheme.surfaceContainerLow != Color.Black`, plus Slice 5's `make validate` |
+| AC-77 | Slice 12's `make e2e` with `ANDROID_SERIAL` naming an API 35 emulator |
+| AC-78 | The owner's live check below, extended by step 8 |
+
 ## Owner live check
 
 Run by the owner on a real device with real accounts, after `make validate` and `make e2e` pass; agents cannot do this because it needs the owner's tokens.
@@ -83,6 +112,7 @@ Run by the owner on a real device with real accounts, after `make validate` and 
 5. Turn on airplane mode, +1, turn it off, and see the owed writes drain.
 6. For v0.2 (AC-43): walk the four tabs, open a detail page, and check that covers, per-tracker titles, the sync state and the retry look right on the phone, in both themes.
 7. For the settings slices (AC-44 to AC-56): pick another preset and turn on Pure black, see the app change without a restart, restart it and see them kept; create a backup file, restore it, and check with a text editor that it holds no token, secret or account name; set a daily auto backup into a folder and see the files appear and the old ones drop off.
+8. For v0.3 (AC-78): walk `Home`, `Collection` (Grid and List, inline search), and `Stats` on a physical phone in light, dark, and Pure Black themes (confirming tonal cards stay visibly raised on OLED); search unsigned-in and add a 0-tracker item; sign in, use Global Search `Mark Finished` and `Add to Collection`, open `TrackingSheet` to bind/retry/set offset, verify a pulled unmatched entry triggers the Home triage banner -> `TriageSheet`, and round-trip a Backup v3 file.
 
 ## Not covered by the gates
 
