@@ -174,9 +174,11 @@ private fun ThemePreset.scheme(dark: Boolean): ColorScheme {
 }
 
 /**
- * AC-45: Pure black, over a dark scheme. The page and the flat containers become `#000000`; the
+ * AC-76: Pure black, over a dark scheme. The page and the flat containers become `#000000`; the
  * higher containers keep their tone above black, so a card still reads as raised instead of
- * dissolving into the page.
+ * dissolving into the page. `surfaceContainerLow` stays at `neutral.tone(10)` — the zero-elevation
+ * tonal cards draw on it, and black-on-black would hide them on OLED screens (ADR 0005), so only
+ * `background`, `surface`, `surfaceDim` and `surfaceContainerLowest` are emptied.
  */
 internal fun ColorScheme.withPureBlack(): ColorScheme =
   copy(
@@ -184,5 +186,4 @@ internal fun ColorScheme.withPureBlack(): ColorScheme =
     surface = Color.Black,
     surfaceDim = Color.Black,
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color.Black,
   )
