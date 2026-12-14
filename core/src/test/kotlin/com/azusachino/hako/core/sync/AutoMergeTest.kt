@@ -202,7 +202,7 @@ class AutoMergeTest {
         )
         .single() as AutoMergeDecision.Link
 
-    val hydrated = SyncEngine.hydrate(before, TrackerId.HARDCOVER, decision)
+    val hydrated = SyncEngine.hydrate(before, TrackerId.HARDCOVER, decision, T1)
 
     val merged = hydrated.item("b1")!!
     // Rules 6 and 7: the just-read entry's progress and status are adopted.

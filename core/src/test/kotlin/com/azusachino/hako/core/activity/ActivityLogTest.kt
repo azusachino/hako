@@ -97,6 +97,7 @@ class ActivityLogTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     val events = ActivityLog.log(Action.RemotePull, before, merged, T1)
@@ -122,6 +123,7 @@ class ActivityLogTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
 
     assertTrue(ActivityLog.log(Action.RemotePull, before, merged, T1).isEmpty())

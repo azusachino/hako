@@ -49,7 +49,26 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
   }
 
   /** A pull reads each linked entry; rule 7's merge is in [SyncEngine.mergePull]. */
+  suspend fun pull(state: SyncState, tokens: Map<TrackerId, String>, now: Instant): SyncState {
+    val (next, readings) = readAll(state, tokens)
+    return SyncEngine.mergePull(next, readings, now)
+  }
+
+  /**
+   * The repository's clock-less pull, kept for the `:app` caller this lane cannot edit: the merge
+   * is stamped with the newest instant the reads brought back, so a pull that advances anything
+   * still records `updatedAt` (AC-58). No entry means no change, so the fallback never decides.
+   */
   suspend fun pull(state: SyncState, tokens: Map<TrackerId, String>): SyncState {
+    val (next, readings) = readAll(state, tokens)
+    val newest = readings.mapNotNull { it.entry?.updatedAt }.maxOrNull() ?: Instant.EPOCH
+    return SyncEngine.mergePull(next, readings, newest)
+  }
+
+  private suspend fun readAll(
+    state: SyncState,
+    tokens: Map<TrackerId, String>,
+  ): Pair<SyncState, List<PullReading>> {
     var next = state
     val readings = mutableListOf<PullReading>()
     for (item in state.items) {
@@ -66,7 +85,7 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
         }
       }
     }
-    return SyncEngine.mergePull(next, readings)
+    return next to readings
   }
 
   private suspend fun drainLink(

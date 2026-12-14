@@ -67,13 +67,15 @@ object SyncEngine {
 
   /**
    * Rules 6 to 9 and 11: adopt the highest remote progress, adopt a remote status only when it is
-   * newer than the local change, then owe a write to every link that now differs.
+   * newer than the local change, then owe a write to every link that now differs. [now] is the
+   * pull's instant: it stamps `Item.updatedAt` on every change the merge records (AC-58), the way a
+   * local action stamps it.
    */
-  fun mergePull(state: SyncState, readings: List<PullReading>): SyncState {
+  fun mergePull(state: SyncState, readings: List<PullReading>, now: Instant): SyncState {
     val byItem = readings.groupBy { it.itemId }
     if (byItem.isEmpty()) return state
     return state.copy(
-      items = state.items.map { item -> byItem[item.id]?.let { mergeItem(item, it) } ?: item },
+      items = state.items.map { item -> byItem[item.id]?.let { mergeItem(item, it, now) } ?: item },
     )
   }
 
@@ -128,7 +130,7 @@ object SyncEngine {
       return withLink // rule 9: it already confirmed exactly this
     }
     // Rules 6 to 8: adopt what the tracker confirmed, then fan the merge out to every other link.
-    val merged = mergePull(withLink, listOf(PullReading(itemId, link.tracker, remote)))
+    val merged = mergePull(withLink, listOf(PullReading(itemId, link.tracker, remote)), now)
     val mergedItem = merged.item(itemId)!!
     val fanOut =
       mergedItem.copy(
@@ -160,7 +162,12 @@ object SyncEngine {
    * [com.azusachino.hako.core.activity.Action.SilentHydration] around this; the hydration itself
    * appends nothing.
    */
-  fun hydrate(state: SyncState, tracker: TrackerId, decision: AutoMergeDecision.Link): SyncState {
+  fun hydrate(
+    state: SyncState,
+    tracker: TrackerId,
+    decision: AutoMergeDecision.Link,
+    now: Instant,
+  ): SyncState {
     val itemId = decision.item.id
     val item = state.item(itemId) ?: return state
     val linked = addLink(state, itemId, Link(tracker, decision.entry.remoteId))
@@ -175,7 +182,7 @@ object SyncEngine {
         .filter { it.tracker != tracker && it.confirmed != null }
         .forEach { add(PullReading(itemId, it.tracker, it.confirmed)) }
     }
-    return mergePull(linked, readings)
+    return mergePull(linked, readings, now)
   }
 
   /**
@@ -235,7 +242,7 @@ object SyncEngine {
     )
   }
 
-  private fun mergeItem(item: Item, readings: List<PullReading>): Item {
+  private fun mergeItem(item: Item, readings: List<PullReading>, now: Instant): Item {
     val entries = readings.mapNotNull { reading ->
       item.link(reading.tracker)?.let { reading to it }
     }
@@ -291,15 +298,16 @@ object SyncEngine {
       }
 
     val changed = status != item.status || progress != item.progress
-    // AC-58: a pull merge that advances the item bumps updatedAt on the same clock as a local
-    // edit, and never moves it backwards — with no status adopted, statusChangedAt is the item's
-    // old value, so a progress-only advance takes the max.
+    // AC-58: a pull merge that advances the item stamps updatedAt on the same clock as a local
+    // edit — [now] records any status or progress change, even one an already-confirmed status
+    // hides from statusChangedAt — and never moves it backwards: the max keeps the newest of the
+    // item's own value, the adopted status's instant and the pull.
     return item.copy(
       status = status,
       statusChangedAt = statusChangedAt,
       progress = progress,
       links = links,
-      updatedAt = if (changed) maxOf(item.updatedAt, statusChangedAt) else item.updatedAt,
+      updatedAt = if (changed) maxOf(item.updatedAt, statusChangedAt, now) else item.updatedAt,
     )
   }
 }

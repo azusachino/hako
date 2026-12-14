@@ -67,6 +67,7 @@ class SyncEngineTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
           ),
         ),
+        now = T1,
       )
     assertEquals(7, advanced.item("a1")!!.progress)
     assertEquals(T1, advanced.item("a1")!!.updatedAt)
@@ -81,6 +82,7 @@ class SyncEngineTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
           ),
         ),
+        now = T1.plusSeconds(60),
       )
     assertEquals(T1, unchanged.item("a1")!!.updatedAt)
   }
@@ -104,10 +106,55 @@ class SyncEngineTest {
             remote(TrackerId.BANGUMI, progress = 7, updatedAt = T0),
           ),
         ),
+        now = T0,
       )
 
     assertEquals(7, pulled.item("a1")!!.progress)
     assertEquals(T1, pulled.item("a1")!!.updatedAt)
+  }
+
+  @Test
+  fun ac58_aProgressOnlyPullOnAConfirmedLinkBumpsUpdatedAt() {
+    // The verifier's probe: the link already confirmed the pulled status, so only progress
+    // advances — and every progress change still records updatedAt (docs/spec.md Model, ADR 0005).
+    val confirmed =
+      state(
+        localAnime(
+          progress = 3,
+          updatedAt = T0,
+          links = listOf(link(TrackerId.BANGUMI, confirmed = remote(TrackerId.BANGUMI))),
+        ),
+      )
+
+    val pulled =
+      SyncEngine.mergePull(
+        confirmed,
+        listOf(
+          PullReading(
+            "a1",
+            TrackerId.BANGUMI,
+            remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
+          ),
+        ),
+        now = T1,
+      )
+    assertEquals(7, pulled.item("a1")!!.progress)
+    assertEquals(T1, pulled.item("a1")!!.updatedAt)
+
+    // A pull that changes nothing leaves updatedAt alone, even at a later pull time.
+    val unchanged =
+      SyncEngine.mergePull(
+        pulled,
+        listOf(
+          PullReading(
+            "a1",
+            TrackerId.BANGUMI,
+            remote(TrackerId.BANGUMI, progress = 7, updatedAt = T1),
+          ),
+        ),
+        now = T2,
+      )
+    assertEquals(T1, unchanged.item("a1")!!.updatedAt)
   }
 
   @Test
