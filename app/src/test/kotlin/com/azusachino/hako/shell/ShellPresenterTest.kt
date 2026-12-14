@@ -22,6 +22,7 @@ import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsScreen
+import com.azusachino.hako.settings.SettingsSection
 import com.slack.circuit.runtime.screen.CircuitSaver
 import com.slack.circuit.runtime.screen.LocalCircuitSaver
 import com.slack.circuit.test.CircuitReceiveTurbine
@@ -197,6 +198,18 @@ class ShellPresenterTest {
     assertEquals(SettingsScreen, state.navStack.topRecord?.screen)
     assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
     cancelAndIgnoreRemainingEvents()
+  }
+
+  /**
+   * AC-46 as amended by AC-57 and AC-73: Settings keeps its six sections — the titles its index
+   * names — wherever the shell holds them. Slice 11 renames "Library" to "Collection".
+   */
+  @Test
+  fun settingsNamesItsSixSections() {
+    assertEquals(
+      listOf("Appearance", "Library", "Sync", "Trackers", "Backup", "About"),
+      SettingsSection.entries.map { it.title },
+    )
   }
 
   /** AC-37: an empty repository owes nothing, so the pill reads synced. */
