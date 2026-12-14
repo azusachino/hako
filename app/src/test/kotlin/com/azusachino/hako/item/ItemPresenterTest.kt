@@ -21,11 +21,16 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.plugin.TrackerPluginRegistry
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,6 +55,7 @@ class ItemPresenterTest {
   private lateinit var scheduler: FakeScheduler
   private lateinit var tokens: TokenStore
   private lateinit var bangumi: FakeRelatedTracker
+  private lateinit var hardcover: FakeRelatedTracker
 
   @Before
   fun setUp() {
@@ -58,6 +64,7 @@ class ItemPresenterTest {
     scheduler = FakeScheduler()
     tokens = TokenStore(File(context.filesDir, "tokens-${UUID.randomUUID()}"))
     bangumi = FakeRelatedTracker(TrackerId.BANGUMI)
+    hardcover = FakeRelatedTracker(TrackerId.HARDCOVER)
   }
 
   @After
@@ -517,18 +524,31 @@ class ItemPresenterTest {
     }
   }
 
-  /** AC-32: signed out of the only tracker that could answer, so the section is not drawn. */
+  /**
+   * AC-59: a signed-out *public-search* plugin is asked with the blank token — `token.orEmpty()`,
+   * no short-circuit — so its relations still load; the auth-gated Hardcover link is not asked at
+   * all.
+   */
   @Test
-  fun signedOutEverywhereHasNoSection() = runTest {
+  fun signedOutPublicPluginsAreAskedWithTheBlankTokenAndAuthGatedOnesAreNot() = runTest {
     bangumi.answer = { TrackerResult.Ok(listOf(SEQUEL)) }
     val repository = repository()
-    add(repository)
+    add(
+      repository,
+      links =
+        listOf(
+          Link(TrackerId.BANGUMI, "remote-bangumi"),
+          Link(TrackerId.HARDCOVER, "remote-hardcover"),
+        ),
+    )
 
     presenter(repository).test {
       val state = awaitState { !it.gone && !it.related.loading }
 
-      assertFalse(state.related.shown)
-      assertTrue(bangumi.relatedCalls.isEmpty())
+      // Bangumi read publicly, with the blank token; Hardcover was never asked.
+      assertEquals(listOf("" to "remote-bangumi"), bangumi.relatedCalls)
+      assertTrue(hardcover.relatedCalls.isEmpty())
+      assertEquals(listOf(SEQUEL.remoteId), state.related.cards.map { it.remoteId })
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -669,17 +689,6 @@ class ItemPresenterTest {
     return repository.state().item(ITEM_ID)!!
   }
 
-  private fun presenter(
-    repository: HakoRepository,
-    navigator: FakeNavigator = FakeNavigator(ItemScreen(ITEM_ID)),
-  ): ItemPresenter =
-    ItemPresenter(
-      navigator,
-      ItemScreen(ITEM_ID),
-      repository,
-      RelatedWorks(mapOf(TrackerId.BANGUMI to bangumi), tokens),
-    )
-
   private suspend fun CircuitReceiveTurbine<ItemScreen.State>.awaitState(
     predicate: (ItemScreen.State) -> Boolean,
   ): ItemScreen.State {
@@ -688,6 +697,32 @@ class ItemPresenterTest {
       if (predicate(state)) return state
     }
     throw AssertionError("No emitted state matched after 20 items")
+  }
+
+  /** The presenter under test, over Bangumi (public search) and Hardcover (auth-gated). */
+  private fun presenter(
+    repository: HakoRepository,
+    navigator: FakeNavigator = FakeNavigator(ItemScreen(ITEM_ID)),
+  ): ItemPresenter =
+    ItemPresenter(
+      navigator,
+      ItemScreen(ITEM_ID),
+      repository,
+      RelatedWorks(
+        mapOf(TrackerId.BANGUMI to bangumi, TrackerId.HARDCOVER to hardcover),
+        tokens,
+        TrackerPluginRegistry(FakeStore()),
+      ),
+    )
+
+  private class FakeStore(initial: Settings = Settings()) : SettingsStore {
+    private val state = MutableStateFlow(initial)
+
+    override val settings: Flow<Settings> = state
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+      state.value = transform(state.value)
+    }
   }
 
   private companion object {
