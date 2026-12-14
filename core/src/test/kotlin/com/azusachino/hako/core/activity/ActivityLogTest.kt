@@ -128,6 +128,25 @@ class ActivityLogTest {
   }
 
   @Test
+  fun ac67_anAddedItemAppendsOneLocalRow() {
+    // "Add to Collection" (AC-61): before holds nothing, and the one-step save creates the item
+    // at episode 3, CURRENT — exactly one LOCAL row whose previous state is the default one.
+    val before = SyncState(items = emptyList())
+    val after = state(anime(progress = 3, status = Status.CURRENT, updatedAt = T1))
+
+    val events = ActivityLog.log(Action.LocalLog, before, after, T1)
+
+    assertEquals(1, events.size)
+    val event = events.single()
+    assertEquals(ActivitySource.LOCAL, event.source)
+    assertEquals(Status.PLANNING, event.previousStatus)
+    assertEquals(0, event.previousProgress)
+    assertEquals(Status.CURRENT, event.newStatus)
+    assertEquals(3, event.newProgress)
+    assertEquals(3, event.delta)
+  }
+
+  @Test
   fun ac67_aBulkCollectionImportAppendsZeroRows() {
     val before = SyncState(items = emptyList())
     val after = state(anime(progress = 3, updatedAt = T1)) // the row importItem created

@@ -64,25 +64,36 @@ object ActivityLog {
   /**
    * The rows [action] appends for the change from [before] to [after]. An import and a silent
    * hydration append zero rows (rule 13); a remote pull appends a row only for an item whose local
-   * progress or status actually advanced; a local action appends one row per changed item.
+   * progress or status actually advanced; a local action appends one row per changed item, and an
+   * item [before] does not hold is an add: its previous state is the default one.
    */
   fun log(action: Action, before: SyncState, after: SyncState, now: Instant): List<ActivityEvent> =
     when (action) {
       Action.Import,
       Action.SilentHydration -> emptyList()
       else ->
-        changed(before, after).map { (previous, current) ->
+        changed(action, before, after).map { (previous, current) ->
           row(action, previous, current, now)
         }
     }
 
   private fun changed(
+    action: Action,
     before: SyncState,
     after: SyncState,
   ): List<Pair<Item, Item>> =
     after.items.mapNotNull { current ->
-      val previous = before.item(current.id) ?: return@mapNotNull null
-      if (previous.progress == current.progress && previous.status == current.status) {
+      val stored = before.item(current.id)
+      // Rule 13's add/quick-finish (AC-61): the item itself is new, so its previous state is the
+      // default one (progress 0, PLANNING) and the add appends its one row however quiet the edit
+      // was. No other action creates items, so only LocalLog treats absence this way.
+      if (stored == null && action != Action.LocalLog) return@mapNotNull null
+      val previous =
+        stored
+          ?: Item(id = current.id, kind = current.kind, statusChangedAt = current.statusChangedAt)
+      if (
+        stored != null && previous.progress == current.progress && previous.status == current.status
+      ) {
         return@mapNotNull null
       }
       previous to current
