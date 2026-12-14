@@ -4,6 +4,7 @@ import android.content.Context
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
@@ -82,7 +83,15 @@ class TriageSheetPresenterTest {
         TrackerId.ANILIST,
         collectionEntries =
           listOf(
-            RemoteEntry("2002", Status.PLANNING, 3, NOW, title = "Stray Entry"),
+            RemoteEntry(
+              "2002",
+              Status.PLANNING,
+              3,
+              NOW,
+              title = "Stray Entry",
+              coverUrl = "https://example.test/2002.jpg",
+              titles = Titles(original = "Stray Entry", localized = "迷えた作品", english = "The Stray"),
+            ),
           ),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
@@ -90,7 +99,7 @@ class TriageSheetPresenterTest {
     return repository
   }
 
-  /** AC-69: the sheet reads the open entries with their names, pulled state and link targets. */
+  /** AC-69: the sheet reads the open entries with their covers, names, state and link targets. */
   @Test
   fun theEntriesCarryTheirNamesStateAndTargets() = runTest {
     TriageSheetPresenter(pulledRepository()).test {
@@ -98,6 +107,12 @@ class TriageSheetPresenterTest {
       val entry = state.entries.single()
 
       assertEquals("Stray Entry", entry.title)
+      // AC-69: the cover and names the pull stored reach the sheet's rows.
+      assertEquals("https://example.test/2002.jpg", entry.coverUrl)
+      assertEquals(
+        Titles(original = "Stray Entry", localized = "迷えた作品", english = "The Stray"),
+        entry.titles,
+      )
       assertEquals(TrackerId.ANILIST, entry.tracker)
       assertEquals("2002", entry.remoteId)
       assertEquals(Kind.ANIME, entry.kind)

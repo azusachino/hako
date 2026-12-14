@@ -5,6 +5,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 
 /**
@@ -20,6 +21,11 @@ data class InboxEntry(
   val status: Status,
   val progress: Int?,
   val updatedAt: java.time.Instant,
+  /**
+   * AC-69's cover and names, stored with the row by the pull (slice 4b) and shown by TriageSheet.
+   */
+  val coverUrl: String? = null,
+  val titles: Titles? = null,
 ) {
   /** AC-22: the row's name. A collection read carries no title, so the fallback names the entry. */
   val label: String
@@ -31,7 +37,7 @@ data class InboxEntry(
 }
 
 internal fun InboxEntity.toModel(): InboxEntry =
-  InboxEntry(tracker, remoteId, title, kind, status, progress, updatedAt)
+  InboxEntry(tracker, remoteId, title, kind, status, progress, updatedAt, coverUrl, titles)
 
 /** AC-22's answers all start from a link born confirmed from the pulled entry (rule 9). */
 internal fun InboxEntry.link(): Link =

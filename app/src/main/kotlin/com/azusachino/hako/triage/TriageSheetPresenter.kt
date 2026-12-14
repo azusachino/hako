@@ -78,11 +78,9 @@ private fun InboxEntry.row(library: Library): TriageSheet.Entry {
     tracker = tracker,
     remoteId = remoteId,
     title = label,
-    // AC-69's cover and names ride on the repository's inbox read model; until that read model
-    // carries the columns the pull stored (the change sits in data/, outside this lane), the
-    // sheet draws what the entry's label names.
-    coverUrl = null,
-    titles = Titles(),
+    // AC-69: the cover and names the pull stored with the row, read back through the read model.
+    coverUrl = coverUrl,
+    titles = titles ?: Titles(),
     kind = kind,
     status = status,
     progress = progress,
