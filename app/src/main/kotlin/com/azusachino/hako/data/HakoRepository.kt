@@ -1,9 +1,13 @@
 package com.azusachino.hako.data
 
 import androidx.room3.withWriteTransaction
+import com.azusachino.hako.core.activity.Action
+import com.azusachino.hako.core.activity.ActivityLog
+import com.azusachino.hako.core.mapping.ProgressMapping
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
@@ -44,38 +48,19 @@ class HakoRepository(
 
   /** Rule 1's list source: every write lands in Room and the new list arrives as an emission. */
   fun items(): Flow<List<Item>> =
-    combine(
-      dao.observeItems(),
-      dao.observeLinks(),
-      dao.observeOwedWrites(),
-    ) { items, links, owedWrites ->
-      val owedByLink = owedWrites.associateBy { it.itemId to it.tracker }
-      val linksByItem = links.groupBy { it.itemId }
-      items.map { item ->
-        Item(
-          id = item.id,
-          kind = item.kind,
-          status = item.status,
-          progress = item.progress,
-          total = item.total,
-          statusChangedAt = item.statusChangedAt,
-          links =
-            linksByItem[item.id].orEmpty().map { link ->
-              link.toModel(owedByLink[item.id to link.tracker]?.toModel())
-            },
-        )
-      }
-    }
+    dao.observeItemsWithRelations().map { rows -> rows.map { it.toItem() } }
 
   /**
-   * AC-9: the list the in-progress screen and an item's detail read, with the app-owned title and
-   * rule 10's signed-out trackers in the same emission as the items themselves.
+   * AC-74 (#1): the list the screens read — the engine's items, the app-owned display title and
+   * rule 10's signed-out trackers. The items, their links and their owed writes arrive from one
+   * `@Transaction` query, so a multi-table write is one emission, never a half-applied frame; the
+   * sign-in state is the one other table, and a sign-in flips no item.
    */
   fun library(): Flow<Library> =
-    combine(items(), dao.observeItems(), dao.observeSignInState()) { items, rows, signIn ->
+    combine(dao.observeItemsWithRelations(), dao.observeSignInState()) { rows, signIn ->
       Library(
-        items = items,
-        titles = rows.mapNotNull { row -> row.title?.let { row.id to it } }.toMap(),
+        items = rows.map { it.toItem() },
+        titles = rows.mapNotNull { row -> row.item.title?.let { row.item.id to it } }.toMap(),
         signedOut = signIn.filter { it.signedOut }.map { it.tracker }.toSet(),
       )
     }
@@ -179,6 +164,10 @@ class HakoRepository(
                 progress = entry.progress,
                 updatedAt = entry.updatedAt,
                 ignored = false,
+                // AC-69: the cover and names triage shows, stored with the row (AC-75 carries
+                // them).
+                coverUrl = entry.coverUrl,
+                titles = entry.titles,
               )
             }
       }
@@ -195,6 +184,22 @@ class HakoRepository(
     next
   }
 
+  /**
+   * Rule 13's local rows (AC-67), appended in the same transaction that saves [step]'s result, so a
+   * crash loses neither or both. A [com.azusachino.hako.core.activity.Action] that appends nothing
+   * — an import, a Rule 14 hydration — never goes through this.
+   */
+  private suspend fun updateLogging(
+    action: Action,
+    step: (SyncState) -> SyncState,
+  ): SyncState = database.withWriteTransaction {
+    val before = dao.readState()
+    val next = step(before)
+    dao.save(next)
+    dao.insertActivityLog(ActivityLog.log(action, before, next, clock()).map { it.row() })
+    next
+  }
+
   /** Rules 1 and 2: log lands at once, and the drain it owes is queued behind any running one. */
   suspend fun log(
     itemId: String,
@@ -202,23 +207,30 @@ class HakoRepository(
     status: Status? = null,
     exact: Boolean = false,
   ): SyncState {
-    val next = update { state -> SyncEngine.log(state, itemId, clock(), progress, status, exact) }
+    val next =
+      updateLogging(Action.LocalLog) { state ->
+        SyncEngine.log(state, itemId, clock(), progress, status, exact)
+      }
     scheduler.enqueueDrain()
     return next
   }
 
   suspend fun increment(itemId: String): SyncState {
-    val next = update { state -> SyncEngine.increment(state, itemId, clock()) }
+    val next =
+      updateLogging(Action.LocalLog) { state -> SyncEngine.increment(state, itemId, clock()) }
     scheduler.enqueueDrain()
     return next
   }
 
   /**
-   * AC-5 to AC-8: one new item and the links the owner confirmed, saved through the same
-   * [SyncEngine] step a log goes through. [SyncEngine.addLink] is what refuses a tracker the kind
-   * does not reach and what keeps at most one link per tracker. Nothing is owed yet: the links are
-   * born confirmed from the entries [ItemSetup] read, so rule 9 has no echo to write. [title] is
-   * AC-9's display title, which the engine never reads.
+   * AC-5 to AC-8 and AC-61: one new item and the links the owner confirmed, saved through the same
+   * [SyncEngine] steps a log goes through, in one step. Rule 2: each link's remote entry is read
+   * first (best-effort, `null` when offline or unreadable) and [SyncEngine.bindLink] owes the
+   * initial write where the remote differs, so an add whose tracker is behind drains at once; rule
+   * 9 keeps a link whose tracker already agrees from writing. The caller's [itemId] is the
+   * identity: a second call for an already-tracked item updates it in place instead of inserting
+   * again. Rule 13 (AC-61): the add appends its one `LOCAL` row, and a repeat that changes nothing
+   * appends none. [title] is AC-9's display title, which the engine never reads.
    */
   suspend fun addItem(
     itemId: String,
@@ -228,29 +240,71 @@ class HakoRepository(
     total: Int?,
     links: List<Link>,
     now: Instant = clock(),
-  ): Item = database.withWriteTransaction {
-    var next =
-      dao.readState().let { state ->
-        state.copy(
-          items =
-            state.items +
-              Item(
-                id = itemId,
-                kind = kind,
-                status = status,
-                progress = 0,
-                total = total,
-                statusChangedAt = now,
-              ),
-        )
+  ): Item {
+    val (item, owed) =
+      database.withWriteTransaction {
+        val before = dao.readState()
+        var next = before
+        val existing = before.item(itemId)
+        if (existing == null) {
+          next =
+            next.copy(
+              items =
+                next.items +
+                  Item(
+                    id = itemId,
+                    kind = kind,
+                    status = status,
+                    progress = 0,
+                    total = total,
+                    statusChangedAt = now,
+                  ),
+            )
+        } else if (existing.status != status || existing.total != total) {
+          // AC-61's idempotent add: an already-tracked item takes the owner's choice in place.
+          next = SyncEngine.log(next, itemId, now, status = status.takeIf { it != existing.status })
+          next = next.withItem(next.item(itemId)!!.copy(total = total))
+        }
+        for (link in links) {
+          // Rule 2 (AC-61): the link's remote entry is read first (best-effort; `null` when offline
+          // or unreadable), and the add owes the initial write only where what the tracker holds
+          // differs from the target. Rule 9 keeps an agreeing tracker from an echo; a link nothing
+          // is known for owes the write outright, whose drain's read (rule 3) decides.
+          val state = next.item(itemId)!!
+          val known = readRemote(link) ?: link.confirmed
+          val target = ProgressMapping.toRemote(link.tracker, kind, state.progress, link.offset)
+          val agrees =
+            known != null &&
+              known.status == state.status &&
+              (target == null || known.progress == target)
+          val owed =
+            if (agrees) null else OwedWrite(status = state.status, progress = state.progress)
+          next = SyncEngine.addLink(next, itemId, link.copy(confirmed = known, owed = owed))
+        }
+        dao.save(next)
+        // AC-22: an entry this item now links is no longer unmatched, whoever linked it.
+        dao.forgetLinked(links)
+        // AC-9: the title is app data beside the engine's state, so it is written after the save.
+        dao.setTitle(itemId, title)
+        // Rule 13 (AC-61): one `LOCAL` row for the add; a repeat on the same item appends none.
+        dao.insertActivityLog(ActivityLog.log(Action.LocalLog, before, next, now).map { it.row() })
+        val saved =
+          checkNotNull(next.item(itemId)) { "the item $itemId did not survive its own insert" }
+        saved to next.items.any { it.links.any { link -> link.owed != null } }
       }
-    for (link in links) next = SyncEngine.addLink(next, itemId, link)
-    dao.save(next)
-    // AC-22: an entry this item now links is no longer unmatched, whoever linked it.
-    dao.forgetLinked(links)
-    // AC-9: the title is app data beside the engine's state, so it is written after the save.
-    dao.setTitle(itemId, title)
-    checkNotNull(next.item(itemId)) { "the item $itemId did not survive its own insert" }
+    // Rule 2: the initial writes the add owed drain immediately.
+    if (owed) scheduler.enqueueDrain()
+    return item
+  }
+
+  /** A link's entry as the tracker holds it now, best-effort (rule 2): `null` unread or offline. */
+  private suspend fun readRemote(link: Link): RemoteEntry? {
+    val tracker = trackers[link.tracker] ?: return null
+    val token = tokenStore.all()[link.tracker] ?: return null
+    return when (val read = tracker.read(token, link.remoteId)) {
+      is TrackerResult.Failed -> null
+      is TrackerResult.Ok -> read.value
+    }
   }
 
   /**
@@ -338,8 +392,11 @@ class HakoRepository(
   }
 
   /**
-   * AC-14 and rules 6 to 9: pull, merge, then drain whatever the merge owes. AC-22's inbox is
-   * recorded after that transaction, because finding the unmatched entries takes network reads.
+   * AC-14 and rules 6 to 9: pull, merge, then drain whatever the merge owes. Rule 13's rows are
+   * appended inside the same transaction (AC-67): `ActivityLog` answers with a `REMOTE_PULL` row
+   * only where local progress or status actually advanced, and an import or a Rule 14 hydration
+   * would answer with none. AC-22's inbox is recorded after that transaction, because finding the
+   * unmatched entries takes network reads.
    */
   suspend fun pull(now: Instant = clock()): SyncState {
     val merged = database.withWriteTransaction {
@@ -351,6 +408,9 @@ class HakoRepository(
       // merged one, so the same step runs again on what the drain produced, from the state it saw.
       val drained = driver.drain(pulled, tokenStore.all(), now).keepingDisplayDataOf(pulled)
       dao.save(drained)
+      dao.insertActivityLog(
+        ActivityLog.log(Action.RemotePull, stored, drained, now).map { it.row() },
+      )
       drained
     }
     recordUnmatched(merged)
