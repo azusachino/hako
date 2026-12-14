@@ -26,9 +26,10 @@ sealed interface SearchOutcome {
 }
 
 /**
- * AC-5 to AC-8's domain half: the searches, the search the other side gets, and the one write that
- * creates the item and its links. It holds no state of its own — the presenter keeps the screen's
- * state and this class answers each step from a tracker call or the [HakoRepository].
+ * AC-59 to AC-61's domain half: the searches, the query a counterpart side gets, the facts a pick
+ * hydrates, and the one write that creates the item and its links — plus *Create local item*'s. It
+ * holds no state of its own — the presenter keeps the screen's state and this class answers each
+ * step from a tracker call or the [HakoRepository].
  *
  * The item is written through [HakoRepository.addItem], which is the same Room transaction and the
  * same `:core` `SyncEngine` a log goes through; there is no second write path (ADR 0002).
@@ -46,11 +47,7 @@ class ItemSetup(
    */
   fun sourcesOf(kind: Kind): List<TrackerId> = TrackerId.entries.filter { kind.allows(it) }
 
-  /** AC-6 and AC-7: the one tracker the confirmed pick has on the other side. */
-  fun counterpartOf(kind: Kind, source: TrackerId): TrackerId? =
-    sourcesOf(kind).firstOrNull { it != source }
-
-  /** AC-5 and AC-7: one tracker's candidates for a query. */
+  /** AC-59 and AC-60: one tracker's candidates for a query. */
   suspend fun search(kind: Kind, tracker: TrackerId, query: String): SearchOutcome {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return SearchOutcome.Failed("Type a name or an ISBN to search for.")
@@ -64,13 +61,15 @@ class ItemSetup(
   }
 
   /**
-   * AC-7: what only a picked candidate's detail endpoint knows. A failed read is not a failure of
-   * the pick: the search then goes by title, which is what the spec asks for when no ISBN is known.
+   * AC-59: what only a picked candidate's detail endpoint knows, read with the token the plugin
+   * expects — the blank one for a public-search plugin signed out (`token.orEmpty()`, no
+   * short-circuit, so a 0-tracker user's facts and metadata still hydrate). A failed read is not a
+   * failure of the pick: the counterpart search then goes by title, which is what the spec asks for
+   * when no ISBN is known.
    */
   suspend fun factsOf(tracker: TrackerId, remoteId: String): CandidateFacts {
     val client = trackers[tracker] ?: return CandidateFacts()
-    val token = tokenStore.token(tracker) ?: return CandidateFacts()
-    return when (val facts = client.facts(token, remoteId)) {
+    return when (val facts = client.facts(tokenStore.token(tracker).orEmpty(), remoteId)) {
       is TrackerResult.Ok -> facts.value
       is TrackerResult.Failed -> CandidateFacts()
     }
@@ -90,12 +89,21 @@ class ItemSetup(
       }
 
   /**
-   * AC-5 to AC-8: the item and every confirmed pick as one write. The status is the first picked
-   * tracker's existing remote status, read back, or `planning` when no pick was there yet; each
-   * link starts confirmed with that read, so the next pull sees no change to fan out (rule 9).
-   * AC-9's title is the first pick's own name.
+   * AC-60 and AC-61: the Add & Track sheet's one write — the source pick and every counterpart the
+   * owner confirmed, saved in one step through [HakoRepository.addItem], the same Room transaction
+   * and `:core` `SyncEngine` a log goes through (ADR 0002). [status] is the sheet's choice:
+   * `CURRENT` for *Add to Collection*, `COMPLETED` for *Mark Finished*; `null` keeps the old answer
+   * — the first pick's own remote status, read back, else `planning`. AC-61's idempotence: an
+   * already-tracked work — any pick's (tracker, remote id) already linked — is updated in place,
+   * because the existing item's id is the one this write carries.
    */
-  suspend fun create(kind: Kind, picks: List<Pick>, total: Int?): Item? {
+  suspend fun create(
+    kind: Kind,
+    picks: List<Pick>,
+    total: Int?,
+    status: Status? = null,
+    progress: Int? = null,
+  ): Item? {
     val confirmed =
       picks
         .filter { kind.allows(it.tracker) }
@@ -103,20 +111,49 @@ class ItemSetup(
           pick to entryOf(pick.tracker, pick.remoteId)
         }
     if (confirmed.isEmpty()) return null
-    val status = confirmed.firstNotNullOfOrNull { (_, entry) -> entry?.status } ?: Status.PLANNING
+    val chosen =
+      status ?: confirmed.firstNotNullOfOrNull { (_, entry) -> entry?.status } ?: Status.PLANNING
     val links = confirmed.map { (pick, entry) ->
       Link(tracker = pick.tracker, remoteId = pick.remoteId, confirmed = entry)
     }
+    // AC-61: the item an already-tracked pick belongs to is found by its own link, so a repeat
+    // add reuses its id and the repository updates it in place instead of inserting again.
+    val existing =
+      repository.state().items.firstOrNull { item ->
+        picks.any { item.link(it.tracker)?.remoteId == it.remoteId }
+      }
     return repository.addItem(
-      itemId = newId(),
+      itemId = existing?.id ?: newId(),
       title = confirmed.first().first.title,
       kind = kind,
-      status = status,
+      status = chosen,
       total = total,
       links = links,
+      progress = progress,
       now = clock(),
     )
   }
+
+  /**
+   * AC-59: *Create local item* — one 0-link item the owner named by hand, written at once (rule 1):
+   * it logs offline, stores its own cover, titles and `updatedAt`, and appears in Home, Collection
+   * and Stats with zero owed writes.
+   */
+  suspend fun createLocal(
+    title: String,
+    kind: Kind,
+    status: Status = Status.PLANNING,
+    total: Int? = null,
+  ): Item =
+    repository.addItem(
+      itemId = newId(),
+      title = title.trim(),
+      kind = kind,
+      status = status,
+      total = total,
+      links = emptyList(),
+      now = clock(),
+    )
 
   private suspend fun entryOf(tracker: TrackerId, remoteId: String): RemoteEntry? {
     val client = trackers[tracker] ?: return null
@@ -126,29 +163,6 @@ class ItemSetup(
       is TrackerResult.Failed -> null
     }
   }
-
-  /** AC-8: one link replaced on an existing item, from a re-search. */
-  suspend fun relink(itemId: String, pick: Pick): Item? =
-    repository.addLink(
-      itemId = itemId,
-      link =
-        Link(
-          tracker = pick.tracker,
-          remoteId = pick.remoteId,
-          confirmed = entryOf(pick.tracker, pick.remoteId),
-        ),
-    )
-
-  /** Rule 11: removing a link changes no tracker. */
-  suspend fun unlink(itemId: String, tracker: TrackerId): Item? =
-    repository.removeLink(itemId, tracker)
-
-  /** AC-8: an anime link's episode offset, clamped at zero. */
-  suspend fun offset(itemId: String, tracker: TrackerId, offset: Int): Item? =
-    repository.setOffset(itemId, tracker, offset)
-
-  /** The item an AC-8 screen was opened for, or `null` when it is gone. */
-  suspend fun item(itemId: String): Item? = repository.state().item(itemId)
 }
 
 /** AC-8's "a disallowed tracker cannot be offered" is a type fact, not a UI rule. */

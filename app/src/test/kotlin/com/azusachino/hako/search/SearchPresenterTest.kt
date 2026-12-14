@@ -5,23 +5,39 @@ import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
+import com.azusachino.hako.core.model.Viewer
+import com.azusachino.hako.core.sync.SyncDriver
 import com.azusachino.hako.data.FakeScheduler
-import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
-import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.plugin.TrackerPluginRegistry
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -31,18 +47,27 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-34 from the screen's side: a query becomes cover rows on the chosen tracker, an empty answer
- * says so, a signed-out tracker asks nothing and offers Accounts, and a tapped result opens the add
- * flow with that pick. Every tracker call is [FakeTracker]'s, through the same `ItemSetup` the add
- * flow uses.
+ * AC-59 from the screen's side: one query asks every enabled, pinned plugin for the chosen kind
+ * *concurrently* — a slow or failing plugin costs only its own answer — and signed-out Bangumi and
+ * AniList are asked all the same, with the blank token the public endpoint expects (no
+ * short-circuit), while an auth-gated signed-out plugin is not asked and says so. Recent queries
+ * are kept, results already in the collection are badged and open the item, and *Create local item*
+ * writes a 0-link item.
+ *
+ * The plugin set is the registry's (`pinnedFor(kind)`), the tokens the store's, and the tracker
+ * calls [ScriptedTracker]'s — a fake that answers from memory, records the token each search was
+ * handed, and can hold one answer behind a gate so a test can watch the others finish first.
  */
 @RunWith(RobolectricTestRunner::class)
 class SearchPresenterTest {
   private lateinit var context: Context
   private lateinit var database: HakoDatabase
   private lateinit var tokens: TokenStore
-  private lateinit var bangumi: FakeTracker
-  private lateinit var aniList: FakeTracker
+  private lateinit var bangumi: ScriptedTracker
+  private lateinit var aniList: ScriptedTracker
+  private lateinit var hardcover: ScriptedTracker
+  private lateinit var repository: HakoRepository
+  private lateinit var registry: TrackerPluginRegistry
 
   @Before
   fun setUp() {
@@ -51,8 +76,21 @@ class SearchPresenterTest {
     tokens = TokenStore(File(context.filesDir, "tokens-${UUID.randomUUID()}"))
     tokens.save(TrackerId.BANGUMI, "bangumi-token")
     tokens.save(TrackerId.ANILIST, "anilist-token")
-    bangumi = FakeTracker(TrackerId.BANGUMI)
-    aniList = FakeTracker(TrackerId.ANILIST)
+    tokens.save(TrackerId.HARDCOVER, "hardcover-token")
+    bangumi = ScriptedTracker(TrackerId.BANGUMI)
+    aniList = ScriptedTracker(TrackerId.ANILIST)
+    hardcover = ScriptedTracker(TrackerId.HARDCOVER)
+    val trackers = mapOf(bangumi.id to bangumi, aniList.id to aniList, hardcover.id to hardcover)
+    repository =
+      HakoRepository(
+        database = database,
+        driver = SyncDriver(trackers),
+        tokenStore = tokens,
+        scheduler = FakeScheduler(),
+        trackers = trackers,
+        clock = { NOW },
+      )
+    registry = TrackerPluginRegistry(FakeStore())
   }
 
   @After
@@ -60,28 +98,60 @@ class SearchPresenterTest {
     database.close()
   }
 
-  private fun setup(): ItemSetup {
-    val trackers = mapOf(TrackerId.BANGUMI to bangumi, TrackerId.ANILIST to aniList)
-    val repository: HakoRepository = newRepository(database, FakeScheduler(), trackers, tokens)
-    return ItemSetup(trackers = trackers, tokenStore = tokens, repository = repository)
-  }
+  private fun setup(): ItemSetup = ItemSetup(trackers(), tokens, repository)
+
+  private fun trackers(): Map<TrackerId, Tracker> =
+    mapOf(bangumi.id to bangumi, aniList.id to aniList, hardcover.id to hardcover)
 
   private fun presenter(navigator: FakeNavigator = FakeNavigator(SearchScreen)): SearchPresenter =
-    SearchPresenter(navigator, setup(), tokens)
+    SearchPresenter(navigator, setup(), tokens, registry, repository)
 
-  /** AC-34: a query is one search on the chosen tracker, and the rows carry cover and names. */
+  /**
+   * AC-59: every pinned plugin is asked, and a slow one holds back nothing — AniList's answer is on
+   * screen while Bangumi's is still out, and both searches were launched.
+   */
   @Test
-  fun aQueryBecomesRowsWithACoverAndBothNames() = runTest {
-    bangumi.searchResults =
+  fun aSlowPluginDoesNotBlockTheOthersAnswers() = runTest {
+    bangumi.gate = CompletableDeferred()
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一", "Bangumi One")))
+    aniList.answers = mapOf(QUERY to listOf(Candidate("21", "AniList One")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+
+      val partial = awaitState { it.results.isNotEmpty() }
+
+      assertEquals(listOf(TrackerId.ANILIST), partial.results.map { it.tracker })
+      assertTrue(partial.searching)
+
+      bangumi.gate?.complete(Unit)
+
+      val done = awaitState { it.searched }
+      assertEquals(
+        setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+        done.results.map { it.tracker }.toSet(),
+      )
+      assertEquals(listOf(QUERY), bangumi.searches)
+      assertEquals(listOf(QUERY), aniList.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-59: one failing plugin costs its own answer only; the others' rows still land. */
+  @Test
+  fun aFailingPluginDoesNotBlockTheOthers() = runTest {
+    bangumi.failures += TrackerFailure.Transient
+    aniList.answers =
       mapOf(
         QUERY to
           listOf(
             Candidate(
-              remoteId = "1001",
-              title = "中文标题一",
-              alternateTitle = "Original Title One",
+              "21",
+              "Frieren",
+              alternateTitle = "葬送のフリーレン",
               coverUrl = COVER,
-              titles = Titles(original = "Original Title One", localized = "中文标题一"),
+              titles = Titles(romaji = "Frieren", original = "葬送のフリーレン"),
             ),
           ),
       )
@@ -90,24 +160,30 @@ class SearchPresenterTest {
       events(SearchScreen.Event.ChangeQuery(QUERY))
       events(SearchScreen.Event.Search)
 
-      val found = awaitState { it.searched }
+      val answered = awaitState { it.searched }
 
-      val row = found.results.single()
-      assertEquals("中文标题一", row.title)
-      assertEquals("Original Title One", row.originalTitle)
-      assertEquals(COVER, row.coverUrl)
-      assertEquals(Kind.ANIME, row.kind)
-      assertEquals(TrackerId.BANGUMI, row.tracker)
-      assertEquals(listOf(TrackerId.BANGUMI to QUERY), bangumi.searches)
+      assertEquals(listOf(TrackerId.ANILIST), answered.results.map { it.tracker })
+      assertEquals("葬送のフリーレン", answered.results.single().title)
+      // Titles.display: with no localized title the headline *is* the original, so the line
+      // under it is null rather than a duplicate — romaji never outranks original.
+      assertNull(answered.results.single().originalTitle)
+      assertEquals(COVER, answered.results.single().coverUrl)
+      assertTrue(answered.failures.containsKey(TrackerId.BANGUMI))
+      assertTrue(answered.searched)
       cancelAndIgnoreRemainingEvents()
     }
   }
 
   /**
-   * AC-34: the tracker answered nothing, so the screen says "No results" rather than staying blank.
+   * AC-59: signed out, Bangumi and AniList are still asked — with the blank token their public
+   * endpoints expect, not skipped — and their answers land as rows.
    */
   @Test
-  fun anEmptyAnswerIsNoResults() = runTest {
+  fun signedOutPublicPluginsAreAskedWithTheBlankToken() = runTest {
+    tokens.delete(TrackerId.BANGUMI)
+    tokens.delete(TrackerId.ANILIST)
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一")))
+    aniList.answers = mapOf(QUERY to listOf(Candidate("21", "AniList One")))
     presenter().test {
       val events = awaitItem().eventSink
       events(SearchScreen.Event.ChangeQuery(QUERY))
@@ -115,45 +191,163 @@ class SearchPresenterTest {
 
       val answered = awaitState { it.searched }
 
-      assertTrue(answered.results.isEmpty())
-      assertNull(answered.message)
+      assertEquals(
+        setOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+        answered.results.map { it.tracker }.toSet(),
+      )
+      assertEquals(listOf(""), bangumi.tokensSeen)
+      assertEquals(listOf(""), aniList.tokensSeen)
+      assertTrue(answered.signedOut.isEmpty())
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** AC-1: a tracker with no token is never asked, and the screen points at Accounts instead. */
+  /** AC-59: an auth-gated plugin signed out is not asked, and the screen names it. */
   @Test
-  fun aSignedOutTrackerAsksNothingAndOffersAccounts() = runTest {
+  fun aSignedOutAuthGatedPluginIsNotAskedAndSaysSo() = runTest {
     tokens.delete(TrackerId.BANGUMI)
+    tokens.delete(TrackerId.ANILIST)
+    tokens.delete(TrackerId.HARDCOVER)
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("3001", "书一")))
     presenter().test {
-      val signedOut = awaitState { it.signedOut }
-      signedOut.eventSink(SearchScreen.Event.ChangeQuery(QUERY))
-      signedOut.eventSink(SearchScreen.Event.Search)
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChooseKind(Kind.BOOK))
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
 
-      val asked = awaitState { it.message != null }
+      val answered = awaitState { it.searched }
 
-      assertTrue(asked.message.orEmpty().contains("Sign in"))
-      assertTrue(bangumi.searches.isEmpty())
+      assertEquals(listOf(TrackerId.HARDCOVER), answered.signedOut)
+      assertEquals(listOf(TrackerId.BANGUMI), answered.results.map { it.tracker })
+      assertTrue(hardcover.searches.isEmpty())
+      assertEquals(listOf(""), bangumi.tokensSeen)
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** AC-34: the tapped result opens the add flow already filled with it, and nothing is written. */
+  /** AC-59: queries join the recents most-recent first, once each, and can be removed. */
   @Test
-  fun tappingAResultOpensTheAddFlowWithThatPick() = runTest {
-    bangumi.searchResults = mapOf(QUERY to listOf(Candidate("1001", "中文标题一", "Original Title One")))
+  fun queriesJoinTheRecentsMostRecentFirstOnceEach() = runTest {
+    bangumi.answers =
+      mapOf("alpha" to listOf(Candidate("1001", "一")), "beta" to listOf(Candidate("1002", "二")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery("alpha"))
+      events(SearchScreen.Event.Search)
+      awaitState { it.searched }
+
+      events(SearchScreen.Event.ChangeQuery("beta"))
+      events(SearchScreen.Event.Search)
+      awaitState { it.searched && it.recents == listOf("beta", "alpha") }
+
+      events(SearchScreen.Event.ChangeQuery("alpha"))
+      events(SearchScreen.Event.Search)
+      val again = awaitState { it.searched && it.recents == listOf("alpha", "beta") }
+
+      again.eventSink(SearchScreen.Event.RemoveRecent("beta"))
+      val removed = awaitState { it.recents == listOf("alpha") }
+      removed.eventSink(SearchScreen.Event.ClearRecents)
+
+      val cleared = awaitState { it.recents.isEmpty() }
+      assertTrue(cleared.recents.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-59: a result the collection already links is badged `In Collection` with its item, and opens
+   * the item; an untracked one goes to the Add & Track sheet with the pick.
+   */
+  @Test
+  fun aTrackedResultIsBadgedAndOpensTheItemWhileAnUntrackedOneOpensTheSheet() = runTest {
+    repository.addItem(
+      itemId = "item-1",
+      title = "Tracked One",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, "1001")),
+      now = NOW,
+    )
+    bangumi.answers =
+      mapOf(
+        QUERY to
+          listOf(
+            Candidate("1001", "番剧一", "Bangumi One"),
+            Candidate("1002", "番剧二", "Bangumi Two"),
+          ),
+      )
     val navigator = FakeNavigator(SearchScreen)
     presenter(navigator).test {
       val events = awaitItem().eventSink
       events(SearchScreen.Event.ChangeQuery(QUERY))
       events(SearchScreen.Event.Search)
-      awaitState { it.results.isNotEmpty() }
 
-      events(SearchScreen.Event.Open("1001"))
+      val answered = awaitState { state ->
+        state.searched && state.results.firstOrNull { it.remoteId == "1001" }?.inCollection == true
+      }
 
+      val badge = answered.results.first { it.remoteId == "1001" }
+      assertTrue(badge.inCollection)
+      assertEquals("item-1", badge.itemId)
+      val fresh = answered.results.first { it.remoteId == "1002" }
+      assertFalse(fresh.inCollection)
+      // This state's sink closed over the ownedBy that has the badge; the first state's did not.
+      answered.eventSink(SearchScreen.Event.Open(TrackerId.BANGUMI, "1001"))
+
+      assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-59: two plugins can answer the same remote id — the badge is keyed by (tracker, remote id),
+   * and a tap must open *its own row's* plugin: the tracked AniList hit opens the item, the
+   * untracked Bangumi hit with the same id opens the Add & Track sheet with Bangumi's pick.
+   */
+  @Test
+  fun aCollidingRemoteIdOpensItsOwnPluginsRow() = runTest {
+    repository.addItem(
+      itemId = "item-1",
+      title = "AniList Tracked",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.ANILIST, "1001")),
+      now = NOW,
+    )
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一", "Bangumi One")))
+    aniList.answers = mapOf(QUERY to listOf(Candidate("1001", "AniList One")))
+    val navigator = FakeNavigator(SearchScreen)
+    presenter(navigator).test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+
+      val answered = awaitState { state ->
+        state.searched &&
+          state.results.firstOrNull { it.tracker == TrackerId.ANILIST }?.inCollection == true
+      }
+
+      val tracked = answered.results.first { it.tracker == TrackerId.ANILIST }
+      val fresh = answered.results.first { it.tracker == TrackerId.BANGUMI }
+      assertTrue("the tracked AniList hit is badged", tracked.inCollection)
+      assertFalse("the same-id Bangumi hit is not", fresh.inCollection)
+
+      answered.eventSink(SearchScreen.Event.Open(tracked.tracker, tracked.remoteId))
+      assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
+
+      answered.eventSink(SearchScreen.Event.Open(fresh.tracker, fresh.remoteId))
       assertEquals(
         AddScreen(
-          prefill = AddScreen.Prefill(TrackerId.BANGUMI, "1001", Kind.ANIME, "中文标题一"),
+          prefill =
+            AddScreen.Prefill(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "1001",
+              kind = Kind.ANIME,
+              title = "番剧一",
+              original = "Bangumi One",
+            ),
         ),
         navigator.awaitNextScreen(),
       )
@@ -161,18 +355,168 @@ class SearchPresenterTest {
     }
   }
 
+  /** AC-59: an untracked result opens the Add & Track sheet already filled with that pick. */
+  @Test
+  fun anUntrackedResultOpensTheAddAndTrackSheetWithThatPick() = runTest {
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1002", "番剧二", "Bangumi Two")))
+    val navigator = FakeNavigator(SearchScreen)
+    presenter(navigator).test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+      awaitState { it.searched }
+
+      events(SearchScreen.Event.Open(TrackerId.BANGUMI, "1002"))
+
+      assertEquals(
+        AddScreen(
+          prefill =
+            AddScreen.Prefill(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "1002",
+              kind = Kind.ANIME,
+              title = "番剧二",
+              original = "Bangumi Two",
+            ),
+        ),
+        navigator.awaitNextScreen(),
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-59: *Create local item* writes one 0-link item and closes the search. */
+  @Test
+  fun createLocalItemWritesAZeroLinkItemAndPops() = runTest {
+    val navigator = FakeNavigator(SearchScreen)
+    presenter(navigator).test {
+      val events = awaitItem().eventSink
+      events(
+        SearchScreen.Event.CreateLocalItem(
+          title = "Local Only",
+          total = 7,
+          status = Status.PLANNING,
+        ),
+      )
+
+      navigator.awaitPop()
+
+      val item = repository.state().items.single()
+      assertEquals("Local Only", repository.library().first().title(item.id))
+      assertEquals(Kind.ANIME, item.kind)
+      assertEquals(Status.PLANNING, item.status)
+      assertEquals(7, item.total)
+      assertTrue(item.links.isEmpty())
+      assertEquals("Local Only", repository.library().first().title(item.id))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-59: a second query cancels the first's still-outstanding asks — a slow plugin from the first
+   * search appends neither its rows nor its failures to the second, and its outstanding count never
+   * settles `searching`/`searched` for the second query's answer.
+   */
+  @Test
+  fun aSlowFirstQueryDoesNotCorruptTheSecondQuery() = runTest {
+    bangumi.gate = CompletableDeferred()
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一", "Bangumi One")))
+    aniList.answers =
+      mapOf(
+        QUERY to listOf(Candidate("21", "AniList One")),
+        SECOND to listOf(Candidate("22", "AniList Two")),
+      )
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+
+      val partial = awaitState { it.results.isNotEmpty() }
+      assertTrue(partial.searching)
+
+      events(SearchScreen.Event.ChangeQuery(SECOND))
+      events(SearchScreen.Event.Search)
+      bangumi.gate?.complete(Unit)
+
+      val done = awaitState { it.searched }
+      assertEquals(
+        "only the second query's rows stand",
+        listOf("22"),
+        done.results.map { it.remoteId },
+      )
+      assertFalse(done.searching)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private suspend fun CircuitReceiveTurbine<SearchScreen.State>.awaitState(
     predicate: (SearchScreen.State) -> Boolean,
   ): SearchScreen.State {
-    repeat(20) {
+    repeat(40) {
       val state = awaitItem()
       if (predicate(state)) return state
     }
-    throw AssertionError("No emitted state matched after 20 items")
+    throw AssertionError("No emitted state matched after 40 items")
+  }
+
+  private class FakeStore(initial: Settings = Settings()) : SettingsStore {
+    private val flow = MutableStateFlow(initial)
+
+    override val settings: Flow<Settings> = flow
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+      flow.value = transform(flow.value)
+    }
+  }
+
+  /**
+   * A tracker that answers from memory, records the token every search was handed (the AC-59 proof
+   * that a signed-out public search hands the blank token instead of being skipped), and can park
+   * one search behind a [gate] until the test opens it.
+   */
+  private class ScriptedTracker(override val id: TrackerId) : Tracker {
+    val tokensSeen = mutableListOf<String>()
+    val searches = mutableListOf<String>()
+    var answers: Map<String, List<Candidate>> = emptyMap()
+    val failures = ArrayDeque<TrackerFailure>()
+    var gate: CompletableDeferred<Unit>? = null
+    var entry: RemoteEntry? = null
+
+    override suspend fun viewer(token: String): TrackerResult<Viewer> =
+      TrackerResult.Ok(Viewer("fake"))
+
+    override suspend fun search(
+      token: String,
+      kind: Kind,
+      query: String,
+    ): TrackerResult<List<Candidate>> {
+      tokensSeen += token
+      searches += query
+      gate?.await()
+      failures.removeFirstOrNull()?.let {
+        return TrackerResult.Failed(it)
+      }
+      return TrackerResult.Ok(answers[query].orEmpty())
+    }
+
+    override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> =
+      TrackerResult.Ok(entry)
+
+    override suspend fun write(
+      token: String,
+      remoteId: String,
+      kind: Kind,
+      status: Status?,
+      progress: Int?,
+    ): TrackerResult<Unit> = TrackerResult.Ok(Unit)
+
+    override suspend fun collection(token: String, kind: Kind): TrackerResult<List<RemoteEntry>> =
+      TrackerResult.Ok(listOfNotNull(entry))
   }
 
   private companion object {
     const val QUERY = "test-query"
+    const val SECOND = "second-query"
     const val COVER = "https://example.invalid/cover.jpg"
   }
 }

@@ -1,21 +1,24 @@
 package com.azusachino.hako.search
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.azusachino.hako.accounts.AccountsScreen
 import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.add.SearchOutcome
-import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Candidate
+import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerPlugin
+import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -23,13 +26,17 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * AC-34's presenter. The search is [ItemSetup.search] — the same call the add flow makes, on the
- * same tokens — so this screen adds no second way to ask a tracker. A result opens the add flow
- * with [AddScreen.prefill], which is where the item and its links are written; nothing is written
- * here.
+ * AC-59's presenter. The pinned plugin set comes from [TrackerPluginRegistry.pinnedFor] — the
+ * Enable and *Pin in Global Search* preferences the settings own — and one query becomes one
+ * concurrent search per plugin: each plugin's rows land as its own answer finishes, so a slow or
+ * failing plugin never holds another's back. The searches are [ItemSetup.search] — the same call
+ * the Add & Track sheet makes, on the same tokens — so this screen adds no second way to ask a
+ * tracker, and nothing is written here except [Event.CreateLocalItem]'s 0-link item.
  *
  * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen.
  * Source: <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection>.
@@ -39,6 +46,8 @@ class SearchPresenter(
   @Assisted private val navigator: Navigator,
   private val setup: ItemSetup,
   private val tokens: TokenStore,
+  private val registry: TrackerPluginRegistry,
+  private val repository: HakoRepository,
 ) : Presenter<SearchScreen.State> {
   @CircuitInject(SearchScreen::class, AppScope::class)
   @AssistedFactory
@@ -49,55 +58,81 @@ class SearchPresenter(
   @Composable
   override fun present(): SearchScreen.State {
     var kind by remember { mutableStateOf(Kind.ANIME) }
-    var source by remember { mutableStateOf(setup.sourcesOf(Kind.ANIME).first()) }
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<SearchScreen.Row>()) }
-    var loading by remember { mutableStateOf(false) }
+    var recents by remember { mutableStateOf(emptyList<String>()) }
+    var rows by remember { mutableStateOf(emptyList<SearchScreen.Row>()) }
+    var failures by remember { mutableStateOf(emptyMap<TrackerId, String>()) }
+    var signedOut by remember { mutableStateOf(emptyList<TrackerId>()) }
+    var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var signedOut by remember { mutableStateOf(false) }
+    // The search runs as one retained job: a new query or kind cancels it, so a slow plugin's
+    // still-outstanding ask from the last search can never write its rows or failures — or settle
+    // `searching`/`searched` with its own outstanding count — into the answer now on screen.
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
-    // AC-1: a tracker without a stored token is signed out, and the screen says so instead of
-    // asking a tracker that can only refuse.
-    LaunchedEffect(source) { signedOut = tokens.token(source) == null }
+    // AC-72: the pinned plugins are the settings' answer, live — a pin or an Enable change reaches
+    // the chips and the next search without a restart.
+    val pinned by registry.pinnedFor(kind).collectAsState(initial = emptyList())
+    val tracked by repository.items().collectAsState(initial = emptyList())
+
+    /** AC-59: (plugin, remote id) -> item id, for the `In Collection` badge and its tap. */
+    val ownedBy = remember(tracked) { tracked.ownedBy() }
 
     fun clear() {
-      results = emptyList()
+      searchJob?.cancel()
+      searchJob = null
+      rows = emptyList()
+      failures = emptyMap()
+      signedOut = emptyList()
+      searching = false
       searched = false
-      message = null
-      loading = false
     }
 
-    /** AC-34: one tracker's answer, as the rows this screen shows. */
+    /** AC-59: one plugin's answer, as this screen's rows or its own failure. */
+    suspend fun askOne(plugin: TrackerPlugin, asked: Kind, typed: String) {
+      // The auth gate is the plugin descriptor's: a public-search plugin is asked with the blank
+      // token its endpoint expects when signed out (ItemSetup passes `token.orEmpty()`), while an
+      // auth-gated one with no token is not asked at all and is named on the screen.
+      if (plugin.searchRequiresAuth && tokens.token(plugin.id) == null) {
+        signedOut = signedOut + plugin.id
+        return
+      }
+      when (val answer = setup.search(asked, plugin.id, typed)) {
+        is SearchOutcome.Found -> rows = rows + answer.candidates.map { it.row(asked, plugin.id) }
+        is SearchOutcome.Failed -> failures = failures + (plugin.id to answer.message)
+      }
+    }
+
     fun search() {
       val typed = query.trim()
-      if (typed.isEmpty()) {
-        message = "Type a name or an ISBN to search for."
-        return
-      }
-      // AC-1: the token is read at the moment of the search, so signing in on Accounts and coming
-      // back here needs no restart of this screen before it can ask a tracker.
-      val token = tokens.token(source) != null
-      signedOut = !token
-      if (!token) {
-        message = "Sign in to ${source.label()} in Me → Accounts to search."
-        return
-      }
+      if (typed.isEmpty()) return
+      recents = (listOf(typed) + recents).distinct().take(RECENT_LIMIT)
       val asked = kind
-      val tracker = source
-      scope.launch {
-        loading = true
-        message = null
-        when (val answer = setup.search(asked, tracker, typed)) {
-          is SearchOutcome.Found -> results = answer.candidates.map { it.row(asked, tracker) }
-          is SearchOutcome.Failed -> {
-            results = emptyList()
-            message = answer.message
+      clear()
+      searching = true
+      searchJob = scope.launch {
+        // The query set is read at the moment of the search, not from the composition's cached
+        // list, so a pin changed a beat ago is honoured; it is the registry's answer for this kind.
+        val plugins = registry.pinnedFor(asked).first()
+        if (plugins.isEmpty()) {
+          searching = false
+          searched = true
+          return@launch
+        }
+        var outstanding = plugins.size
+        for (plugin in plugins) {
+          // AC-59: one launch per plugin — a slow or failing plugin cannot block another's answer,
+          // because each writes only its own rows and its own failure.
+          launch {
+            askOne(plugin, asked, typed)
+            outstanding -= 1
+            if (outstanding == 0) {
+              searching = false
+              searched = true
+            }
           }
         }
-        loading = false
-        searched = true
       }
     }
 
@@ -105,57 +140,82 @@ class SearchPresenter(
       when (event) {
         is SearchScreen.Event.ChooseKind -> {
           kind = event.kind
-          source = setup.sourcesOf(event.kind).first()
-          clear()
-        }
-        is SearchScreen.Event.ChooseSource -> {
-          source = event.tracker
           clear()
         }
         is SearchScreen.Event.ChangeQuery -> {
           query = event.query
-          message = null
         }
         SearchScreen.Event.Search -> search()
         is SearchScreen.Event.Open -> {
-          val row = results.firstOrNull { it.remoteId == event.remoteId } ?: return@sink
-          navigator.goTo(
-            AddScreen(
-              prefill =
-                AddScreen.Prefill(
-                  tracker = row.tracker,
-                  remoteId = row.remoteId,
-                  kind = row.kind,
-                  title = row.pickTitle,
-                ),
-            ),
-          )
+          // The identity is (tracker, remote id) — the same key the In Collection badge and the
+          // collection index use — because two plugins can answer the same remote id.
+          val row =
+            rows.firstOrNull { it.tracker == event.tracker && it.remoteId == event.remoteId }
+              ?: return@sink
+          val itemId = ownedBy[row.tracker to row.remoteId]
+          if (itemId != null) {
+            navigator.goTo(ItemScreen(itemId))
+          } else {
+            navigator.goTo(
+              AddScreen(
+                prefill =
+                  AddScreen.Prefill(
+                    tracker = row.tracker,
+                    remoteId = row.remoteId,
+                    kind = row.kind,
+                    title = row.pickTitle,
+                    original = row.originalTitle,
+                    coverUrl = row.coverUrl,
+                    total = row.total,
+                  ),
+              ),
+            )
+          }
         }
-        SearchScreen.Event.OpenAccounts -> navigator.goTo(AccountsScreen)
+        is SearchScreen.Event.RemoveRecent -> recents = recents.filterNot { it == event.query }
+        SearchScreen.Event.ClearRecents -> recents = emptyList()
+        is SearchScreen.Event.CreateLocalItem ->
+          scope.launch {
+            setup.createLocal(
+              title = event.title,
+              kind = kind,
+              status = event.status,
+              total = event.total,
+            )
+            navigator.pop()
+          }
       }
     }
 
     return SearchScreen.State(
       kind = kind,
-      sources = setup.sourcesOf(kind),
-      source = source,
+      pinned = pinned.map { it.id },
       query = query,
-      results = results,
-      loading = loading,
-      searched = searched,
-      message = message,
+      recents = recents,
+      results =
+        rows.map { row ->
+          ownedBy[row.tracker to row.remoteId]?.let { row.copy(inCollection = true, itemId = it) }
+            ?: row
+        },
+      failures = failures,
       signedOut = signedOut,
+      searching = searching,
+      searched = searched,
       eventSink = sink,
     )
+  }
+
+  private companion object {
+    /** The recent queries the screen keeps, most recent first. */
+    const val RECENT_LIMIT = 5
   }
 }
 
 /**
- * AC-34: one result as a row. The headline prefers the owner's language and the line under it is
- * the original name (AC-26); [Candidate.titles] carries both, and a candidate that carries none
- * falls back to its `title` and `alternateTitle`, so a client that stopped filling titles would
- * still read on this screen. [SearchScreen.Row.pickTitle] stays the pick's own name, which is what
- * the add flow records (AC-9).
+ * AC-59's row: the headline prefers the owner's language and the line under it is the original name
+ * (AC-26); [Candidate.titles] carries both, and a candidate that carries none falls back to its
+ * `title` and `alternateTitle`. [SearchScreen.Row.pickTitle] stays the pick's own name, which is
+ * what the sheet records (AC-9).
  */
 internal fun Candidate.row(kind: Kind, tracker: TrackerId): SearchScreen.Row {
   val headline = titles.display(preferLocalized = true, fallback = title) ?: title
@@ -168,5 +228,13 @@ internal fun Candidate.row(kind: Kind, tracker: TrackerId): SearchScreen.Row {
     originalTitle = original?.takeIf { it.isNotBlank() && it != headline },
     pickTitle = title,
     coverUrl = coverUrl,
+    total = total,
   )
+}
+
+/** AC-59's `In Collection` index: every link the collection holds, to the item that owns it. */
+private fun List<Item>.ownedBy(): Map<Pair<TrackerId, String>, String> = buildMap {
+  for (item in this@ownedBy) {
+    for (link in item.links) put(link.tracker to link.remoteId, item.id)
+  }
 }

@@ -331,7 +331,10 @@ class HakoRepository(
    * 9 keeps a link whose tracker already agrees from writing. The caller's [itemId] is the
    * identity: a second call for an already-tracked item updates it in place instead of inserting
    * again. Rule 13 (AC-61): the add appends its one `LOCAL` row, and a repeat that changes nothing
-   * appends none. [title] is AC-9's display title, which the engine never reads.
+   * appends none. [title] is AC-9's display title, which the engine never reads. [progress] is the
+   * *initial* progress: a new item starts at it (`0` when omitted), and an already-tracked item's
+   * progress moves only when a progress is explicitly supplied — a repeat add that omits it (Add to
+   * Collection) is idempotent, while Mark Finished supplies `total ?: 0`.
    */
   suspend fun addItem(
     itemId: String,
@@ -340,6 +343,7 @@ class HakoRepository(
     status: Status,
     total: Int?,
     links: List<Link>,
+    progress: Int? = null,
     now: Instant = clock(),
   ): Item {
     val (item, owed) =
@@ -356,14 +360,30 @@ class HakoRepository(
                     id = itemId,
                     kind = kind,
                     status = status,
-                    progress = 0,
+                    // US-2's Mark Finished: the add carries its initial progress (total ?: 0);
+                    // an omitted progress starts a new item at zero.
+                    progress = (progress ?: 0).coerceAtLeast(0),
                     total = total,
                     statusChangedAt = now,
                   ),
             )
-        } else if (existing.status != status || existing.total != total) {
-          // AC-61's idempotent add: an already-tracked item takes the owner's choice in place.
-          next = SyncEngine.log(next, itemId, now, status = status.takeIf { it != existing.status })
+        } else if (
+          existing.status != status ||
+            existing.total != total ||
+            (progress != null && progress != existing.progress)
+        ) {
+          // AC-61's idempotent add: an already-tracked item takes the owner's choice in place,
+          // status and initial progress both — but only what the caller explicitly supplied, so a
+          // repeat that omits the progress leaves an already-progressed item's progress alone
+          // (rule 13 appends the one row the change owes, and a no-op repeat appends none).
+          next =
+            SyncEngine.log(
+              next,
+              itemId,
+              now,
+              progress = progress.takeIf { it != existing.progress },
+              status = status.takeIf { it != existing.status },
+            )
           next = next.withItem(next.item(itemId)!!.copy(total = total))
         }
         for (link in links) {

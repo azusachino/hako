@@ -1,6 +1,7 @@
 package com.azusachino.hako.search
 
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -10,36 +11,41 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-34: the Search tab. One tracker at a time is searched for the chosen kind, and the answer is a
- * list of cover rows; a result opens [com.azusachino.hako.add.AddScreen] already filled with that
- * pick. Opening a result that is already tracked needs a repository lookup this slice does not
- * have, so every result goes to the add flow, where the existing journey takes over.
+ * AC-59: Global Search. One query goes to *every* enabled, pinned [TrackerPlugin] that supports the
+ * chosen kind, concurrently — each plugin's answer lands as its rows finish, so a slow or failing
+ * plugin costs only its own answer. Signed-out Bangumi and AniList are asked all the same (the
+ * caller hands the blank token their public endpoints expect); an auth-gated signed-out plugin is
+ * not asked and is named in [signedOut]. A result the collection already links is badged `In
+ * Collection` and opens [com.azusachino.hako.item.ItemScreen]; an untracked one opens
+ * [com.azusachino.hako.add.AddScreen] — the Add & Track sheet — already filled with that pick.
+ * Pre-search, the screen shows [recents] and *Create local item*, which writes a 0-link item.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data object SearchScreen : Screen {
   data class State(
     val kind: Kind,
-    /** AC-8's rule, reused: only the trackers this kind allows can be chosen. */
-    val sources: List<TrackerId>,
-    val source: TrackerId,
+    /** The enabled, pinned plugins that support [kind] — the registry answers, not a hard list. */
+    val pinned: List<TrackerId>,
     val query: String,
+    val recents: List<String>,
     val results: List<Row>,
-    /** A tracker call is running; the previous rows stay until it answers. */
-    val loading: Boolean,
-    /** A search has answered for this query, so an empty [results] means "No results". */
+    /** One entry per plugin whose search failed; every other plugin's rows are unaffected. */
+    val failures: Map<TrackerId, String>,
+    /** Auth-gated pinned plugins with no token, which were therefore not asked. */
+    val signedOut: List<TrackerId>,
+    /** At least one plugin's answer is still out. */
+    val searching: Boolean,
+    /** Every plugin answered for this query, so an empty [results] means "No results". */
     val searched: Boolean,
-    val message: String?,
-    /** AC-1: the chosen tracker has no token, so the screen offers the way to Accounts instead. */
-    val signedOut: Boolean,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
   /**
-   * AC-34's row. [title] is the headline — the name in the owner's language when the tracker sent
-   * one (AC-26) — and [originalTitle] the original name under it, when it differs. [pickTitle] is
-   * the name the add flow records for the item, which stays the pick's own name (AC-9), exactly as
-   * a pick made inside the add flow would.
+   * One result as a row. [title] is the headline — the name in the owner's language when the
+   * tracker sent one (AC-26) — and [originalTitle] the original one under it, when it differs.
+   * [pickTitle] is the name the Add & Track sheet records for the item (AC-9). [inCollection]
+   * badges a result the collection already links, with [itemId] naming the item it opens.
    */
   data class Row(
     val tracker: TrackerId,
@@ -49,23 +55,31 @@ data object SearchScreen : Screen {
     val originalTitle: String?,
     val pickTitle: String,
     val coverUrl: String?,
+    val total: Int? = null,
+    val inCollection: Boolean = false,
+    val itemId: String? = null,
   )
 
   sealed interface Event : CircuitUiEvent {
     data class ChooseKind(val kind: Kind) : Event
 
-    /** AC-34: the tracker searched; only the kind's own trackers are offered. */
-    data class ChooseSource(val tracker: TrackerId) : Event
-
     data class ChangeQuery(val query: String) : Event
 
-    /** The search IME action, or the search button. */
+    /** The search IME action: one concurrent query per pinned plugin. */
     data object Search : Event
 
-    /** AC-34: the result's add flow, already filled with this pick. */
-    data class Open(val remoteId: String) : Event
+    /**
+     * A tapped result: the item when it is in the collection, the Add & Track sheet otherwise. The
+     * row is named by its (tracker, remote id) — two plugins can answer the same id, and the tap
+     * must open the tapped row's plugin, not the first row that carries the id.
+     */
+    data class Open(val tracker: TrackerId, val remoteId: String) : Event
 
-    /** AC-1 to AC-4: the way out of a signed-out tracker. */
-    data object OpenAccounts : Event
+    data class RemoveRecent(val query: String) : Event
+
+    data object ClearRecents : Event
+
+    /** AC-59: a manual title for an offline or unlisted work — one 0-link item, written at once. */
+    data class CreateLocalItem(val title: String, val total: Int?, val status: Status) : Event
   }
 }

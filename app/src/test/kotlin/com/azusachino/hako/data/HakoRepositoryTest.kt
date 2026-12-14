@@ -675,4 +675,115 @@ class HakoRepositoryTest {
       database.hakoDao().activityLog().size,
     )
   }
+
+  /**
+   * AC-61's idempotence: a repeat add that omits the initial progress — Add to Collection on an
+   * already-tracked work — leaves an already-progressed item's progress alone and appends no row;
+   * Mark Finished on the same item still sets `progress = total ?: 0` in place.
+   */
+  @Test
+  fun aRepeatAddWithoutAnExplicitProgressKeepsTheProgressAndMarkFinishedStillSetsIt() = runTest {
+    val repository = newRepository(database, scheduler)
+    val links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "21"))
+    repository.addItem("dup", "Same Work", Kind.ANIME, Status.CURRENT, 12, links)
+    repository.log("dup", progress = 5)
+    val rowsAfterProgress = database.hakoDao().activityLog().size
+
+    val again = repository.addItem("dup", "Same Work", Kind.ANIME, Status.CURRENT, 12, links)
+
+    assertEquals("dup", again.id)
+    assertEquals("the repeat leaves the progress alone", 5, again.progress)
+    assertEquals(
+      "a repeat that changes nothing appends no row",
+      rowsAfterProgress,
+      database.hakoDao().activityLog().size,
+    )
+
+    val finished =
+      repository.addItem(
+        itemId = "dup",
+        title = "Same Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = links,
+        progress = 12,
+      )
+    assertEquals("Mark Finished sets the total in place", 12, finished.progress)
+    assertEquals(Status.COMPLETED, finished.status)
+    assertEquals(
+      "the finish appends its one row",
+      rowsAfterProgress + 1,
+      database.hakoDao().activityLog().size,
+    )
+  }
+
+  /**
+   * US-2's *Mark Finished*: the add carries the initial progress, so a finished add is born
+   * `COMPLETED` at `total` (rule 5's direction already agrees), and on an already-tracked item the
+   * same add moves status and progress in place with no second item and no second row.
+   */
+  @Test
+  fun aFinishedAddIsBornCompletedAtItsTotalAndUpdatesInPlaceOnAnAlreadyTrackedItem() = runTest {
+    val repository = newRepository(database, scheduler)
+    val links = listOf(Link(tracker = TrackerId.ANILIST, remoteId = "21"))
+
+    val fresh =
+      repository.addItem(
+        itemId = "finished",
+        title = "Finished Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = links,
+        progress = 12,
+      )
+    assertEquals("a finished add is born at its total, not at zero", 12, fresh.progress)
+    assertEquals(Status.COMPLETED, fresh.status)
+
+    val repeat =
+      repository.addItem(
+        itemId = "finished",
+        title = "Finished Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = links,
+        progress = 12,
+      )
+    assertEquals("the repeat is the same item in place", "finished", repeat.id)
+    assertEquals(12, repeat.progress)
+    assertEquals(1, repository.state().items.size)
+    assertEquals("the repeat appends no new row", 1, database.hakoDao().activityLog().size)
+
+    // Mark Finished on an already-tracked item that is mid-way: it moves in place, once.
+    repository.addItem(
+      itemId = "midway",
+      title = "Midway Work",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = emptyList(),
+    )
+    val rowsBefore = database.hakoDao().activityLog().size
+    val finished =
+      repository.addItem(
+        itemId = "midway",
+        title = "Midway Work",
+        kind = Kind.ANIME,
+        status = Status.COMPLETED,
+        total = 12,
+        links = emptyList(),
+        progress = 12,
+      )
+    assertEquals("midway", finished.id)
+    assertEquals("the finish moves the progress in place", 12, finished.progress)
+    assertEquals(Status.COMPLETED, finished.status)
+    assertEquals(
+      "the in-place finish appends its one row",
+      rowsBefore + 1,
+      database.hakoDao().activityLog().size,
+    )
+    assertEquals(2, repository.state().items.size)
+  }
 }
