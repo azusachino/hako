@@ -1,13 +1,18 @@
 package com.azusachino.hako.core.sync
 
+import com.azusachino.hako.core.activity.Action
+import com.azusachino.hako.core.activity.ActivityLog
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,7 +25,8 @@ class AutoMergeTest {
   private val items = listOf(book(progress = 0, isbn = "9784041010000"))
 
   // Guard 1: exact Kind match — a pulled Book entry never merges into an Anime item of the same
-  // name.
+  // name. The item carries the entry's title and no conflicting ISBN, so guards 2, 4, 5 and 6 all
+  // hold and the kind alone decides: remove it and this asserts Link instead of Triage.
   @Test
   fun guard01_aKindMismatchFallsToTriage() {
     val anime =
@@ -29,10 +35,10 @@ class AutoMergeTest {
           id = "a1",
           kind = Kind.ANIME,
           statusChangedAt = T0,
-          titles = Titles(original = "Placeholder"),
+          titles = Titles(original = "Placeholder Novel"),
         ),
       )
-    val entry = entry(isbn = "9784041010000")
+    val entry = entry()
 
     val decisions =
       AutoMerge.plan(anime, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry), ignored = emptySet())
@@ -167,6 +173,52 @@ class AutoMergeTest {
     assertTrue(decisions.single() is AutoMergeDecision.Link)
   }
 
+  @Test
+  fun ac68_theLinkDecisionHydratesThroughRules6To8FansOutAndLogsNothing() {
+    // AC-68's second half: a Link decision is not the end — the entry links onto the item and
+    // merges through rules 6 to 8, the merge fans out onto the other link (rule 8), and the
+    // silent hydration appends zero activity rows (rule 13).
+    val before =
+      state(
+        book(
+          progress = 1,
+          isbn = "9784041010000",
+          links =
+            listOf(
+              link(
+                TrackerId.BANGUMI,
+                confirmed = remote(TrackerId.BANGUMI, status = Status.PLANNING),
+              ),
+            ),
+        ),
+      )
+    val decision =
+      AutoMerge.plan(
+          before.items,
+          TrackerId.HARDCOVER,
+          Kind.BOOK,
+          listOf(entry(status = Status.CURRENT, progress = 5, updatedAt = T1)),
+          emptySet(),
+        )
+        .single() as AutoMergeDecision.Link
+
+    val hydrated = SyncEngine.hydrate(before, TrackerId.HARDCOVER, decision)
+
+    val merged = hydrated.item("b1")!!
+    // Rules 6 and 7: the just-read entry's progress and status are adopted.
+    assertEquals(5, merged.progress)
+    assertEquals(Status.CURRENT, merged.status)
+    // Rule 9: the hydrated link confirmed the entry and owes nothing back to it.
+    assertNull(merged.link(TrackerId.HARDCOVER)!!.owed)
+    // Rule 8: the other link's confirmed state now differs, so the merge fans out onto it.
+    assertEquals(
+      OwedWrite(status = Status.CURRENT, progress = 5),
+      merged.link(TrackerId.BANGUMI)!!.owed,
+    )
+    // Rule 13: the silent hydration appends zero activity rows.
+    assertTrue(ActivityLog.log(Action.SilentHydration, before, hydrated, T1).isEmpty())
+  }
+
   private fun book(
     progress: Int,
     isbn: String,
@@ -187,12 +239,15 @@ class AutoMergeTest {
     remoteId: String = "remote-3",
     isbn: String? = "9784041010000",
     title: String = "Placeholder Novel",
+    status: Status = Status.PLANNING,
+    progress: Int? = null,
+    updatedAt: Instant = T0,
   ): RemoteEntry =
     RemoteEntry(
       remoteId = remoteId,
-      status = Status.PLANNING,
-      progress = null,
-      updatedAt = T0,
+      status = status,
+      progress = progress,
+      updatedAt = updatedAt,
       title = title,
       isbn = isbn,
     )

@@ -86,6 +86,31 @@ class SyncEngineTest {
   }
 
   @Test
+  fun ac58_aProgressOnlyPullAdvanceNeverMovesUpdatedAtBackwards() {
+    // A +1 at T1 bumps updatedAt past statusChangedAt; a later pull whose entry is older than
+    // statusChangedAt advances progress but must not drag updatedAt back to that older time.
+    val logged =
+      state(localAnime(progress = 3, updatedAt = T0, links = listOf(link(TrackerId.BANGUMI))))
+    val incremented = SyncEngine.increment(logged, "a1", T1)
+    assertEquals(T1, incremented.item("a1")!!.updatedAt)
+
+    val pulled =
+      SyncEngine.mergePull(
+        incremented,
+        listOf(
+          PullReading(
+            "a1",
+            TrackerId.BANGUMI,
+            remote(TrackerId.BANGUMI, progress = 7, updatedAt = T0),
+          ),
+        ),
+      )
+
+    assertEquals(7, pulled.item("a1")!!.progress)
+    assertEquals(T1, pulled.item("a1")!!.updatedAt)
+  }
+
+  @Test
   fun ac58_a0LinkItemOwesNoWriteAfterEveryLogAction() {
     var state = state(localAnime(progress = 3, total = 12, updatedAt = T0))
 

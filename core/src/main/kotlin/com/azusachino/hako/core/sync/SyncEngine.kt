@@ -153,6 +153,32 @@ object SyncEngine {
   }
 
   /**
+   * Rule 14's silent hydration (AC-68): an `AutoMerge` [AutoMergeDecision.Link] becomes a real
+   * link, and the just-read entry merges through rules 6 to 8 against every other link's last
+   * confirmed state — which fans the merged state out (rule 8) and confirms the entry without
+   * echoing anything back to the tracker it came from (rule 9). Rule 13: the caller logs
+   * [com.azusachino.hako.core.activity.Action.SilentHydration] around this; the hydration itself
+   * appends nothing.
+   */
+  fun hydrate(state: SyncState, tracker: TrackerId, decision: AutoMergeDecision.Link): SyncState {
+    val itemId = decision.item.id
+    val item = state.item(itemId) ?: return state
+    val linked = addLink(state, itemId, Link(tracker, decision.entry.remoteId))
+    // The entry merges against every other link's last confirmed state; a link nothing is
+    // confirmed for (rule 2's pending initial write) keeps that write and joins on the next pull
+    // (rule 3's read decides).
+    val readings = buildList {
+      add(PullReading(itemId, tracker, decision.entry))
+      linked
+        .item(itemId)!!
+        .links
+        .filter { it.tracker != tracker && it.confirmed != null }
+        .forEach { add(PullReading(itemId, it.tracker, it.confirmed)) }
+    }
+    return mergePull(linked, readings)
+  }
+
+  /**
    * Rule 2's anime episode-offset change: recompute that link's owed write against its confirmed
    * entry, keeping rule 9's no-echo — an offset that maps the local progress to exactly what the
    * tracker confirmed owes nothing.
@@ -265,13 +291,15 @@ object SyncEngine {
       }
 
     val changed = status != item.status || progress != item.progress
-    // AC-58: a pull merge that advances the item bumps updatedAt on the same clock as a local edit.
+    // AC-58: a pull merge that advances the item bumps updatedAt on the same clock as a local
+    // edit, and never moves it backwards — with no status adopted, statusChangedAt is the item's
+    // old value, so a progress-only advance takes the max.
     return item.copy(
       status = status,
       statusChangedAt = statusChangedAt,
       progress = progress,
       links = links,
-      updatedAt = if (changed) statusChangedAt else item.updatedAt,
+      updatedAt = if (changed) maxOf(item.updatedAt, statusChangedAt) else item.updatedAt,
     )
   }
 }
