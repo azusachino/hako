@@ -129,6 +129,7 @@ class BackupCodecTest {
     assertEquals(null, document.data.items.single().coverUrl)
     assertEquals(BackupTitles(), document.data.items.single().titles)
     assertEquals(BACKUP_AT, document.data.items.single().updatedAt)
+    assertEquals(null, document.data.items.single().isbn)
     assertTrue(document.data.activityLog.isEmpty())
 
     val reEncoded = Json.parseToJsonElement(BackupCodec.encode(document)).jsonObject
@@ -150,6 +151,7 @@ class BackupCodecTest {
     assertEquals("Placeholder Title", document.data.items.single().title)
     assertEquals(null, document.data.items.single().coverUrl)
     assertEquals(BackupTitles(), document.data.items.single().titles)
+    assertEquals(null, document.data.items.single().isbn)
     assertEquals(
       document.data.items.single().statusChangedAt,
       document.data.items.single().updatedAt,
@@ -165,6 +167,8 @@ class BackupCodecTest {
     assertEquals(1, document.data.links.size)
     assertEquals("remote-1", document.data.links.single().remoteId)
     assertEquals(Status.CURRENT, document.data.links.single().confirmed?.status)
+    assertEquals(null, document.data.links.single().confirmed?.isbn)
+    assertEquals(null, document.data.links.single().confirmed?.total)
     assertEquals(1, document.data.outbox.size)
     assertEquals(BackupFailure.Transient, document.data.outbox.single().failure)
     assertEquals(1, document.data.inbox.size)

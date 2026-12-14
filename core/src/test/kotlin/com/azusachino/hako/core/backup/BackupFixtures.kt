@@ -42,6 +42,7 @@ fun fullBackup(): BackupDocument =
                   english = null,
                 ),
               updatedAt = BACKUP_AT,
+              isbn = "9780000000002",
             ),
           ),
         links =
@@ -67,6 +68,8 @@ fun fullBackup(): BackupDocument =
                       romaji = null,
                       english = null,
                     ),
+                  isbn = "9780000000002",
+                  total = 12,
                 ),
             ),
             BackupLink(

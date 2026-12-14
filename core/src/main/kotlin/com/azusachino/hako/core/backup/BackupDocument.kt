@@ -44,11 +44,13 @@ const val BACKUP_FORMAT: String = "hako-backup"
  *
  * Version 2 adds [BackupItem.title], the app's own display name for an item (AC-9). Version 3
  * (AC-75) adds [BackupData.activityLog] — Rule 13's append-only rows, restored empty from a v1 or
- * v2 file — and the v6 item and inbox fields ([BackupItem.coverUrl], [BackupItem.titles],
- * [BackupItem.updatedAt], [BackupInboxEntry.coverUrl], [BackupInboxEntry.titles]). Version 1 could
- * not carry a title: it was the engine's state, and `SyncState` has no title — the app reads the
- * stored one back before rewriting a row, which is why `HakoDao.save` does the same. Restoring a
- * version 1 file therefore restores every item with no title rather than dropping the item.
+ * v2 file — the v6 item and inbox fields ([BackupItem.coverUrl], [BackupItem.titles],
+ * [BackupItem.updatedAt], [BackupInboxEntry.coverUrl], [BackupInboxEntry.titles]), and the ISBN
+ * fields Rule 14's guard 4 reads ([BackupItem.isbn], [BackupEntry.isbn], [BackupEntry.total]),
+ * optional with null defaults so a v1 or v2 file reads unchanged. Version 1 could not carry a
+ * title: it was the engine's state, and `SyncState` has no title — the app reads the stored one
+ * back before rewriting a row, which is why `HakoDao.save` does the same. Restoring a version 1
+ * file therefore restores every item with no title rather than dropping the item.
  */
 const val BACKUP_VERSION: Int = 3
 
@@ -109,6 +111,8 @@ data class BackupItem(
   val titles: BackupTitles = BackupTitles(),
   /** App-owned last edit (AC-58); an older file backfills it from [statusChangedAt]. */
   @Serializable(with = InstantIso8601Serializer::class) val updatedAt: Instant = statusChangedAt,
+  /** The ISBN the add flow learned (Rule 14's guard 4); an older file arrives without one. */
+  val isbn: String? = null,
 )
 
 /** One item's link to one tracker, with the entry that tracker last confirmed (rule 9). */
@@ -132,6 +136,10 @@ data class BackupEntry(
   val title: String?,
   val coverUrl: String?,
   val titles: BackupTitles,
+  /** A book's ISBN-10/13, when the tracker's entry carries one (Rule 14's guard 4). */
+  val isbn: String? = null,
+  /** Episodes, chapters or pages, when the tracker's entry says (Rule 14's guard 4). */
+  val total: Int? = null,
 )
 
 /** AC-26's names per language, copied rather than shared so the document stays its own model. */

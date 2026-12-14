@@ -76,6 +76,7 @@ class BackupLibrary(
                     english = item.titles?.english,
                   ),
                 updatedAt = item.updatedAt,
+                isbn = item.isbn,
               )
             },
           links =
@@ -168,6 +169,7 @@ class BackupLibrary(
                 english = item.titles.english,
               ),
             updatedAt = item.updatedAt,
+            isbn = item.isbn,
           )
         },
       )
@@ -244,6 +246,8 @@ private fun RemoteEntry.toDocument(): BackupEntry =
         romaji = titles.romaji,
         english = titles.english,
       ),
+    isbn = isbn,
+    total = total,
   )
 
 /** ... and back, as the engine and the Library read it. */
@@ -262,6 +266,8 @@ private fun BackupEntry.toModel(): RemoteEntry =
         romaji = titles.romaji,
         english = titles.english,
       ),
+    isbn = isbn,
+    total = total,
   )
 
 /** Rule 10's failure as the document holds it: the retry delay in milliseconds, not a duration. */

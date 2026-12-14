@@ -100,6 +100,7 @@ fun backupItems(): List<BackupItem> =
       coverUrl = "https://example.test/cover.jpg",
       titles = BackupTitles(original = "Original Name", english = "English Name"),
       updatedAt = NOW.plusSeconds(600),
+      isbn = "9780000000002",
     ),
     BackupItem(
       id = BOOK_ID,
@@ -136,6 +137,8 @@ fun backupLinks(): List<BackupLink> =
               romaji = "Romaji Name",
               english = "English Name",
             ),
+          isbn = "9780000000002",
+          total = 12,
         ),
     ),
   )

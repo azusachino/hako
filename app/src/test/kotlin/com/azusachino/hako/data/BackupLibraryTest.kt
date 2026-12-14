@@ -100,6 +100,12 @@ class BackupLibraryTest {
     assertEquals("https://example.test/cover.jpg", anime.coverUrl)
     assertEquals(BackupTitles(original = "Original Name", english = "English Name"), anime.titles)
     assertEquals(NOW.plusSeconds(600), anime.updatedAt)
+    // Rule 14's guard 4 reads an item's ISBN and the confirmed entry's ISBN and total, so a v3
+    // file carries them and a restore writes them back (the lead's call: v3 stays v3).
+    assertEquals("9780000000002", anime.isbn)
+    val confirmed = captured.data.links.single().confirmed
+    assertEquals("9780000000002", confirmed?.isbn)
+    assertEquals(12, confirmed?.total)
     val inboxEntry = captured.data.inbox.single()
     assertEquals("https://example.test/inbox.jpg", inboxEntry.coverUrl)
     assertEquals(BackupTitles(romaji = "Romaji Name"), inboxEntry.titles)
@@ -126,6 +132,9 @@ class BackupLibraryTest {
     assertEquals("the v2 file has no cover, so none is restored", null, anime.coverUrl)
     assertEquals(BackupTitles(), anime.titles)
     assertEquals("an older file backfills updatedAt from statusChangedAt", NOW, anime.updatedAt)
+    assertEquals("the v2 file has no ISBN, so none is restored", null, anime.isbn)
+    assertEquals(null, captured.data.links.single().confirmed?.isbn)
+    assertEquals(null, captured.data.links.single().confirmed?.total)
     assertEquals(BackupTitles(), captured.data.inbox.single().titles)
     assertEquals(0, captured.data.activityLog.size)
     assertEquals(2, library().itemCount())
@@ -311,7 +320,22 @@ private fun String.toV2Json(): String {
                     "items",
                     JsonArray(
                       value.jsonArray.map {
-                        JsonObject(it.jsonObject - "coverUrl" - "titles" - "updatedAt")
+                        JsonObject(it.jsonObject - "coverUrl" - "titles" - "updatedAt" - "isbn")
+                      },
+                    ),
+                  )
+                "links" ->
+                  put(
+                    "links",
+                    JsonArray(
+                      value.jsonArray.map { link ->
+                        val obj = link.jsonObject
+                        val confirmed = obj["confirmed"] as? JsonObject
+                        if (confirmed == null) JsonObject(obj)
+                        else
+                          JsonObject(
+                            obj + ("confirmed" to JsonObject(confirmed - "isbn" - "total")),
+                          )
                       },
                     ),
                   )
