@@ -1,75 +1,67 @@
 package com.azusachino.hako.shell
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import com.azusachino.hako.ui.components.TonalCard
-import com.slack.circuit.codegen.annotations.CircuitInject
+import com.azusachino.hako.core.model.Kind
+import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
-import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
-import com.slack.circuit.runtime.ui.Ui
 import com.slack.circuit.serialization.CircuitSerializable
 import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.Assisted
-import dev.zacsweers.metro.AssistedFactory
-import dev.zacsweers.metro.AssistedInject
-import dev.zacsweers.metro.Inject
+import java.time.Instant
+import java.time.LocalDate
 import kotlinx.serialization.Serializable
 
 /**
- * AC-57's Stats tab until slice 10 builds the real one out of the activity log: the shell owns this
- * minimal placeholder so the bar has its third tab from day one. Slice 10 replaces it with `stats/`
- * and the shell drops this file.
+ * AC-70 and AC-71's Stats tab: the `primaryContainer` hero (Completed by kind, Active, This month),
+ * the 14-day bar / 12-week heatmap series, the in-progress breakdown and the reverse-chronological
+ * Recent log. The presenter (in `stats/`) reads the repository's library and activity log and
+ * computes every series with `:core`'s `StatsAggregator`; this file is the contract the shell's
+ * third tab opens (`Destination.STATS`).
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data object StatsScreen : Screen {
-  data object State : CircuitUiState
-}
+  data class State(
+    /** AC-70: how many items stand `COMPLETED`, with [completedByKind]'s per-kind counts. */
+    val completed: Int,
+    /** AC-70: the Completed count per kind — every kind answers, zero included. */
+    val completedByKind: Map<Kind, Int>,
+    /** AC-70: the `CURRENT` items. */
+    val active: Int,
+    /** AC-70: the net units the log carries inside the current UTC calendar month. */
+    val thisMonth: Int,
+    /** AC-70: one value per UTC day for the last 14 days, oldest first, zero-filled. */
+    val days: List<DayUnits>,
+    /** AC-70: the last 12 weeks as seven-day columns, oldest week first, zero-filled. */
+    val weeks: List<List<DayUnits>>,
+    /** AC-71: the `CURRENT` items per kind — every kind answers, zero included. */
+    val inProgressByKind: Map<Kind, Int>,
+    /** US-6: progress units summed across in-progress items with a known total. */
+    val inProgressUnits: Int,
+    /** US-6: those items' totals, summed — `null` when none of them has a total. */
+    val inProgressTotalUnits: Int?,
+    /** AC-71: the Recent log, newest first. */
+    val recent: List<RecentEntry>,
+    val eventSink: (Event) -> Unit,
+  ) : CircuitUiState
 
-/** The placeholder's presenter: nothing to read yet, so the state is one object. */
-@AssistedInject
-class StatsPresenter(@Suppress("unused") @Assisted private val navigator: Navigator) :
-  Presenter<StatsScreen.State> {
-  @Composable override fun present(): StatsScreen.State = StatsScreen.State
+  /** One UTC day's net units, as the charts draw it. */
+  data class DayUnits(val day: LocalDate, val units: Int)
 
-  @CircuitInject(StatsScreen::class, AppScope::class)
-  @AssistedFactory
-  fun interface Factory {
-    fun create(@Assisted navigator: Navigator): StatsPresenter
-  }
-}
+  /** One Recent-log row: the snapshot's names, the item's cover, and the badge its source earns. */
+  data class RecentEntry(
+    val itemId: String,
+    val title: String,
+    val coverUrl: String?,
+    val kind: Kind,
+    /** The action as the owner reads it: `+1 → 12`, a status move, or where progress stands. */
+    val summary: String,
+    /** AC-71: `Local`, or `via <Plugin>` when a pull advanced the item. */
+    val badge: String,
+    val timestamp: Instant,
+  )
 
-/** The placeholder's Ui: one tonal card saying what lands here with slice 10. */
-@CircuitInject(StatsScreen::class, AppScope::class)
-@Inject
-class StatsUi : Ui<StatsScreen.State> {
-  @Composable
-  override fun Content(state: StatsScreen.State, modifier: Modifier) {
-    HakoScreenScaffold(title = "Stats", modifier = modifier) { innerPadding ->
-      TonalCard(
-        modifier = Modifier.padding(innerPadding).padding(16.dp).fillMaxWidth(),
-      ) {
-        Column(Modifier.padding(16.dp)) {
-          Text(
-            "Your rhythm",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-          Text(
-            "What you finished, what is active and what you logged this month lands here with the Stats slice.",
-            style = MaterialTheme.typography.bodyMedium,
-          )
-        }
-      }
-    }
+  sealed interface Event : CircuitUiEvent {
+    /** AC-71: a Recent-log entry opens the item's own screen. */
+    data class OpenItem(val itemId: String) : Event
   }
 }
