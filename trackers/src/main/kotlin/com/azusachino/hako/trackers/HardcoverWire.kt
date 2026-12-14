@@ -53,6 +53,11 @@ internal data class HardcoverSearch(
 @Serializable
 internal data class HardcoverEditionsData(val editions: List<HardcoverEdition>? = null)
 
+/**
+ * One `editions` row, read two ways: top level, where [bookId] names the work an ISBN belongs to
+ * (search by ISBN, `facts`), and nested under `books` in a shelf read, where the ISBNs are what
+ * Rule 14's guard 4 reads from a pulled entry. Only the fields a query asks for are sent.
+ */
 @Serializable
 internal data class HardcoverEdition(
   @SerialName("book_id") val bookId: Int = 0,
@@ -82,6 +87,8 @@ internal data class HardcoverBook(
   val pages: Int? = null,
   val contributions: List<HardcoverContribution> = emptyList(),
   val image: HardcoverImage? = null,
+  /** The work's first edition, as a shelf row asks for it: Rule 14's ISBN comes from here. */
+  val editions: List<HardcoverEdition> = emptyList(),
 )
 
 /** `images`: the row `books.image` points at; `url` is the cover image's address. */
@@ -112,8 +119,8 @@ internal data class HardcoverUserBook(
   @SerialName("updated_at") val updatedAt: String? = null,
   @SerialName("user_book_reads") val reads: List<HardcoverRead> = emptyList(),
   /**
-   * The `user_books.book` relationship, asked for only so the entry can carry its own title and
-   * cover (AC-26): `books.title` and the `books.image { url }` this client reads.
+   * The `user_books.book` relationship, asked for so the entry carries its own title and cover
+   * (AC-26) and Rule 14's inputs: `books.pages` and the first edition's ISBNs (guard 4).
    */
   val book: HardcoverBook? = null,
 )

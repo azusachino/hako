@@ -235,6 +235,8 @@ class AniListTrackerTest {
               romaji = "Sousou no Frieren",
               english = "Frieren: Beyond Journey's End",
             ),
+          // Rule 14's guard 4: the entry carries the media's own episode count (AC-68).
+          total = 28,
         ),
       ),
       result,
@@ -458,6 +460,8 @@ class AniListTrackerTest {
                 original = "僕のヒーローアカデミア",
                 romaji = "Boku no Hero Academia",
               ),
+            // Rule 14's guard 4: a manga's chapter count travels with the entry (AC-68).
+            total = 24,
           ),
           RemoteEntry(
             "32",
@@ -467,6 +471,8 @@ class AniListTrackerTest {
             title = "Yotsuba&!",
             coverUrl = YOTSUBA_COVER_XL,
             titles = Titles(original = "よつばと!", romaji = "Yotsuba&!"),
+            // No chapter count kept, so the volumes are what the entry carries.
+            total = 16,
           ),
         ),
       ),
@@ -584,7 +590,8 @@ private val SEARCH_QUERY =
 private val ENTRY_QUERY =
   "query (\$userId: Int!, \$mediaId: Int!) { " +
     "MediaList(userId: \$userId, mediaId: \$mediaId) { mediaId status progress updatedAt " +
-    "media { title { romaji english native } coverImage { extraLarge large } } } }"
+    "media { title { romaji english native } coverImage { extraLarge large } " +
+    "episodes chapters volumes } } }"
 
 /** `SaveMediaListEntry`: the write, sending only the fields the engine owed (rule 6). */
 private val SAVE_MUTATION =
@@ -596,7 +603,8 @@ private val COLLECTION_QUERY =
   "query (\$userId: Int!, \$type: MediaType!) { " +
     "MediaListCollection(userId: \$userId, type: \$type) { " +
     "lists { entries { mediaId status progress updatedAt " +
-    "media { title { romaji english native } coverImage { extraLarge large } } } } } }"
+    "media { title { romaji english native } coverImage { extraLarge large } " +
+    "episodes chapters volumes } } } } }"
 
 /** The covers the fixtures send; the tests compare URLs, never fetch them. */
 private const val FRIEREN_COVER_XL =

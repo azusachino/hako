@@ -16,7 +16,14 @@
           "title": "Book 101",
           "image": {
             "url": "https://assets.hardcover.app/cover/101/book-101.jpg"
-          }
+          },
+          "pages": 500,
+          "editions": [
+            {
+              "isbn_13": "9781234567897",
+              "isbn_10": null
+            }
+          ]
         }
       },
       {
@@ -27,7 +34,9 @@
         "user_book_reads": [],
         "book": {
           "title": "Book 102",
-          "image": null
+          "image": null,
+          "pages": null,
+          "editions": []
         }
       }
     ]

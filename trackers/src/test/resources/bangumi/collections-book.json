@@ -13,7 +13,15 @@
       "ep_status": 2,
       "vol_status": 1,
       "updated_at": "2026-01-02T00:00:00+08:00",
-      "private": false
+      "private": false,
+      "subject": {
+        "id": 2001,
+        "type": 1,
+        "name": "Original Novel Series",
+        "name_cn": "中文轻小说",
+        "eps": 0,
+        "volumes": 6
+      }
     }
   ]
 }

@@ -205,15 +205,27 @@ class HardcoverTracker(
     val updatedAt =
       row.updatedAt?.takeIf { it.isNotBlank() }
         ?: malformed("Hardcover sent book $bookId with no update time")
-    val title = row.book?.title?.takeIf { it.isNotBlank() }
+    val book = row.book
+    val title = book?.title?.takeIf { it.isNotBlank() }
     return RemoteEntry(
       remoteId = bookId.toString(),
       status = StatusMapping.fromHardcover(status),
       progress = row.reads.firstOrNull()?.progressPages,
       updatedAt = offsetDate(updatedAt),
       title = title,
-      coverUrl = row.book?.coverUrl(),
+      coverUrl = book?.coverUrl(),
       titles = Titles(original = title),
+      // Rule 14's guard 4 reads the entry's ISBN and total (docs/spec.md, Rule 14): the work's own
+      // `pages`, and the ISBN of its first edition, the same field `facts` reads.
+      total = book?.pages?.takeIf { it > 0 },
+      isbn =
+        book
+          ?.editions
+          .orEmpty()
+          .mapNotNull {
+            it.isbn13?.takeIf(String::isNotBlank) ?: it.isbn10?.takeIf(String::isNotBlank)
+          }
+          .firstOrNull(),
     )
   }
 
@@ -613,8 +625,13 @@ class HardcoverTracker(
       updated_at
       book {
         title
+        pages
         image {
           url
+        }
+        editions(order_by: {id: asc}, limit: 1) {
+          isbn_13
+          isbn_10
         }
       }
       user_book_reads(order_by: {id: desc}, limit: 1) {

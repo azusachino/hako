@@ -325,6 +325,8 @@ class BangumiTrackerTest {
           // `SlimSubject`: the Chinese name, which is what the app shows (AC-5).
           title = "中文动画",
           titles = Titles("Original Anime", "中文动画"),
+          // Rule 14's guard 4: the entry carries the subject's own episode count (AC-68).
+          total = 12,
         ),
       ),
       result,
@@ -379,6 +381,7 @@ class BangumiTrackerTest {
           title = "中文动画",
           coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
           titles = Titles("Original Anime", "中文动画"),
+          total = 12,
         ),
       ),
       runBlocking { fake.tracker.read(TOKEN, "1001") },
@@ -534,6 +537,7 @@ class BangumiTrackerTest {
             Instant.parse("2026-01-01T00:00:00Z"),
             title = "中文动画",
             titles = Titles("Original Anime", "中文动画"),
+            total = 12,
           ),
           RemoteEntry(
             "1002",
@@ -542,6 +546,7 @@ class BangumiTrackerTest {
             Instant.parse("2025-12-31T00:00:00Z"),
             title = "中文第二",
             titles = Titles("Original Second", "中文第二"),
+            total = 12,
           ),
           RemoteEntry(
             "1003",
@@ -550,6 +555,7 @@ class BangumiTrackerTest {
             Instant.parse("2025-12-30T00:00:00Z"),
             title = "中文第三",
             titles = Titles("Original Third", "中文第三"),
+            total = 12,
           ),
         ),
       ),
@@ -593,6 +599,7 @@ class BangumiTrackerTest {
             Instant.parse("2026-01-01T00:00:00Z"),
             title = "中文动画",
             titles = Titles("Original Anime", "中文动画"),
+            total = 12,
           ),
           RemoteEntry(
             "1002",
@@ -602,12 +609,44 @@ class BangumiTrackerTest {
             title = null,
             coverUrl = null,
             titles = Titles(),
+            total = null,
           ),
         ),
       ),
       result,
     )
     ok(result).forEach { assertEquals(null, it.coverUrl) }
+  }
+
+  /**
+   * Rule 14's guard 4: a book-wiki entry whose subject keeps only 卷数 carries the volume count as
+   * its total, the count a manga's volume progress is kept in (`docs/spec.md`, Rule 14).
+   */
+  @Test
+  fun collectionCarriesTheCountRule14ReadsForABookWikiEntry() {
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, fixture("collections-book.json")),
+      )
+    val result = runBlocking { fake.tracker.collection(TOKEN, Kind.MANGA) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          RemoteEntry(
+            "2001",
+            Status.CURRENT,
+            2,
+            Instant.parse("2026-01-01T16:00:00Z"),
+            title = "中文轻小说",
+            titles = Titles("Original Novel Series", "中文轻小说"),
+            total = 6,
+          ),
+        ),
+      ),
+      result,
+    )
   }
 
   @Test
@@ -653,6 +692,7 @@ class BangumiTrackerTest {
                 updatedAt = Instant.parse("2026-01-03T00:00:00Z"),
                 title = "葬送的芙莉莲",
                 titles = Titles("Sousou no Frieren", "葬送的芙莉莲"),
+                total = 28,
               ),
             name = "Sousou no Frieren",
             nameCn = "葬送的芙莉莲",
@@ -667,6 +707,7 @@ class BangumiTrackerTest {
                 updatedAt = Instant.parse("2026-01-04T00:00:00Z"),
                 title = "星际牛仔",
                 titles = Titles("Cowboy Bebop", "星际牛仔"),
+                total = 26,
               ),
             name = "Cowboy Bebop",
             nameCn = "星际牛仔",
@@ -681,6 +722,7 @@ class BangumiTrackerTest {
                 updatedAt = Instant.parse("2026-01-05T00:00:00Z"),
                 title = "小书痴的下克上",
                 titles = Titles("Honzuki no Gekokujou", "小书痴的下克上"),
+                total = 30,
               ),
             name = "Honzuki no Gekokujou",
             nameCn = "小书痴的下克上",

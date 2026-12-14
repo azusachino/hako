@@ -177,6 +177,13 @@ class AniListTracker(
         },
       coverUrl = entry.media?.coverUrl(),
       titles = titles?.perLanguage() ?: Titles(),
+      // Rule 14's guard 4 reads the entry's count: an anime's `episodes`, a manga's `chapters`,
+      // its `volumes` when no chapter count is kept — the same order the search mapping uses
+      // (docs/spec.md, Rule 14).
+      total =
+        entry.media?.let { media ->
+          listOfNotNull(media.episodes, media.chapters, media.volumes).firstOrNull { it > 0 }
+        },
     )
   }
 
@@ -410,6 +417,9 @@ class AniListTracker(
               extraLarge
               large
             }
+            episodes
+            chapters
+            volumes
           }
         }
       }
@@ -446,6 +456,9 @@ class AniListTracker(
                   extraLarge
                   large
                 }
+                episodes
+                chapters
+                volumes
               }
             }
           }

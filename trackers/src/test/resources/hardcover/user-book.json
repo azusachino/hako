@@ -16,7 +16,14 @@
           "title": "A Shelf Book",
           "image": {
             "url": "https://assets.hardcover.app/cover/101/a-shelf-book.jpg"
-          }
+          },
+          "pages": 412,
+          "editions": [
+            {
+              "isbn_13": "9781234567890",
+              "isbn_10": null
+            }
+          ]
         }
       }
     ]
