@@ -1,12 +1,16 @@
 package com.azusachino.hako.ui.components
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -67,11 +71,26 @@ class ComponentsUiTest {
     assertEquals(listOf("List"), selected)
   }
 
-  /** AC-76's tonal card draws its content on the card surface, with nothing else to read. */
+  /**
+   * AC-76's tonal card: the content shows, and the card applies the theme's `surfaceContainerLow`
+   * tier with `0.dp` elevation — the tone, not a shadow, raises it. The card publishes the color
+   * and elevation it applies as semantics ([TonalCardContainerColorKey], [TonalCardElevationKey]),
+   * so the test reads the drawn values instead of trusting a text node alone.
+   */
   @Test
-  fun theTonalCardShowsItsContent() {
-    compose.setContent { TonalCard { Text("card content") } }
+  fun theTonalCardShowsItsContentOnATonalZeroElevationSurface() {
+    var themeContainer: Color? = null
+    compose.setContent {
+      themeContainer = MaterialTheme.colorScheme.surfaceContainerLow
+      TonalCard { Text("card content") }
+    }
 
     compose.onNodeWithText("card content").assertIsDisplayed()
+    val card =
+      compose
+        .onNode(SemanticsMatcher("the tonal card") { it.config.contains(TonalCardElevationKey) })
+        .fetchSemanticsNode()
+    assertEquals(themeContainer, card.config[TonalCardContainerColorKey])
+    assertEquals(0.dp, card.config[TonalCardElevationKey])
   }
 }
