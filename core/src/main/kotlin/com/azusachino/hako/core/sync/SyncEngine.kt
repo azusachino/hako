@@ -93,8 +93,11 @@ object SyncEngine {
    * Rule 2's bind: the caller reads the remote entry best-effort first (rule 2), so [remote] is
    * `null` when offline or missing. What the tracker already confirmed is merged through rules 6 to
    * 8 — against the link's confirmed state *before* the bind, so rule 7 can see the just-read entry
-   * as a change — and fanned out to the other links; anything else queues the initial `OwedWrite` —
-   * except rule 9's case, where the remote already equals the target and nothing is owed.
+   * as a change — with the same merge and fan-out a pull runs ([mergeItem], the one implementation
+   * every entry point shares): a link that already owes a write gets its target moved to the merged
+   * state (rule 8), an exact one keeps its progress and follows the merged status (rule 6), a
+   * tracker already holding the merged state owes nothing (rule 9), and a link nothing is confirmed
+   * for yet joins with rule 2's initial write, aimed at the merged state.
    */
   fun bindLink(
     state: SyncState,
@@ -107,7 +110,7 @@ object SyncEngine {
     if (!item.kind.allows(link.tracker)) return state
     // Rule 7's baseline is what this tracker confirmed *before* the bind: pre-setting
     // `confirmed = remote` would make the merge see no change and never adopt a tracker status
-    // newer than the local statusChangedAt (AC-64). [mergePull] stamps the read entry into
+    // newer than the local statusChangedAt (AC-64). [mergeItem] stamps the read entry into
     // `confirmed` on the merged link, so the baseline only lives through the merge.
     val bound = link.copy(confirmed = item.link(link.tracker)?.confirmed)
     val withLink =
@@ -130,34 +133,19 @@ object SyncEngine {
           ),
       )
     }
-    val target = ProgressMapping.toRemote(link.tracker, item.kind, item.progress, link.offset)
-    if (remote.status == item.status && (target == null || remote.progress == target)) {
-      // Rule 9: it already confirmed exactly this; the read only updates the confirmation.
-      return withLink.withLink(itemId, link.copy(confirmed = remote))
+    // Rules 6 to 8 through the pull's merge, with every other confirmed link bringing its own
+    // reading — what a pull's read of that tracker would bring back — so the fan-out reaches a
+    // link that already owes a write too. A link nothing is confirmed for was never read, so it
+    // cannot bring a reading; [mergeItem] owes it rule 2's initial write at the merged state.
+    val readings = buildList {
+      add(PullReading(itemId, link.tracker, remote))
+      withLink
+        .item(itemId)!!
+        .links
+        .filter { it.tracker != link.tracker && it.confirmed != null }
+        .forEach { add(PullReading(itemId, it.tracker, it.confirmed)) }
     }
-    // Rules 6 to 8: adopt what the tracker confirmed, then fan the merge out to every other link.
-    val merged = mergePull(withLink, listOf(PullReading(itemId, link.tracker, remote)), now)
-    val mergedItem = merged.item(itemId)!!
-    val fanOut =
-      mergedItem.copy(
-        links =
-          mergedItem.links.map { other ->
-            if (other.tracker == link.tracker || other.owed != null) return@map other
-            // The drain reads before it writes (rule 3), so queueing on the link's last confirmed
-            // state — or nothing known — stays safe.
-            val target2 =
-              ProgressMapping.toRemote(other.tracker, item.kind, mergedItem.progress, other.offset)
-            val differs =
-              other.confirmed?.status != mergedItem.status ||
-                (target2 != null && target2 != other.confirmed?.progress)
-            if (differs)
-              other.copy(
-                owed = OwedWrite(status = mergedItem.status, progress = mergedItem.progress),
-              )
-            else other
-          },
-      )
-    return merged.withItem(fanOut)
+    return withLink.withItem(mergeItem(withLink.item(itemId)!!, readings, now, oweUnread = true))
   }
 
   /**
@@ -248,7 +236,12 @@ object SyncEngine {
     )
   }
 
-  private fun mergeItem(item: Item, readings: List<PullReading>, now: Instant): Item {
+  private fun mergeItem(
+    item: Item,
+    readings: List<PullReading>,
+    now: Instant,
+    oweUnread: Boolean = false,
+  ): Item {
     val entries = readings.mapNotNull { reading ->
       item.link(reading.tracker)?.let { reading to it }
     }
@@ -280,7 +273,23 @@ object SyncEngine {
 
     val links =
       item.links.map { link ->
-        val reading = readings.firstOrNull { it.tracker == link.tracker } ?: return@map link
+        val reading = readings.firstOrNull { it.tracker == link.tracker }
+        if (reading == null) {
+          // A pull leaves a link it could not read alone, so its pending write keeps rule 10's
+          // backoff (mergePull). A bind owes such a link rule 2's initial write at the merged
+          // state: nothing is confirmed for it, so only the drain's read (rule 3) can decide —
+          // while an exact write it already holds keeps its progress and follows the merged
+          // status (rule 6), like any read link's exact write below.
+          if (!oweUnread) return@map link
+          val owed = link.owed
+          val refreshed =
+            if (owed?.exact == true) {
+              owed.copy(status = status)
+            } else {
+              OwedWrite(status = status, progress = progress)
+            }
+          return@map link.copy(owed = refreshed)
+        }
         // Rule 11: the tracker no longer has it; nothing is owed to an entry that is gone.
         val entry = reading.entry ?: return@map link.copy(missing = true)
         // Rule 6: a pending *correct progress* write keeps its exact progress, while its status

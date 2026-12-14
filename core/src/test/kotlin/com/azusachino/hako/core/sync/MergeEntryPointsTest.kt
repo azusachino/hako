@@ -17,9 +17,11 @@ import org.junit.Test
  * [SyncEngine.mergePull] (the pull path, [SyncEngine]`'s` mergeItem included),
  * [SyncEngine.bindLink] (rule 2; a relink is a bind over the existing link, and there is no
  * separate relink entry point) and [SyncEngine.hydrate] (rule 14's AutoMerge `Link` path) — crossed
- * with rules 6 to 8's four merge cases. `changeOffset` is absent because it merges nothing: it
- * recomputes one link's owed write against that link's own confirmed entry (BindLinkTest's offset
- * tests cover it).
+ * with rules 6 to 8's four merge cases, and run twice more with the OTHER link already holding a
+ * pending owed write (an inexact stale one, and rule 4's exact one), because a link that owes a
+ * write must take the merge's fan-out too, not be skipped by it. `changeOffset` is absent because
+ * it merges nothing: it recomputes one link's owed write against that link's own confirmed entry
+ * (BindLinkTest's offset tests cover it).
  *
  * Each row asserts the result the spec requires: status and progress (rules 6 and 7), `updatedAt`
  * (AC-58) and the owed writes on the read tracker and the other tracker (rules 8 and 9 — nothing
@@ -48,6 +50,25 @@ class MergeEntryPointsTest {
     EntryPoint.entries.forEach { assertRow(Row(it, Case.Equal)) }
   }
 
+  @Test
+  fun mergeEntryPointsRefreshTheOtherLinkSPendingOwedWriteToTheMergedTarget() {
+    // A link that already owes a write is not skipped by the fan-out: its stale target is
+    // replaced by the merged state (rule 8), or cleared where the tracker already holds it
+    // (rule 9) — the verifier's finding, pinned for every entry point and merge case.
+    EntryPoint.entries.forEach { entryPoint ->
+      Case.entries.forEach { case -> assertRow(Row(entryPoint, case, OtherLinkOwed.Stale)) }
+    }
+  }
+
+  @Test
+  fun mergeEntryPointsMoveTheOtherLinkSExactOwedWriteToTheMergedStatus() {
+    // Rule 6: a pending *correct progress* write keeps its exact progress — the remote's higher
+    // progress is not adopted over it — while its status follows the merged status (rule 7).
+    EntryPoint.entries.forEach { entryPoint ->
+      Case.entries.forEach { case -> assertRow(Row(entryPoint, case, OtherLinkOwed.Exact)) }
+    }
+  }
+
   /** The read tracker whose entry (or bind) each row merges; [SyncDriver.pull] reads every link. */
   private enum class EntryPoint(val label: String) {
     MergePull("SyncEngine.mergePull"),
@@ -69,7 +90,23 @@ class MergeEntryPointsTest {
     Equal,
   }
 
-  private data class Row(val entryPoint: EntryPoint, val case: Case)
+  private data class Row(
+    val entryPoint: EntryPoint,
+    val case: Case,
+    val otherOwed: OtherLinkOwed = OtherLinkOwed.None,
+  )
+
+  /** What the OTHER link already holds when the merge runs. */
+  private enum class OtherLinkOwed {
+    /** The base rows: the other link owes nothing. */
+    None,
+
+    /** An inexact write still pending from before the merge, aiming at the state it replaces. */
+    Stale,
+
+    /** Rule 4's *correct progress* write, still pending. */
+    Exact,
+  }
 
   /** What the spec requires the merge to leave: status, progress, updatedAt, both owed writes. */
   private data class Expected(
@@ -87,6 +124,8 @@ class MergeEntryPointsTest {
     val otherConfirmed: RemoteEntry,
     /** What READ confirmed at the last pull; only the mergePull rows merge against it. */
     val readConfirmed: RemoteEntry,
+    /** What OTHER already owes when the merge runs; `null` on the base rows. */
+    val otherOwed: OwedWrite? = null,
   )
 
   private fun expected(case: Case): Expected =
@@ -97,11 +136,56 @@ class MergeEntryPointsTest {
       Case.Equal -> Expected(Status.CURRENT, 3, T0, null, null)
     }
 
+  private fun expected(case: Case, otherOwed: OtherLinkOwed): Expected =
+    when (otherOwed) {
+      // A stale inexact write is replaced by exactly what a link owing nothing receives — the
+      // merge's own fan-out target — so those rows assert the base rows' values.
+      OtherLinkOwed.None,
+      OtherLinkOwed.Stale -> expected(case)
+      OtherLinkOwed.Exact ->
+        when (case) {
+          // Rule 6: the corrected progress stands (the remote 9/12 is not adopted over it) and
+          // the exact write keeps it; its status follows the merged status (rule 7), which is
+          // also why the read tracker now differs and owes the corrected state itself.
+          Case.ProgressHigher ->
+            Expected(Status.CURRENT, 3, T0, OwedWrite(Status.CURRENT, 3), EXACT_OTHER)
+          Case.StatusNewer ->
+            Expected(
+              Status.COMPLETED,
+              3,
+              T2,
+              OwedWrite(Status.COMPLETED, 3),
+              EXACT_OTHER.copy(status = Status.COMPLETED),
+            )
+          Case.StatusOlder ->
+            Expected(
+              Status.PAUSED,
+              3,
+              T1,
+              OwedWrite(Status.PAUSED, 3),
+              EXACT_OTHER.copy(status = Status.PAUSED),
+            )
+          Case.Equal -> Expected(Status.CURRENT, 3, T0, null, EXACT_OTHER)
+        }
+    }
+
   /**
    * The read tracker is `READ`; `OTHER` is a second link whose confirmed entry lets a row show rule
    * 8's fan-out. ProgressHigher/StatusNewer/Equal share one base item (CURRENT/3, changed at T0);
    * StatusOlder's local status changed later (PAUSED at T1) so the entry's T0 stamp loses.
    */
+  private fun scenario(case: Case, otherOwed: OtherLinkOwed): Scenario {
+    val base = scenario(case)
+    return when (otherOwed) {
+      OtherLinkOwed.None -> base
+      // A log action queued the item's state on every link; the other tracker's write is still
+      // pending, aiming at the state the merge is about to replace.
+      OtherLinkOwed.Stale -> base.copy(otherOwed = OwedWrite(Status.CURRENT, 3))
+      // Rule 4's correct progress pinned 3 as exact; the write is still pending.
+      OtherLinkOwed.Exact -> base.copy(otherOwed = EXACT_OTHER)
+    }
+  }
+
   private fun scenario(case: Case): Scenario =
     when (case) {
       Case.ProgressHigher,
@@ -142,7 +226,7 @@ class MergeEntryPointsTest {
             scenario.statusChangedAt,
             listOf(
               link(READ, confirmed = scenario.readConfirmed),
-              link(OTHER, confirmed = scenario.otherConfirmed),
+              link(OTHER, confirmed = scenario.otherConfirmed, owed = scenario.otherOwed),
             ),
           )
         // A bind or hydration adds the READ link; only OTHER exists (rule 14's free slot).
@@ -151,7 +235,7 @@ class MergeEntryPointsTest {
           item(
             scenario.status,
             scenario.statusChangedAt,
-            listOf(link(OTHER, confirmed = scenario.otherConfirmed)),
+            listOf(link(OTHER, confirmed = scenario.otherConfirmed, owed = scenario.otherOwed)),
           )
       }
     return when (entryPoint) {
@@ -172,10 +256,10 @@ class MergeEntryPointsTest {
   }
 
   private fun assertRow(row: Row) {
-    val scenario = scenario(row.case)
+    val scenario = scenario(row.case, row.otherOwed)
     val item = act(row.entryPoint, scenario).item(ITEM)!!
-    val want = expected(row.case)
-    val where = "${row.entryPoint.label} x ${row.case}"
+    val want = expected(row.case, row.otherOwed)
+    val where = "${row.entryPoint.label} x ${row.case} x ${row.otherOwed}"
     assertEquals("$where status", want.status, item.status)
     assertEquals("$where progress", want.progress, item.progress)
     assertEquals("$where updatedAt", want.updatedAt, item.updatedAt)
@@ -186,6 +270,9 @@ class MergeEntryPointsTest {
   private val CURRENT_OTHER = remote(OTHER, Status.CURRENT, 3, T0)
 
   private val PAUSED_OTHER = remote(OTHER, Status.PAUSED, 3, T0)
+
+  /** The exact write the OTHER link already holds on the Exact rows: correct progress pinned 3. */
+  private val EXACT_OTHER = OwedWrite(Status.CURRENT, 3, exact = true)
 
   private fun item(status: Status, statusChangedAt: Instant, links: List<Link>): Item =
     Item(

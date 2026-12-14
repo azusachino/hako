@@ -107,6 +107,55 @@ class BindLinkTest {
   }
 
   @Test
+  fun bindLinkSBindMergeMovesTheOtherLinkSPendingOwedWriteToTheMergedTarget() {
+    // The verifier's probe: BANGUMI already owes the stale local target when the ANILIST bind
+    // merges COMPLETED/12 in. Rule 8: the pending write's target must move to the merged state,
+    // or the drain keeps writing CURRENT/3 over the merged COMPLETED/12.
+    val bangumi =
+      link(
+        TrackerId.BANGUMI,
+        confirmed = remote(TrackerId.BANGUMI, Status.CURRENT, 3, updatedAt = T0),
+        owed = OwedWrite(status = Status.CURRENT, progress = 3),
+      )
+    val before = state(anime(progress = 3, updatedAt = T0, links = listOf(bangumi)))
+    val newer = remote(TrackerId.ANILIST, Status.COMPLETED, 12, updatedAt = T1)
+
+    val after = SyncEngine.bindLink(before, "a1", link(TrackerId.ANILIST), newer, T2)
+
+    val item = after.item("a1")!!
+    assertEquals(Status.COMPLETED, item.status)
+    assertEquals(12, item.progress)
+    assertEquals(OwedWrite(Status.COMPLETED, 12), item.link(TrackerId.BANGUMI)!!.owed)
+    // Rule 9: the tracker that was just read already holds the merged state.
+    assertNull(item.link(TrackerId.ANILIST)!!.owed)
+  }
+
+  @Test
+  fun bindLinkSBindMergeMovesAnExactOwedWriteSStatusToTheMergedStatus() {
+    // Rule 6 on a bind: a pending *correct progress* write keeps its exact progress — the merge
+    // must not adopt the remote 12 over the corrected 2 — while its status follows the merge
+    // (rule 7), the way a pull merge moves it.
+    val bangumi =
+      link(
+        TrackerId.BANGUMI,
+        confirmed = remote(TrackerId.BANGUMI, Status.CURRENT, 3, updatedAt = T0),
+        owed = OwedWrite(status = Status.CURRENT, progress = 2, exact = true),
+      )
+    val before = state(anime(progress = 2, updatedAt = T0, links = listOf(bangumi)))
+    val newer = remote(TrackerId.ANILIST, Status.COMPLETED, 12, updatedAt = T1)
+
+    val after = SyncEngine.bindLink(before, "a1", link(TrackerId.ANILIST), newer, T2)
+
+    val item = after.item("a1")!!
+    assertEquals(Status.COMPLETED, item.status)
+    assertEquals(2, item.progress)
+    assertEquals(
+      OwedWrite(status = Status.COMPLETED, progress = 2, exact = true),
+      item.link(TrackerId.BANGUMI)!!.owed,
+    )
+  }
+
+  @Test
   fun ac64_bindingKeepsTheLocalStatusWhenTheRemoteStatusIsOlder() {
     val before =
       state(
