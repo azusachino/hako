@@ -2,6 +2,7 @@ package com.azusachino.hako.search
 
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -44,8 +45,9 @@ data object SearchScreen : Screen {
   /**
    * One result as a row. [title] is the headline — the name in the owner's language when the
    * tracker sent one (AC-26) — and [originalTitle] the original one under it, when it differs.
-   * [pickTitle] is the name the Add & Track sheet records for the item (AC-9). [inCollection]
-   * badges a result the collection already links, with [itemId] naming the item it opens.
+   * [pickTitle] is the name the Add & Track sheet records for the item (AC-9), and [titles] the
+   * names per language the item stores as its own (AC-58). [inCollection] badges a result the
+   * collection already links, with [itemId] naming the item it opens.
    */
   data class Row(
     val tracker: TrackerId,
@@ -56,6 +58,8 @@ data object SearchScreen : Screen {
     val pickTitle: String,
     val coverUrl: String?,
     val total: Int? = null,
+    /** AC-58: the candidate's names per language, carried whole onto the item. */
+    val titles: Titles = Titles(),
     val inCollection: Boolean = false,
     val itemId: String? = null,
   )

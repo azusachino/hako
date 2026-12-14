@@ -143,6 +143,9 @@ class HakoRepository(
       val next = SyncEngine.addLink(born, itemId, entry.link())
       dao.save(next)
       dao.setTitle(itemId, named)
+      // AC-58 and AC-69: the cover and names the pull stored with the row travel onto the item,
+      // written beside the title, so a triage add displays its own data at once.
+      dao.setItemDisplayData(itemId, entry.coverUrl, entry.titles)
       dao.forgetInbox(tracker, remoteId)
       next.item(itemId)
     }
@@ -347,7 +350,11 @@ class HakoRepository(
    * appends none. [title] is AC-9's display title, which the engine never reads. [progress] is the
    * *initial* progress: a new item starts at it (`0` when omitted), and an already-tracked item's
    * progress moves only when a progress is explicitly supplied — a repeat add that omits it (Add to
-   * Collection) is idempotent, while Mark Finished supplies `total ?: 0`.
+   * Collection) is idempotent, while Mark Finished supplies `total ?: 0`. [isbn] is AC-58's
+   * app-owned ISBN (Rule 14's guard 4 reads it), initial-only like [progress]: `save` writes it on
+   * the insert and a repeat add's null keeps the stored one. [coverUrl] and [titles] are AC-58's
+   * app-owned display data, written once beside the title; a repeat add's absent or blank value
+   * keeps what the item already has.
    */
   suspend fun addItem(
     itemId: String,
@@ -356,6 +363,9 @@ class HakoRepository(
     status: Status,
     total: Int?,
     links: List<Link>,
+    isbn: String? = null,
+    coverUrl: String? = null,
+    titles: Titles? = null,
     progress: Int? = null,
     now: Instant = clock(),
   ): Item {
@@ -377,6 +387,9 @@ class HakoRepository(
                     // an omitted progress starts a new item at zero.
                     progress = (progress ?: 0).coerceAtLeast(0),
                     total = total,
+                    // AC-58: the add's own ISBN, app-owned, read back by Rule 14's guard 4 —
+                    // `save` stores it on the insert and keeps the stored one on a repeat.
+                    isbn = isbn,
                     statusChangedAt = now,
                   ),
             )
@@ -420,6 +433,14 @@ class HakoRepository(
         dao.forgetLinked(links)
         // AC-9: the title is app data beside the engine's state, so it is written after the save.
         dao.setTitle(itemId, title)
+        // AC-58: the cover and names the add learned are app data too, written once the same way.
+        // A repeat add that learned none keeps the stored ones, as it keeps the progress.
+        val known = before.item(itemId)
+        dao.setItemDisplayData(
+          itemId,
+          coverUrl ?: known?.coverUrl,
+          titles?.takeIf { it != Titles() } ?: known?.titles,
+        )
         // Rule 13 (AC-61): one `LOCAL` row for the add; a repeat on the same item appends none.
         dao.insertActivityLog(ActivityLog.log(Action.LocalLog, before, next, now).map { it.row() })
         val saved =

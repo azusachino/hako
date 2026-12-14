@@ -39,7 +39,21 @@ data class AddScreen(val prefill: Prefill? = null) : Screen {
     val coverUrl: String? = null,
     /** The total the search result carried, before the pick's facts answer. */
     val total: Int? = null,
-  )
+    /**
+     * AC-58: the pick's names per language, so the item stores its own titles instead of only the
+     * row's flattened list. `null` when the opener had none — the item then keeps what it has.
+     */
+    val names: Names? = null,
+  ) {
+    /** The four names as the item stores them; a field the tracker sent stays `null` until sent. */
+    @Serializable
+    data class Names(
+      val original: String? = null,
+      val localized: String? = null,
+      val romaji: String? = null,
+      val english: String? = null,
+    )
+  }
 
   data class State(
     val kind: Kind,

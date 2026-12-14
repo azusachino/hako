@@ -426,6 +426,54 @@ class AddTrackPresenterTest {
   }
 
   /**
+   * AC-58 and AC-61: the sheet stores what the pick carried — its cover and names per language —
+   * plus the facts' ISBN, whichever of *Add to Collection* or *Mark Finished* the owner taps, so a
+   * search-added item owns its display data and Rule 14's guard 4 can match a book a later pull
+   * brings (AC-68). Both buttons share the sheet's one save, so the proof runs for each event.
+   */
+  @Test
+  fun addToCollectionStoresThePickCoverTitlesAndFactsIsbn() =
+    addOrFinishStoresThePickCoverTitlesAndFactsIsbn(AddScreen.Event.AddToCollection)
+
+  /** AC-58 and AC-61: *Mark Finished* stores the pick's display data and ISBN like *Add* does. */
+  @Test
+  fun markFinishedStoresThePickCoverTitlesAndFactsIsbn() =
+    addOrFinishStoresThePickCoverTitlesAndFactsIsbn(AddScreen.Event.MarkFinished)
+
+  private fun addOrFinishStoresThePickCoverTitlesAndFactsIsbn(event: AddScreen.Event) = runTest {
+    bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 320, isbn = ISBN))
+    val screen =
+      AddScreen(
+        prefill =
+          PREFILL.copy(
+            coverUrl = "https://bangumi.test/1001.jpg",
+            names =
+              AddScreen.Prefill.Names(
+                original = "葬送のフリーレン",
+                localized = TITLE,
+                romaji = ORIGINAL,
+              ),
+          ),
+      )
+    val navigator = FakeNavigator(screen)
+    presenter(screen, navigator = navigator).test {
+      val state = awaitState { !it.loading }
+
+      state.eventSink(event)
+
+      navigator.awaitPop()
+      val item = repository.state().items.single()
+      assertEquals("https://bangumi.test/1001.jpg", item.coverUrl)
+      assertEquals(
+        Titles(original = "葬送のフリーレン", localized = TITLE, romaji = ORIGINAL),
+        item.titles,
+      )
+      assertEquals(ISBN, item.isbn)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-61: an already-tracked work updates in place — no second item, the same id, and the finished
    * choice applied to it.
    */

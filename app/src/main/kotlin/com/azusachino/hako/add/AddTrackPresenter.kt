@@ -191,7 +191,19 @@ class AddTrackPresenter(
         // progress, so a repeat add on an already-progressed work keeps its progress (AC-61),
         // and a fresh item still starts at the repository's zero.
         val initialProgress = if (status == Status.COMPLETED) total ?: 0 else null
-        val item = setup.create(kind, picks, total, status, initialProgress)
+        // AC-58: the pick's own cover and names travel with the write, so the item stores its
+        // display data even when every counterpart is skipped and it stays 0-link.
+        val item =
+          setup.create(
+            kind,
+            picks,
+            total,
+            status,
+            initialProgress,
+            facts.isbn,
+            coverUrl = pick.coverUrl,
+            titles = screen.prefill?.names?.toTitles(),
+          )
         // The write resumes this coroutine from Room's transaction executor; everything that
         // touches the composition's state or the navigator is hopped back onto the presenter's
         // own context first, so no snapshot write or navigation ever happens on that thread.
@@ -278,6 +290,10 @@ internal fun Candidate.row(tracker: TrackerId, selected: Boolean = false): AddSc
 /** AC-26's names, each once, in the order the trackers' fields are read. */
 private fun com.azusachino.hako.core.model.Titles.names(): List<String> =
   listOfNotNull(original, romaji, english, localized).filter { it.isNotBlank() }.distinct()
+
+/** AC-58: the pick's names as the item stores them, field for field. */
+private fun AddScreen.Prefill.Names.toTitles(): com.azusachino.hako.core.model.Titles =
+  com.azusachino.hako.core.model.Titles(original, localized, romaji, english)
 
 /** AC-59 and AC-72: a kind's name as the screens show it. */
 internal fun Kind.label(): String =

@@ -131,6 +131,36 @@ class CoverPersistenceTest {
     assertEquals(PULLED.updatedAt, stored.updatedAt)
   }
 
+  /**
+   * AC-58 and AC-69: an item born from an inbox row stores the row's own cover and names at once —
+   * a triage add displays its data without waiting for a pull to re-read the entry.
+   */
+  @Test
+  fun anItemBornFromTheInboxStoresTheRowCoverAndTitles() = runTest {
+    bangumi.collectionEntries =
+      listOf(
+        RemoteEntry(
+          REMOTE_BANGUMI,
+          Status.PLANNING,
+          progress = 0,
+          updatedAt = NOW,
+          title = "葬送のフリーレン",
+          coverUrl = "https://example.test/bangumi-cover.jpg",
+          titles = Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+        ),
+      )
+    val repository =
+      newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    repository.pull()
+
+    val born = repository.newItemFromInbox(TrackerId.BANGUMI, REMOTE_BANGUMI, itemId = A1)
+
+    assertNotNull(born)
+    val stored = repository.library().first().item(A1)!!
+    assertEquals("https://example.test/bangumi-cover.jpg", stored.coverUrl)
+    assertEquals(Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"), stored.titles)
+  }
+
   /** A pull that read an entry with no cover at all leaves a cover-less item cover-less. */
   @Test
   fun aPullOfAnEntryWithoutACoverStoresNoCover() = runTest {
