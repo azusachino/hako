@@ -261,6 +261,10 @@ interface HakoDao {
   @Query("SELECT remoteId FROM inbox WHERE tracker = :tracker")
   suspend fun inboxIds(tracker: TrackerId): List<String>
 
+  /** Rule 14's guard 3: the ids this tracker's inbox rows carry marked ignored. */
+  @Query("SELECT remoteId FROM inbox WHERE tracker = :tracker AND ignored = 1")
+  suspend fun ignoredInboxIds(tracker: TrackerId): List<String>
+
   @Query("SELECT * FROM inbox WHERE ignored = 0 ORDER BY tracker, remoteId")
   fun observeInbox(): Flow<List<InboxEntity>>
 
