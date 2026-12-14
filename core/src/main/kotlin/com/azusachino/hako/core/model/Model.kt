@@ -58,6 +58,10 @@ data class RemoteEntry(
   val coverUrl: String? = null,
   /** The entry's names per language (AC-26), blank until a client fills them. */
   val titles: Titles = Titles(),
+  /** A book's ISBN-10/13, when the tracker's entry carries one (Rule 14's guard 4). */
+  val isbn: String? = null,
+  /** Episodes, chapters or pages, when the tracker's entry says (Rule 14's guard 4). */
+  val total: Int? = null,
 )
 
 /** Why a tracker call failed; the engine reacts to the case, not to a message. */
@@ -111,6 +115,8 @@ data class Item(
   val links: List<Link> = emptyList(),
   val coverUrl: String? = null,
   val titles: Titles = Titles(),
+  /** A book's ISBN-10/13, app-owned, when the owner's add flow learned one (Rule 14's guard 4). */
+  val isbn: String? = null,
   val updatedAt: Instant = statusChangedAt,
 ) {
   fun link(tracker: TrackerId): Link? = links.firstOrNull { it.tracker == tracker }

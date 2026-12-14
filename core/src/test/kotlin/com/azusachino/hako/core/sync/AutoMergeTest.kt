@@ -1,0 +1,186 @@
+package com.azusachino.hako.core.sync
+
+import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.TrackerId
+import java.time.Instant
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Rule 14's six guards (AC-68): an unlinked pulled entry auto-links silently **if and only if**
+ * every guard holds; anything else is triage. One named test per guard, plus the happy merge.
+ */
+class AutoMergeTest {
+
+  private val items = listOf(book(progress = 0, isbn = "9784041010000"))
+
+  // Guard 1: exact Kind match — a pulled Book entry never merges into an Anime item of the same name.
+  @Test
+  fun guard01_aKindMismatchFallsToTriage() {
+    val anime = listOf(Item(id = "a1", kind = Kind.ANIME, statusChangedAt = T0, titles = Titles(original = "Placeholder")))
+    val entry = entry(isbn = "9784041010000")
+
+    val decisions = AutoMerge.plan(anime, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry), ignored = emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 2: the item has no existing link for that plugin.
+  @Test
+  fun guard02_aTakenPluginSlotFallsToTriage() {
+    val linked =
+      listOf(
+        book(progress = 0, isbn = "9784041010000", links = listOf(link(TrackerId.HARDCOVER))),
+      )
+
+    val decisions = AutoMerge.plan(linked, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 3: (plugin, remoteId) is not marked ignored in the inbox.
+  @Test
+  fun guard03_anIgnoredEntryFallsToTriage() {
+    val ignored = setOf(TrackerId.HARDCOVER to "remote-3")
+
+    val decisions = AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), ignored)
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 4a: both sides carry ISBNs, and different ISBNs disqualify title matching, so Volume 1
+  // and Volume 2 of the same name never merge.
+  @Test
+  fun guard04_conflictingIsbnsFallToTriage() {
+    val otherVolume = entry(isbn = "9784049999999", title = "Placeholder Novel")
+
+    val decisions = AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, listOf(otherVolume), emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 4b: title matching also requires a compatible total, so a 12-episode TV series never
+  // auto-merges with a 1-episode OVA sharing a base alias.
+  @Test
+  fun guard04_anIncompatibleTotalFallsToTriage() {
+    val tv =
+      listOf(
+        Item(
+          id = "a1",
+          kind = Kind.ANIME,
+          statusChangedAt = T0,
+          total = 12,
+          titles = Titles(original = "Placeholder Series"),
+        ),
+      )
+    val ova =
+      RemoteEntry(
+        remoteId = "remote-3",
+        status = Status.PLANNING,
+        progress = null,
+        updatedAt = T0,
+        title = "Placeholder Series",
+        total = 1,
+      )
+
+    val decisions = AutoMerge.plan(tv, TrackerId.ANILIST, Kind.ANIME, listOf(ova), emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 5: exactly one local item may match.
+  @Test
+  fun guard05_twoMatchingLocalItemsFallToTriage() {
+    val twins =
+      listOf(
+        book(progress = 0, isbn = "9784041010000", id = "b1"),
+        book(progress = 0, isbn = "9784041010000", id = "b2"),
+      )
+
+    val decisions = AutoMerge.plan(twins, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 6: exactly one remote candidate in the batch may match the item.
+  @Test
+  fun guard06_twoMatchingRemoteCandidatesFallToTriage() {
+    val batch = listOf(entry(remoteId = "remote-3"), entry(remoteId = "remote-4"))
+
+    val decisions = AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, batch, emptySet())
+
+    assertEquals(2, decisions.size)
+    assertTrue(decisions.all { it is AutoMergeDecision.Triage })
+  }
+
+  @Test
+  fun rule14_allSixGuardsHoldAndTheEntryAutoLinks() {
+    val decisions =
+      AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+
+    val linked = decisions.single() as AutoMergeDecision.Link
+    assertEquals("remote-3", linked.entry.remoteId)
+    assertEquals("b1", linked.item.id)
+  }
+
+  @Test
+  fun rule14_anExactNormalizedTitleMatchAlsoAutoLinksWhenNoIsbnIsKnown() {
+    val noIsbnItem =
+      listOf(
+        Item(
+          id = "b1",
+          kind = Kind.BOOK,
+          statusChangedAt = T0,
+          titles = Titles(original = "Placeholder Novel", english = "Placeholder Novel"),
+        ),
+      )
+    val titled =
+      RemoteEntry(
+        remoteId = "remote-3",
+        status = Status.PLANNING,
+        progress = null,
+        updatedAt = T0,
+        title = "placeholder   novel",
+      )
+
+    val decisions = AutoMerge.plan(noIsbnItem, TrackerId.HARDCOVER, Kind.BOOK, listOf(titled), emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Link)
+  }
+
+  private fun book(
+    progress: Int,
+    isbn: String,
+    id: String = "b1",
+    links: List<Link> = emptyList(),
+  ): Item =
+    Item(
+      id = id,
+      kind = Kind.BOOK,
+      statusChangedAt = T0,
+      progress = progress,
+      links = links,
+      isbn = isbn,
+      titles = Titles(original = "Placeholder Novel"),
+    )
+
+  private fun entry(
+    remoteId: String = "remote-3",
+    isbn: String? = "9784041010000",
+    title: String = "Placeholder Novel",
+  ): RemoteEntry =
+    RemoteEntry(
+      remoteId = remoteId,
+      status = Status.PLANNING,
+      progress = null,
+      updatedAt = T0,
+      title = title,
+      isbn = isbn,
+    )
+}

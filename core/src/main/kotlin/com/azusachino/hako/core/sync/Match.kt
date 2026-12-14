@@ -17,26 +17,26 @@ import com.azusachino.hako.core.model.Titles
  */
 object Match {
   /** ISBN-10/13 digits only, so hyphens and spaces never make two identical ISBNs differ. */
-  private fun normalizedIsbn(isbn: String): String = isbn.filter { it.isDigit() }
+  internal fun normalizedIsbn(isbn: String): String = isbn.filter { it.isDigit() }
 
   /** The signal length a title must reach before exact equality counts as a match. */
-  private fun hasSignal(title: String): Boolean {
+  internal fun hasSignal(title: String): Boolean {
     val cjk = title.count { it.code in 0x2E80..0x9FFF || it.code in 0xF900..0xFAFF }
     if (cjk >= 2) return true
     return title.count { it.isLetterOrDigit() && it.code < 0x80 } >= 4
   }
 
   /** One side's comparable title strings: its display title plus every per-language name. */
-  private fun titlesOf(title: String, titles: Titles): List<String> =
+  internal fun titlesOf(title: String?, titles: Titles): List<String> =
     buildList {
-      add(title)
+      add(title.orEmpty())
       add(titles.original.orEmpty())
       add(titles.localized.orEmpty())
       add(titles.romaji.orEmpty())
       add(titles.english.orEmpty())
     }.filter { it.isNotBlank() }
 
-  private fun normalized(title: String): String =
+  internal fun normalized(title: String): String =
     title.replace(Regex("\\s+"), " ").trim().lowercase()
 
   fun bestMatch(seed: Candidate, candidates: List<Candidate>): Candidate? {
