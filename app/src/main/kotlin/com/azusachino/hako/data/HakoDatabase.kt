@@ -328,8 +328,7 @@ interface HakoDao {
   suspend fun latestLocalActivity(itemId: String): ActivityEventEntity?
 
   /** Rule 13's Undo: the transient row leaves, its older neighbours stay. */
-  @Query("DELETE FROM activity_log WHERE id = :id")
-  suspend fun deleteActivityLog(id: Long)
+  @Query("DELETE FROM activity_log WHERE id = :id") suspend fun deleteActivityLog(id: Long)
 
   /** AC-75: a restore replaces the log with the file's, so every row goes first. */
   @Query("DELETE FROM activity_log") suspend fun clearActivityLog()

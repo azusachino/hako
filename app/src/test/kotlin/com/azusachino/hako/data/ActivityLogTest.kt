@@ -152,7 +152,8 @@ class ActivityLogTest {
     assertEquals(1, database.hakoDao().activityLog().size)
 
     // The tracker marks it completed after the owner's last edit, so rule 7 adopts the status.
-    anilist.entry = RemoteEntry("1", Status.COMPLETED, progress = 3, updatedAt = NOW.plusSeconds(60))
+    anilist.entry =
+      RemoteEntry("1", Status.COMPLETED, progress = 3, updatedAt = NOW.plusSeconds(60))
     repository.pull(NOW.plusSeconds(120))
 
     val rows = database.hakoDao().activityLog().map { it.toModel() }
@@ -276,7 +277,8 @@ class ActivityLogTest {
 
   /** Removing an item keeps its historical rows (rule 13). */
   @Test
-  fun removingAnItemKeepsItsHistoricalRows() = runTest {    val repository = newRepository(database, scheduler)
+  fun removingAnItemKeepsItsHistoricalRows() = runTest {
+    val repository = newRepository(database, scheduler)
     repository.addItem(
       itemId = "gone",
       title = "Gone",
@@ -329,7 +331,10 @@ class ActivityLogTest {
     )
     val addRow = database.hakoDao().activityLog().single()
     repository.increment("undone")
-    assertEquals(Status.CURRENT, repository.state().item("undone")!!.link(TrackerId.ANILIST)!!.owed!!.status)
+    assertEquals(
+      Status.CURRENT,
+      repository.state().item("undone")!!.link(TrackerId.ANILIST)!!.owed!!.status,
+    )
     assertEquals(1, repository.state().item("undone")!!.link(TrackerId.ANILIST)!!.owed!!.progress)
 
     val restored = repository.undoLastLog("undone")
@@ -339,7 +344,11 @@ class ActivityLogTest {
     val owed = restored.link(TrackerId.ANILIST)!!.owed!!
     assertEquals("the prior owed write, rule 2 recomputed", Status.CURRENT, owed.status)
     assertEquals(0, owed.progress)
-    assertEquals("the transient row is gone, the add's older row stands", addRow.id, database.hakoDao().activityLog().single().id)
+    assertEquals(
+      "the transient row is gone, the add's older row stands",
+      addRow.id,
+      database.hakoDao().activityLog().single().id,
+    )
   }
 
   /** The Undo reaches a `Finish` too: the completion rule 5 applied comes back off the item. */
@@ -356,13 +365,17 @@ class ActivityLogTest {
 
     assertEquals(Status.CURRENT, restored!!.status)
     assertEquals(1, restored.progress)
-    assertEquals("the Finish's row is gone; the add's and the +1's rows stand", 2, database.hakoDao().activityLog().size)
+    assertEquals(
+      "the Finish's row is gone; the add's and the +1's rows stand",
+      2,
+      database.hakoDao().activityLog().size,
+    )
   }
 
   /**
-   * The row is transient only while the item still stands where the action left it: once a pull
-   * has moved the item on, the Undo answers `null` and changes nothing — restoring the prior
-   * state would clobber the pull's rule 6 adoption.
+   * The row is transient only while the item still stands where the action left it: once a pull has
+   * moved the item on, the Undo answers `null` and changes nothing — restoring the prior state
+   * would clobber the pull's rule 6 adoption.
    */
   @Test
   fun anUndoLeavesTheLogAloneOnceTheItemHasMovedOn() = runTest {
@@ -399,6 +412,10 @@ class ActivityLogTest {
 
     assertNull(undone)
     assertEquals("the pull's adoption stands", 4, repository.state().item("moved")!!.progress)
-    assertEquals("add, +1 and `REMOTE_PULL` rows all stand", 3, database.hakoDao().activityLog().size)
+    assertEquals(
+      "add, +1 and `REMOTE_PULL` rows all stand",
+      3,
+      database.hakoDao().activityLog().size,
+    )
   }
 }
