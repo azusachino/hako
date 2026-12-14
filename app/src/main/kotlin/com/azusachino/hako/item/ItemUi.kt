@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -55,17 +57,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,9 +79,11 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.azusachino.hako.R
 import com.azusachino.hako.add.label
+import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.tracking.TrackingSheet
 import com.azusachino.hako.ui.CoverImage
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
@@ -107,6 +112,8 @@ class ItemUi : Ui<ItemScreen.State> {
   @Composable
   override fun Content(state: ItemScreen.State, modifier: Modifier) {
     val back = { state.eventSink(ItemScreen.Event.Back) }
+    // AC-64: the Tracking sheet is this visit's view state, as Home's triage sheet is.
+    var trackingOpen by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
       LazyColumn(
@@ -122,6 +129,7 @@ class ItemUi : Ui<ItemScreen.State> {
           item(key = "gone") { Gone() }
         } else {
           item(key = "actions") { ActionRow(state) }
+          item(key = "tracking") { TrackingButton(state, onOpen = { trackingOpen = true }) }
           if (state.total != null) {
             item(key = "progress") { ProgressBar(state.progress, state.total) }
           }
@@ -134,6 +142,19 @@ class ItemUi : Ui<ItemScreen.State> {
           }
           items(state.trackers, key = { row -> row.tracker.name }) { row ->
             TrackerCard(row = row, kind = state.kind)
+          }
+          // AC-63: the item's own recent activity, newest first; no rows, no section.
+          if (state.activity.isNotEmpty()) {
+            item(key = "activity-title") {
+              Text(
+                text = "Activity",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp),
+              )
+            }
+            items(state.activity, key = { row -> "${row.timestamp}-${row.summary}" }) { row ->
+              ActivityRow(row)
+            }
           }
           // AC-32: nothing to show is nothing drawn, so an item with no relations has no section.
           if (state.related.shown) {
@@ -155,13 +176,99 @@ class ItemUi : Ui<ItemScreen.State> {
             Icon(painterResource(R.drawable.ic_nav_back), contentDescription = "Back")
           }
         },
+        actions = { OverflowMenu(state) },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         modifier = Modifier.align(Alignment.TopStart),
       )
     }
+    if (trackingOpen) {
+      TrackingSheet(state = state.tracking, onDismiss = { trackingOpen = false })
+    }
     state.correcting?.let { correction -> CorrectionDialog(correction, state.eventSink) }
   }
 }
+
+/**
+ * AC-63's `Tracking` summary button — `N trackers · Synced`, or `Local only` — opening AC-64's
+ * sheet; the sheet itself is the page's own view state.
+ */
+@Composable
+private fun TrackingButton(state: ItemScreen.State, onOpen: () -> Unit) {
+  OutlinedButton(
+    onClick = onOpen,
+    modifier = Modifier.padding(horizontal = 16.dp).testTag("item.tracking"),
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text("Tracking", style = MaterialTheme.typography.labelLarge)
+      Text(
+        text = state.trackingSummary,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+/** AC-63's overflow: *Remove from Collection* — rule 11's local-only delete, behind a menu. */
+@Composable
+private fun OverflowMenu(state: ItemScreen.State) {
+  var open by remember { mutableStateOf(false) }
+  Box {
+    IconButton(onClick = { open = true }, modifier = Modifier.testTag("item.overflow")) {
+      Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(
+        text = { Text("Remove from Collection") },
+        onClick = {
+          open = false
+          state.eventSink(ItemScreen.Event.Remove)
+        },
+      )
+    }
+  }
+}
+
+/**
+ * AC-63: one of the item's own activity rows — the action's summary and the badge its source earns.
+ */
+@Composable
+private fun ActivityRow(row: ItemScreen.ActivityRow) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(imageVector = row.source.icon(), contentDescription = null, tint = row.source.tint())
+    Text(
+      text = row.summary,
+      style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.weight(1f),
+    )
+    Text(
+      text = row.badge,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+/** One icon per activity source, so a pull reads differently from a local log. */
+private fun ActivitySource.icon(): ImageVector =
+  when (this) {
+    ActivitySource.LOCAL -> Icons.Filled.CheckCircle
+    ActivitySource.CORRECTION -> Icons.Filled.Warning
+    ActivitySource.REMOTE_PULL -> Icons.Filled.Refresh
+  }
+
+/** AC-63: the colour an activity source is drawn in — a correction reads as a warning. */
+@Composable
+private fun ActivitySource.tint(): Color =
+  when (this) {
+    ActivitySource.LOCAL -> MaterialTheme.colorScheme.primary
+    ActivitySource.CORRECTION -> MaterialTheme.colorScheme.error
+    ActivitySource.REMOTE_PULL -> MaterialTheme.colorScheme.tertiary
+  }
 
 /**
  * AC-31's header: the cover behind everything when there is one — blurred, then dimmed into the
@@ -229,33 +336,35 @@ private fun Header(state: ItemScreen.State) {
 }
 
 /**
- * AC-31's large cover: the tracker's image at 2:3 and 120.dp wide with a shadow, or, when no link
- * confirmed one, the same box holding the first letter of the app's title.
+ * AC-63's sharp poster: the tracker's image in a `0.65`-aspect box, cropped to fill — the Kazumi
+ * token's clean art, no scrim — or, when no link confirmed one, the same box holding the first
+ * letter of the app's title.
  */
 @Composable
 private fun Cover(coverUrl: String?, title: String) {
-  val shape = MaterialTheme.shapes.medium
-  if (coverUrl == null) {
-    Box(
-      modifier =
-        Modifier.width(CoverWidth)
-          .height(CoverWidth * COVER_ASPECT_RATIO)
-          .clip(shape)
-          .background(MaterialTheme.colorScheme.surfaceVariant),
-      contentAlignment = Alignment.Center,
-    ) {
+  Box(
+    modifier =
+      Modifier.width(CoverWidth)
+        .aspectRatio(POSTER_ASPECT_RATIO)
+        .clip(MaterialTheme.shapes.medium)
+        .background(MaterialTheme.colorScheme.surfaceVariant)
+        .testTag("item.poster"),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (coverUrl.isNullOrBlank()) {
       Text(
         text = title.trim().take(1).uppercase(),
         style = MaterialTheme.typography.displaySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+    } else {
+      AsyncImage(
+        model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).build(),
+        contentDescription = title,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
     }
-  } else {
-    CoverImage(
-      url = coverUrl,
-      contentDescription = title,
-      modifier = Modifier.width(CoverWidth).shadow(8.dp, shape),
-    )
   }
 }
 
@@ -604,6 +713,9 @@ private val HeaderHeight: Dp = 260.dp
 private val CoverWidth: Dp = 120.dp
 private val RelatedCardWidth: Dp = 110.dp
 private const val COVER_ASPECT_RATIO = 1.5f
+
+/** AC-63: the hero poster's sharp aspect (the Kazumi token's `0.65`). */
+private const val POSTER_ASPECT_RATIO = 0.65f
 
 /** AC-32: how many placeholder cards a loading row draws, so it reads as a row, not as a gap. */
 private const val PlaceholderCards = 3

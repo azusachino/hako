@@ -1,21 +1,24 @@
 package com.azusachino.hako.item
 
+import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.tracking.TrackingSheet
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
 import com.slack.circuit.serialization.CircuitSerializable
 import dev.zacsweers.metro.AppScope
+import java.time.Instant
 import kotlinx.serialization.Serializable
 
 /**
- * AC-10 to AC-12: one item — its status, a +1, *correct progress* (rule 4's one action allowed to
- * lower a tracker) and what each linked tracker's last read or write did. AC-31 gives the same
- * screen the detail page's header: the cover, the app's title and the names the trackers have, and
- * AC-32 gives it the related works, each one tap from being opened or added.
+ * AC-63's Detail page: one item — its hero header, its titles, its local status, progress and Rule
+ * 4 *correct progress*, its remove control, a `Tracking` summary button opening AC-64's
+ * [TrackingSheet], the Bangumi related works each one tap from being added, and the item's own
+ * recent activity slice. Each tracker's last read or write rides with it (AC-31, AC-12).
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -40,12 +43,33 @@ data class ItemScreen(val itemId: String) : Screen {
     val total: Int?,
     /** AC-12 and AC-31: one row per link, in the order the links were stored. */
     val trackers: List<TrackerRow>,
+    /**
+     * AC-63's `Tracking` summary button: `N trackers · Synced/Pending/Failed`, or `Local only` when
+     * the item has no links at all. The sheet itself opens from the page.
+     */
+    val trackingSummary: String,
+    /** AC-64: the Tracking sheet's state, hosted by this page. */
+    val tracking: TrackingSheet.State,
+    /** AC-63: the item's own recent activity, newest first. */
+    val activity: List<ActivityRow>,
     /** AC-32: the related works the item's trackers reported, as the last row of the page. */
     val related: Related,
     /** *Correct progress* is open while this is not `null`. */
     val correcting: Correction?,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
+
+  /**
+   * AC-63: one of the item's own activity rows, as the slice draws it — the action's summary, the
+   * badge its source earns, and when it happened. Rule 13's row is the presenter's input; this is
+   * the page's display shape.
+   */
+  data class ActivityRow(
+    val summary: String,
+    val badge: String,
+    val source: ActivitySource,
+    val timestamp: Instant,
+  )
 
   /**
    * AC-31: one linked tracker as the detail page draws it — the name that tracker has for the work,
@@ -116,6 +140,9 @@ data class ItemScreen(val itemId: String) : Screen {
     data object ConfirmCorrection : Event
 
     data object CancelCorrection : Event
+
+    /** AC-63: remove the item from the collection — rule 11, no tracker is written. */
+    data object Remove : Event
 
     /**
      * AC-32: a related card was tapped — the item when the library already links it, the add flow

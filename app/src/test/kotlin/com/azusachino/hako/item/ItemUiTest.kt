@@ -4,11 +4,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.tracking.TrackingSheet
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -133,20 +136,120 @@ class ItemUiTest {
     compose.onNodeWithText("Related").assertDoesNotExist()
   }
 
+  /**
+   * AC-63's hero: the app's title, the sharp `0.65` poster, the multi-language names under it, the
+   * `Tracking` summary button, and the remove control in the overflow.
+   */
+  @Test
+  fun theHeroDrawsTheTitlesThePosterAndTheTrackingButton() {
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(
+            otherTitles = listOf("葬送のフリーレン", "Frieren: Beyond Journey's End"),
+            trackingSummary = "2 trackers · Synced",
+          ),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("Sousou no Frieren").assertIsDisplayed()
+    compose.onNodeWithText("葬送のフリーレン").assertIsDisplayed()
+    compose.onNodeWithText("Frieren: Beyond Journey's End").assertIsDisplayed()
+    compose.onNodeWithTag("item.poster").assertIsDisplayed()
+    compose.onNodeWithTag("item.tracking").assertIsDisplayed()
+    compose.onNodeWithText("2 trackers · Synced").assertIsDisplayed()
+    compose.onNodeWithTag("item.overflow").assertIsDisplayed()
+  }
+
+  /** AC-64: the `Tracking` button opens the sheet with its rows and 2-cell bars. */
+  @Test
+  fun theTrackingButtonOpensTheSheet() {
+    compose.setContent { ItemUi().Content(state(), Modifier) }
+
+    compose.onNodeWithTag("item.tracking").performClick()
+
+    compose.onNodeWithText("Bangumi").assertIsDisplayed()
+    compose.onNodeWithTag("tracking.bar", useUnmergedTree = true).assertExists()
+    // The bar's second cell: the link's own progress over the total it reported.
+    compose.onNodeWithText("5 / 12").assertIsDisplayed()
+  }
+
+  /** AC-63: the item's own activity rows draw their summary and their source badge. */
+  @Test
+  fun theActivityRowsDrawTheirSummaryAndBadge() {
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(
+            activity =
+              listOf(
+                ItemScreen.ActivityRow(
+                  summary = "+1 → 7",
+                  badge = "Local",
+                  source = com.azusachino.hako.core.activity.ActivitySource.LOCAL,
+                  timestamp = java.time.Instant.EPOCH,
+                ),
+                ItemScreen.ActivityRow(
+                  summary = "-1 → 6",
+                  badge = "Pulled",
+                  source = com.azusachino.hako.core.activity.ActivitySource.REMOTE_PULL,
+                  timestamp = java.time.Instant.EPOCH,
+                ),
+              ),
+          ),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("Activity").assertIsDisplayed()
+    compose.onNodeWithText("+1 → 7").assertIsDisplayed()
+    compose.onNodeWithText("-1 → 6").assertIsDisplayed()
+    compose.onNodeWithText("Pulled").assertIsDisplayed()
+  }
+
   private fun state(
     vararg trackers: ItemScreen.TrackerRow,
     related: ItemScreen.Related = ItemScreen.Related(),
+    otherTitles: List<String> = emptyList(),
+    trackingSummary: String = "Local only",
+    tracking: TrackingSheet.State =
+      TrackingSheet.State(
+        itemId = "item-1",
+        kind = Kind.ANIME,
+        rows =
+          listOf(
+            TrackingSheet.Row(
+              tracker = TrackerId.BANGUMI,
+              displayName = "Bangumi",
+              bound = true,
+              remoteId = "remote-bangumi",
+              remoteTitle = null,
+              status = Status.CURRENT,
+              progress = 5,
+              total = 12,
+              offset = 0,
+              sync = LinkSync.Synced,
+            ),
+          ),
+        picking = null,
+        eventSink = {},
+      ),
+    activity: List<ItemScreen.ActivityRow> = emptyList(),
   ) =
     ItemScreen.State(
       gone = false,
       title = "Sousou no Frieren",
       coverUrl = null,
-      otherTitles = emptyList(),
+      otherTitles = otherTitles,
       kind = Kind.ANIME,
       status = Status.CURRENT,
       progress = 4,
       total = 28,
       trackers = trackers.toList(),
+      trackingSummary = trackingSummary,
+      tracking = tracking,
+      activity = activity,
       related = related,
       correcting = null,
       eventSink = {},

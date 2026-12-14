@@ -2,6 +2,7 @@ package com.azusachino.hako.item
 
 import android.content.Context
 import com.azusachino.hako.add.AddScreen
+import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
@@ -24,6 +25,7 @@ import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.tracking.TrackingSheetPresenter
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
@@ -713,7 +715,20 @@ class ItemPresenterTest {
         tokens,
         TrackerPluginRegistry(FakeStore()),
       ),
+      trackingSheet(repository),
     )
+
+  /** AC-64: the sheet's presenter over the same fakes, so a bind here is a bind everywhere. */
+  private fun trackingSheet(repository: HakoRepository): TrackingSheetPresenter {
+    val trackers = mapOf(TrackerId.BANGUMI to bangumi, TrackerId.HARDCOVER to hardcover)
+    return TrackingSheetPresenter(
+      repository,
+      TrackerPluginRegistry(FakeStore()),
+      ItemSetup(trackers, tokens, repository),
+      trackers,
+      tokens,
+    )
+  }
 
   private class FakeStore(initial: Settings = Settings()) : SettingsStore {
     private val state = MutableStateFlow(initial)
@@ -722,6 +737,100 @@ class ItemPresenterTest {
 
     override suspend fun update(transform: (Settings) -> Settings) {
       state.value = transform(state.value)
+    }
+  }
+
+  /**
+   * AC-63 and rule 11: *Remove from Collection* deletes the item and touches no tracker — the page
+   * pops once the item is gone.
+   */
+  @Test
+  fun removeDeletesTheItemLocallyAndPops() = runTest {
+    val repository = repository()
+    add(repository)
+    val navigator = FakeNavigator(ItemScreen(ITEM_ID))
+
+    presenter(repository, navigator).test {
+      awaitState { !it.gone }.eventSink(ItemScreen.Event.Remove)
+
+      navigator.awaitPop()
+      assertTrue(repository.state().items.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-63 and rule 13: the activity slice is the item's own, newest first — another item's rows
+   * never appear, and this item's latest action leads. The add itself is the oldest row.
+   */
+  @Test
+  fun theActivitySliceIsTheItemsOwnNewestFirst() = runTest {
+    val repository = repository()
+    add(repository)
+    repository.addItem(
+      itemId = OTHER_ITEM_ID,
+      title = "Other Title",
+      kind = Kind.MANGA,
+      status = Status.CURRENT,
+      total = null,
+      links = emptyList(),
+      now = NOW,
+    )
+    // This item moves by ones; the other item moves by a page set and a downward correction, so
+    // any row carrying the other item's numbers fails the slice on sight.
+    repository.increment(ITEM_ID)
+    repository.increment(ITEM_ID)
+    repository.log(OTHER_ITEM_ID, progress = 4)
+    repository.log(OTHER_ITEM_ID, progress = 3, exact = true)
+
+    presenter(repository).test {
+      // The add's own row (a status-only change at the item's birth), then the two increments.
+      val state = awaitState { it.activity.size == 3 }
+
+      // Newest first: the second increment leads, its predecessor follows, the add trails.
+      assertEquals(listOf("+1 → 7", "+1 → 6", "Current"), state.activity.map { it.summary })
+      assertTrue(state.activity.all { it.badge == "Local" })
+      assertTrue(
+        state.activity.zipWithNext().all { (newest, older) -> newest.timestamp >= older.timestamp },
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-63: the `Tracking` summary — the count and the overall state, or `Local only` at 0 links.
+   */
+  @Test
+  fun theTrackingSummaryReadsTheOverallState() = runTest {
+    val repository = repository()
+    add(repository, links = twoLinks())
+
+    presenter(repository).test {
+      assertEquals("2 trackers · Synced", awaitState { it.trackers.size == 2 }.trackingSummary)
+
+      awaitState { it.trackers.size == 2 }.eventSink(ItemScreen.Event.Increment)
+      assertEquals("2 trackers · Pending", awaitState { it.progress == 6 }.trackingSummary)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-63: a 0-link item reads `Local only` — nothing to sync. */
+  @Test
+  fun aZeroLinkItemReadsLocalOnly() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = ITEM_ID,
+      title = TITLE,
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = null,
+      links = emptyList(),
+      now = NOW,
+    )
+
+    presenter(repository).test {
+      assertEquals("Local only", awaitState { !it.gone }.trackingSummary)
+      cancelAndIgnoreRemainingEvents()
     }
   }
 
