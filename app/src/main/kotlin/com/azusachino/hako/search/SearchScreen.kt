@@ -11,12 +11,12 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-59: Global Search. One query goes to *every* enabled, pinned [TrackerPlugin] that supports
- * the chosen kind, concurrently — each plugin's answer lands as its rows finish, so a slow or
- * failing plugin costs only its own answer. Signed-out Bangumi and AniList are asked all the same
- * (the caller hands the blank token their public endpoints expect); an auth-gated signed-out
- * plugin is not asked and is named in [signedOut]. A result the collection already links is
- * badged `In Collection` and opens [com.azusachino.hako.item.ItemScreen]; an untracked one opens
+ * AC-59: Global Search. One query goes to *every* enabled, pinned [TrackerPlugin] that supports the
+ * chosen kind, concurrently — each plugin's answer lands as its rows finish, so a slow or failing
+ * plugin costs only its own answer. Signed-out Bangumi and AniList are asked all the same (the
+ * caller hands the blank token their public endpoints expect); an auth-gated signed-out plugin is
+ * not asked and is named in [signedOut]. A result the collection already links is badged `In
+ * Collection` and opens [com.azusachino.hako.item.ItemScreen]; an untracked one opens
  * [com.azusachino.hako.add.AddScreen] — the Add & Track sheet — already filled with that pick.
  * Pre-search, the screen shows [recents] and *Create local item*, which writes a 0-link item.
  */

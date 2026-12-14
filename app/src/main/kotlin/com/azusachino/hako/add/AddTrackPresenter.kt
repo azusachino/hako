@@ -29,8 +29,8 @@ import kotlinx.coroutines.withContext
 /**
  * AC-60 and AC-61's presenter: the Add & Track sheet behind [AddScreen]. On open it reads the
  * pick's facts (publicly, when the pick's plugin is a signed-out public-search one), then asks
- * every *other* enabled, signed-in plugin that supports the kind — one concurrent search each —
- * and pre-selects each answer's [bestMatch]. `Confirm`, `Change` (an inline re-search on that one
+ * every *other* enabled, signed-in plugin that supports the kind — one concurrent search each — and
+ * pre-selects each answer's [bestMatch]. `Confirm`, `Change` (an inline re-search on that one
  * plugin) and `Skip` shape the links; `Add to Collection` and `Mark Finished` write the item and
  * its confirmed links once, through [ItemSetup.create]'s single `repository.add` (AC-61's owed
  * writes, drain and one LOCAL row are the repository's own, tested there).
@@ -79,8 +79,9 @@ class AddTrackPresenter(
     fun upsert(plugin: TrackerId, transform: (AddScreen.Counterpart?) -> AddScreen.Counterpart) {
       val updated = transform(counterparts.firstOrNull { it.plugin == plugin })
       counterparts =
-        (counterparts.filterNot { it.plugin == plugin } + listOfNotNull(updated))
-          .sortedBy { it.plugin.ordinal }
+        (counterparts.filterNot { it.plugin == plugin } + listOfNotNull(updated)).sortedBy {
+          it.plugin.ordinal
+        }
     }
 
     suspend fun suggestOne(plugin: TrackerPlugin, asked: Kind, query: String) {
@@ -98,27 +99,23 @@ class AddTrackPresenter(
       val pick = pickCandidate
       when (val answer = setup.search(asked, plugin.id, query)) {
         is SearchOutcome.Found -> {
-          val match =
-            pick?.let { bestMatch(it, answer.candidates, asked, facts.isbn) }
+          val match = pick?.let { bestMatch(it, answer.candidates, asked, facts.isbn) }
           // AC-36: the best match is pre-selected *and* listed first, so the owner's confirm tap
           // is the only step left; the rest stay in the tracker's own order.
           val ordered =
             if (match == null) answer.candidates
             else listOf(match) + answer.candidates.filter { it.remoteId != match.remoteId }
-          val rows =
-            ordered.map { candidate ->
-              candidate.row(plugin.id, selected = candidate.remoteId == match?.remoteId)
-            }
+          val rows = ordered.map { candidate ->
+            candidate.row(plugin.id, selected = candidate.remoteId == match?.remoteId)
+          }
           upsert(plugin.id) { current ->
-            (current
-                ?: AddScreen.Counterpart(plugin.id, query, emptyList(), null, false, null))
+            (current ?: AddScreen.Counterpart(plugin.id, query, emptyList(), null, false, null))
               .copy(candidates = rows, selected = match?.remoteId, searching = false)
           }
         }
         is SearchOutcome.Failed -> {
           upsert(plugin.id) { current ->
-            (current
-                ?: AddScreen.Counterpart(plugin.id, query, emptyList(), null, false, null))
+            (current ?: AddScreen.Counterpart(plugin.id, query, emptyList(), null, false, null))
               .copy(searching = false, message = answer.message)
           }
         }
@@ -150,11 +147,9 @@ class AddTrackPresenter(
         total = known.total ?: total
         val ask = setup.queryFor(prefill.tracker, candidate, known)
         val others =
-          registry.enabled
-            .first()
-            .filter {
-              it.id != prefill.tracker && it.supports(prefill.kind) && tokens.token(it.id) != null
-            }
+          registry.enabled.first().filter {
+            it.id != prefill.tracker && it.supports(prefill.kind) && tokens.token(it.id) != null
+          }
         var outstanding = others.size
         for (plugin in others) {
           launch {
@@ -178,19 +173,18 @@ class AddTrackPresenter(
       scope.launch {
         saving = true
         message = null
-        val picks =
-          buildList {
-            add(Pick(pick.tracker, pick.remoteId, pick.title))
-            counterparts
-              .filter { it.selected != null }
-              .forEach { counterpart ->
-                val candidate =
-                  counterpart.candidates.firstOrNull { it.remoteId == counterpart.selected }
-                if (candidate != null) {
-                  add(Pick(counterpart.plugin, candidate.remoteId, candidate.title))
-                }
+        val picks = buildList {
+          add(Pick(pick.tracker, pick.remoteId, pick.title))
+          counterparts
+            .filter { it.selected != null }
+            .forEach { counterpart ->
+              val candidate =
+                counterpart.candidates.firstOrNull { it.remoteId == counterpart.selected }
+              if (candidate != null) {
+                add(Pick(counterpart.plugin, candidate.remoteId, candidate.title))
               }
-          }
+            }
+        }
         // US-2: Mark Finished is COMPLETED at total ?: 0; Add to Collection starts at zero.
         val initialProgress = if (status == Status.COMPLETED) total ?: 0 else 0
         val item = setup.create(kind, picks, total, status, initialProgress)
@@ -206,18 +200,15 @@ class AddTrackPresenter(
 
     val sink: (AddScreen.Event) -> Unit = sink@{ event ->
       when (event) {
-        is AddScreen.Event.Confirm ->
-          counterparts =
-            counterparts.map {
-              if (it.plugin == event.plugin) it.copy(selected = event.remoteId) else it
-            }
-        is AddScreen.Event.Skip ->
-          counterparts = counterparts.filterNot { it.plugin == event.plugin }
-        is AddScreen.Event.ChangeQuery ->
-          counterparts =
-            counterparts.map {
-              if (it.plugin == event.plugin) it.copy(query = event.query) else it
-            }
+        is AddScreen.Event.Confirm -> counterparts = counterparts.map {
+            if (it.plugin == event.plugin) it.copy(selected = event.remoteId) else it
+          }
+        is AddScreen.Event.Skip -> counterparts = counterparts.filterNot {
+            it.plugin == event.plugin
+          }
+        is AddScreen.Event.ChangeQuery -> counterparts = counterparts.map {
+            if (it.plugin == event.plugin) it.copy(query = event.query) else it
+          }
         is AddScreen.Event.SearchCounterpart -> {
           val prefill = screen.prefill ?: return@sink
           val counterpart = counterparts.firstOrNull { it.plugin == event.plugin } ?: return@sink

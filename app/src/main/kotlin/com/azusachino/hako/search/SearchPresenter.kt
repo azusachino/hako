@@ -160,8 +160,7 @@ class SearchPresenter(
             )
           }
         }
-        is SearchScreen.Event.RemoveRecent ->
-          recents = recents.filterNot { it == event.query }
+        is SearchScreen.Event.RemoveRecent -> recents = recents.filterNot { it == event.query }
         SearchScreen.Event.ClearRecents -> recents = emptyList()
         is SearchScreen.Event.CreateLocalItem ->
           scope.launch {
@@ -181,10 +180,11 @@ class SearchPresenter(
       pinned = pinned.map { it.id },
       query = query,
       recents = recents,
-      results = rows.map { row ->
-        ownedBy[row.tracker to row.remoteId]?.let { row.copy(inCollection = true, itemId = it) }
-          ?: row
-      },
+      results =
+        rows.map { row ->
+          ownedBy[row.tracker to row.remoteId]?.let { row.copy(inCollection = true, itemId = it) }
+            ?: row
+        },
       failures = failures,
       signedOut = signedOut,
       searching = searching,
@@ -200,10 +200,10 @@ class SearchPresenter(
 }
 
 /**
- * AC-59's row: the headline prefers the owner's language and the line under it is the original
- * name (AC-26); [Candidate.titles] carries both, and a candidate that carries none falls back to
- * its `title` and `alternateTitle`. [SearchScreen.Row.pickTitle] stays the pick's own name, which
- * is what the sheet records (AC-9).
+ * AC-59's row: the headline prefers the owner's language and the line under it is the original name
+ * (AC-26); [Candidate.titles] carries both, and a candidate that carries none falls back to its
+ * `title` and `alternateTitle`. [SearchScreen.Row.pickTitle] stays the pick's own name, which is
+ * what the sheet records (AC-9).
  */
 internal fun Candidate.row(kind: Kind, tracker: TrackerId): SearchScreen.Row {
   val headline = titles.display(preferLocalized = true, fallback = title) ?: title

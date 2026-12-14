@@ -737,7 +737,11 @@ class HakoRepositoryTest {
     assertEquals("midway", finished.id)
     assertEquals("the finish moves the progress in place", 12, finished.progress)
     assertEquals(Status.COMPLETED, finished.status)
-    assertEquals("the in-place finish appends its one row", rowsBefore + 1, database.hakoDao().activityLog().size)
+    assertEquals(
+      "the in-place finish appends its one row",
+      rowsBefore + 1,
+      database.hakoDao().activityLog().size,
+    )
     assertEquals(2, repository.state().items.size)
   }
 }

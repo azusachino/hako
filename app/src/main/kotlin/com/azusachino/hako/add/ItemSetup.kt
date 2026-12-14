@@ -27,9 +27,9 @@ sealed interface SearchOutcome {
 
 /**
  * AC-59 to AC-61's domain half: the searches, the query a counterpart side gets, the facts a pick
- * hydrates, and the one write that creates the item and its links — plus *Create local item*'s.
- * It holds no state of its own — the presenter keeps the screen's state and this class answers
- * each step from a tracker call or the [HakoRepository].
+ * hydrates, and the one write that creates the item and its links — plus *Create local item*'s. It
+ * holds no state of its own — the presenter keeps the screen's state and this class answers each
+ * step from a tracker call or the [HakoRepository].
  *
  * The item is written through [HakoRepository.addItem], which is the same Room transaction and the
  * same `:core` `SyncEngine` a log goes through; there is no second write path (ADR 0002).
@@ -64,8 +64,8 @@ class ItemSetup(
    * AC-59: what only a picked candidate's detail endpoint knows, read with the token the plugin
    * expects — the blank one for a public-search plugin signed out (`token.orEmpty()`, no
    * short-circuit, so a 0-tracker user's facts and metadata still hydrate). A failed read is not a
-   * failure of the pick: the counterpart search then goes by title, which is what the spec asks
-   * for when no ISBN is known.
+   * failure of the pick: the counterpart search then goes by title, which is what the spec asks for
+   * when no ISBN is known.
    */
   suspend fun factsOf(tracker: TrackerId, remoteId: String): CandidateFacts {
     val client = trackers[tracker] ?: return CandidateFacts()
@@ -89,13 +89,13 @@ class ItemSetup(
       }
 
   /**
-   * AC-60 and AC-61: the Add & Track sheet's one write — the source pick and every counterpart
-   * the owner confirmed, saved in one step through [HakoRepository.addItem], the same Room
-   * transaction and `:core` `SyncEngine` a log goes through (ADR 0002). [status] is the sheet's
-   * choice: `CURRENT` for *Add to Collection*, `COMPLETED` for *Mark Finished*; `null` keeps the
-   * old answer — the first pick's own remote status, read back, else `planning`. AC-61's
-   * idempotence: an already-tracked work — any pick's (tracker, remote id) already linked — is
-   * updated in place, because the existing item's id is the one this write carries.
+   * AC-60 and AC-61: the Add & Track sheet's one write — the source pick and every counterpart the
+   * owner confirmed, saved in one step through [HakoRepository.addItem], the same Room transaction
+   * and `:core` `SyncEngine` a log goes through (ADR 0002). [status] is the sheet's choice:
+   * `CURRENT` for *Add to Collection*, `COMPLETED` for *Mark Finished*; `null` keeps the old answer
+   * — the first pick's own remote status, read back, else `planning`. AC-61's idempotence: an
+   * already-tracked work — any pick's (tracker, remote id) already linked — is updated in place,
+   * because the existing item's id is the one this write carries.
    */
   suspend fun create(
     kind: Kind,
@@ -113,17 +113,15 @@ class ItemSetup(
     if (confirmed.isEmpty()) return null
     val chosen =
       status ?: confirmed.firstNotNullOfOrNull { (_, entry) -> entry?.status } ?: Status.PLANNING
-    val links =
-      confirmed.map { (pick, entry) ->
-        Link(tracker = pick.tracker, remoteId = pick.remoteId, confirmed = entry)
-      }
+    val links = confirmed.map { (pick, entry) ->
+      Link(tracker = pick.tracker, remoteId = pick.remoteId, confirmed = entry)
+    }
     // AC-61: the item an already-tracked pick belongs to is found by its own link, so a repeat
     // add reuses its id and the repository updates it in place instead of inserting again.
     val existing =
-      repository
-        .state()
-        .items
-        .firstOrNull { item -> picks.any { item.link(it.tracker)?.remoteId == it.remoteId } }
+      repository.state().items.firstOrNull { item ->
+        picks.any { item.link(it.tracker)?.remoteId == it.remoteId }
+      }
     return repository.addItem(
       itemId = existing?.id ?: newId(),
       title = confirmed.first().first.title,
@@ -137,9 +135,9 @@ class ItemSetup(
   }
 
   /**
-   * AC-59: *Create local item* — one 0-link item the owner named by hand, written at once
-   * (rule 1): it logs offline, stores its own cover, titles and `updatedAt`, and appears in Home,
-   * Collection and Stats with zero owed writes.
+   * AC-59: *Create local item* — one 0-link item the owner named by hand, written at once (rule 1):
+   * it logs offline, stores its own cover, titles and `updatedAt`, and appears in Home, Collection
+   * and Stats with zero owed writes.
    */
   suspend fun createLocal(
     title: String,

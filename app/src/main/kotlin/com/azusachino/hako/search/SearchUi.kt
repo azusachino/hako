@@ -85,8 +85,7 @@ class SearchUi : Ui<SearchScreen.State> {
           )
         }
         when {
-          state.results.isNotEmpty() ->
-            Results(state)
+          state.results.isNotEmpty() -> Results(state)
           state.searched && !state.searching ->
             Text(
               text = "No results",
@@ -101,10 +100,10 @@ class SearchUi : Ui<SearchScreen.State> {
 }
 
 /**
- * AC-59's pinned search bar: a `64dp` `surfaceContainerHigh` pill that stays above the results
- * once submitted. The keyboard rises over the screen (`Modifier.imePadding()`), the documented way
- * to keep a text field above the IME edge-to-edge.
- * Source: <https://developer.android.com/develop/ui/compose/system/insets>.
+ * AC-59's pinned search bar: a `64dp` `surfaceContainerHigh` pill that stays above the results once
+ * submitted. The keyboard rises over the screen (`Modifier.imePadding()`), the documented way to
+ * keep a text field above the IME edge-to-edge. Source:
+ * <https://developer.android.com/develop/ui/compose/system/insets>.
  */
 @Composable
 private fun SearchField(state: SearchScreen.State) {

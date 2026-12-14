@@ -12,20 +12,20 @@ import kotlinx.serialization.Serializable
 /**
  * AC-60: the Add & Track modal sheet. It is always opened with a [prefill] — the search result or
  * related work the owner tapped — and suggests that pick's counterparts on every *other* enabled,
- * signed-in plugin that supports the kind, each via `bestMatch` with 1-tap `Confirm`, `Change`
- * (an inline re-search on that plugin) or `Skip`, across 0, 1 or N plugins. `Add to Collection`
- * and `Mark Finished` then save the item and its confirmed links in one step (AC-61), idempotent
- * on an already-tracked work. The plain [AddScreen] with no prefill is the transitional no-pick
- * answer: it points at Global Search, where adding starts in v0.3.
+ * signed-in plugin that supports the kind, each via `bestMatch` with 1-tap `Confirm`, `Change` (an
+ * inline re-search on that plugin) or `Skip`, across 0, 1 or N plugins. `Add to Collection` and
+ * `Mark Finished` then save the item and its confirmed links in one step (AC-61), idempotent on an
+ * already-tracked work. The plain [AddScreen] with no prefill is the transitional no-pick answer:
+ * it points at Global Search, where adding starts in v0.3.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data class AddScreen(val prefill: Prefill? = null) : Screen {
 
   /**
-   * AC-59 and AC-60: one search result, as much of it as the sheet needs to start on it. [title]
-   * is the pick's own name, which is the item's title (AC-9), exactly as a pick made inside this
-   * flow. [original] is the pick's original-language name when the search knew one — the name the
+   * AC-59 and AC-60: one search result, as much of it as the sheet needs to start on it. [title] is
+   * the pick's own name, which is the item's title (AC-9), exactly as a pick made inside this flow.
+   * [original] is the pick's original-language name when the search knew one — the name the
    * counterpart side is more likely to hold, which the sheet's `queryFor` prefers for a Bangumi
    * pick before its Chinese display title.
    */
@@ -77,7 +77,9 @@ data class AddScreen(val prefill: Prefill? = null) : Screen {
     val plugin: TrackerId,
     val query: String,
     val candidates: List<Row>,
-    /** The confirmed candidate's id, pre-selected by `bestMatch`; `null` with no confident match. */
+    /**
+     * The confirmed candidate's id, pre-selected by `bestMatch`; `null` with no confident match.
+     */
     val selected: String?,
     val searching: Boolean,
     val message: String?,

@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -32,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.ui.CoverImage
 import com.azusachino.hako.ui.components.TonalCard
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -42,9 +40,9 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-60's sheet: the pick's header, one suggestion row per other enabled, signed-in plugin for the
- * kind — the best match pre-selected, `Confirm`, `Change` (an inline re-search) or `Skip` — and
- * the sticky footer with `Add to Collection` and `Mark Finished` (AC-61's one-step save). A tap
- * outside the sheet is `Close`, and nothing links without a confirm.
+ * kind — the best match pre-selected, `Confirm`, `Change` (an inline re-search) or `Skip` — and the
+ * sticky footer with `Add to Collection` and `Mark Finished` (AC-61's one-step save). A tap outside
+ * the sheet is `Close`, and nothing links without a confirm.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @CircuitInject(AddScreen::class, AppScope::class)
@@ -192,7 +190,11 @@ private fun CounterpartRow(state: AddScreen.State, counterpart: AddScreen.Counte
               }
             }
             if (candidate.selected) {
-              Button(onClick = { state.eventSink(AddScreen.Event.Confirm(counterpart.plugin, candidate.remoteId)) }) {
+              Button(
+                onClick = {
+                  state.eventSink(AddScreen.Event.Confirm(counterpart.plugin, candidate.remoteId))
+                },
+              ) {
                 Text("Confirm")
               }
             }
@@ -219,9 +221,13 @@ private fun ChangeField(state: AddScreen.State, counterpart: AddScreen.Counterpa
     singleLine = true,
     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
     keyboardActions =
-      KeyboardActions(onSearch = { state.eventSink(AddScreen.Event.SearchCounterpart(counterpart.plugin)) }),
+      KeyboardActions(
+        onSearch = { state.eventSink(AddScreen.Event.SearchCounterpart(counterpart.plugin)) },
+      ),
     trailingIcon = {
-      TextButton(onClick = { state.eventSink(AddScreen.Event.SearchCounterpart(counterpart.plugin)) }) {
+      TextButton(
+        onClick = { state.eventSink(AddScreen.Event.SearchCounterpart(counterpart.plugin)) },
+      ) {
         Text("Search")
       }
     },
