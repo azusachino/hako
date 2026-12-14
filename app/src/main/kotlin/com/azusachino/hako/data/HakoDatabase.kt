@@ -349,6 +349,14 @@ interface HakoDao {
   suspend fun setTitle(itemId: String, title: String?)
 
   /**
+   * AC-58: an add's own cover and names are app data beside the engine's state, written once like
+   * [setTitle]; the engine never carries them, and [save] preserves what this writes (AC-74). The
+   * caller merges: a repeat add's absent value must not blank what is stored.
+   */
+  @Query("UPDATE items SET coverUrl = :coverUrl, titles = :titles WHERE id = :itemId")
+  suspend fun setItemDisplayData(itemId: String, coverUrl: String?, titles: Titles?)
+
+  /**
    * Saves one whole [SyncState]. Rule 2 keeps at most one owed write per link, so replacing every
    * table keeps the write and the items consistent; the caller owns the surrounding transaction.
    *

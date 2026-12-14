@@ -426,13 +426,26 @@ class AddTrackPresenterTest {
   }
 
   /**
-   * AC-58 and Rule 14's guard 4: the facts' ISBN rides the sheet's one write onto the item, so a
-   * search-added book can pass an exact-ISBN auto-merge a later pull brings (AC-68).
+   * AC-58: the sheet stores what the pick carried — its cover and names per language — plus the
+   * facts' ISBN, so a search-added item owns its display data and Rule 14's guard 4 can match a
+   * book a later pull brings (AC-68).
    */
   @Test
-  fun addToCollectionStoresTheFactsIsbn() = runTest {
+  fun addToCollectionStoresThePickCoverTitlesAndFactsIsbn() = runTest {
     bangumi.factsResults = mapOf(REMOTE_ID to CandidateFacts(total = 320, isbn = ISBN))
-    val screen = AddScreen(prefill = PREFILL)
+    val screen =
+      AddScreen(
+        prefill =
+          PREFILL.copy(
+            coverUrl = "https://bangumi.test/1001.jpg",
+            names =
+              AddScreen.Prefill.Names(
+                original = "葬送のフリーレン",
+                localized = TITLE,
+                romaji = ORIGINAL,
+              ),
+          ),
+      )
     val navigator = FakeNavigator(screen)
     presenter(screen, navigator = navigator).test {
       val state = awaitState { !it.loading }
@@ -441,6 +454,11 @@ class AddTrackPresenterTest {
 
       navigator.awaitPop()
       val item = repository.state().items.single()
+      assertEquals("https://bangumi.test/1001.jpg", item.coverUrl)
+      assertEquals(
+        Titles(original = "葬送のフリーレン", localized = TITLE, romaji = ORIGINAL),
+        item.titles,
+      )
       assertEquals(ISBN, item.isbn)
       cancelAndIgnoreRemainingEvents()
     }

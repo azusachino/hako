@@ -407,8 +407,10 @@ class SearchPresenterTest {
       assertEquals(Kind.ANIME, item.kind)
       assertEquals(Status.PLANNING, item.status)
       assertEquals(7, item.total)
+      // AC-58: the typed title is also the item's localized — display — title, the one name its
+      // owner chose for a work no tracker names.
+      assertEquals(Titles(localized = "Local Only"), item.titles)
       assertTrue(item.links.isEmpty())
-      assertEquals("Local Only", repository.library().first().title(item.id))
       cancelAndIgnoreRemainingEvents()
     }
   }

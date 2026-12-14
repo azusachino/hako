@@ -13,6 +13,7 @@ import com.azusachino.hako.add.SearchOutcome
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerPlugin
 import com.azusachino.hako.data.HakoRepository
@@ -156,6 +157,9 @@ class SearchPresenter(
           if (itemId != null) {
             navigator.goTo(ItemScreen(itemId))
           } else {
+            // AC-58: the pick's names per language ride along when the tracker sent any, so the
+            // item stores its own titles; a candidate that carried none opens the sheet without.
+            val names = row.titles.takeIf { it != Titles() }
             navigator.goTo(
               AddScreen(
                 prefill =
@@ -167,6 +171,15 @@ class SearchPresenter(
                     original = row.originalTitle,
                     coverUrl = row.coverUrl,
                     total = row.total,
+                    names =
+                      names?.let {
+                        AddScreen.Prefill.Names(
+                          original = it.original,
+                          localized = it.localized,
+                          romaji = it.romaji,
+                          english = it.english,
+                        )
+                      },
                   ),
               ),
             )
@@ -229,6 +242,7 @@ internal fun Candidate.row(kind: Kind, tracker: TrackerId): SearchScreen.Row {
     pickTitle = title,
     coverUrl = coverUrl,
     total = total,
+    titles = titles,
   )
 }
 

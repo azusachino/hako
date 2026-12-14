@@ -220,12 +220,12 @@ class HakoRepositoryTest {
   }
 
   /**
-   * AC-58 and Rule 14's guard 4: the ISBN an add learned is app-owned data on the item, read back
-   * through `library()` on a 0-link item, and initial-only — a repeat add that learned none keeps
-   * the stored one, exactly as it keeps the progress (AC-61).
+   * AC-58 and Rule 14's guard 4: the cover, names and ISBN an add learned are app-owned data on the
+   * item, read back through `library()` on a 0-link item, and initial-only — a repeat add that
+   * learns none keeps the stored ones, exactly as it keeps the progress (AC-61).
    */
   @Test
-  fun anAddedItemsIsbnIsStoredAndARepeatAddWithoutOneKeepsIt() = runTest {
+  fun anAddedItemsCoverTitlesAndIsbnAreStoredAndARepeatAddWithoutThemKeepsThem() = runTest {
     val repository = newRepository(database, scheduler)
 
     repository.addItem(
@@ -236,11 +236,15 @@ class HakoRepositoryTest {
       total = null,
       links = emptyList(),
       isbn = "978-4-04-100000-0",
+      coverUrl = "https://example.test/b1.jpg",
+      titles = Titles(original = "テストブック", localized = "Test Book"),
       now = NOW,
     )
 
     val stored = repository.library().first().item("b1")!!
     assertTrue(stored.links.isEmpty())
+    assertEquals("https://example.test/b1.jpg", stored.coverUrl)
+    assertEquals(Titles(original = "テストブック", localized = "Test Book"), stored.titles)
     assertEquals("978-4-04-100000-0", stored.isbn)
 
     repository.addItem(
@@ -253,7 +257,10 @@ class HakoRepositoryTest {
       now = NOW.plusSeconds(60),
     )
 
-    assertEquals("978-4-04-100000-0", repository.library().first().item("b1")!!.isbn)
+    val kept = repository.library().first().item("b1")!!
+    assertEquals("https://example.test/b1.jpg", kept.coverUrl)
+    assertEquals(Titles(original = "テストブック", localized = "Test Book"), kept.titles)
+    assertEquals("978-4-04-100000-0", kept.isbn)
   }
 
   /**

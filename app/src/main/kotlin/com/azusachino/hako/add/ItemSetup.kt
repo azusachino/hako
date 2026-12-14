@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
@@ -96,7 +97,10 @@ class ItemSetup(
    * — the first pick's own remote status, read back, else `planning`. AC-61's idempotence: an
    * already-tracked work — any pick's (tracker, remote id) already linked — is updated in place,
    * because the existing item's id is the one this write carries. [isbn] is the pick's facts' ISBN
-   * (AC-58), app-owned on the item; Rule 14's guard 4 reads it on a later pull.
+   * (AC-58), app-owned on the item; Rule 14's guard 4 reads it on a later pull. [coverUrl] and
+   * [titles] are the pick's own cover and names (AC-58), the item's display data beside the
+   * engine's state — each counterpart's cover lives on its link's confirmed entry, as AC-26 stores
+   * it.
    */
   suspend fun create(
     kind: Kind,
@@ -105,6 +109,8 @@ class ItemSetup(
     status: Status? = null,
     progress: Int? = null,
     isbn: String? = null,
+    coverUrl: String? = null,
+    titles: Titles? = null,
   ): Item? {
     val confirmed =
       picks
@@ -132,6 +138,8 @@ class ItemSetup(
       total = total,
       links = links,
       isbn = isbn,
+      coverUrl = coverUrl,
+      titles = titles,
       progress = progress,
       now = clock(),
     )
@@ -140,7 +148,8 @@ class ItemSetup(
   /**
    * AC-59: *Create local item* — one 0-link item the owner named by hand, written at once (rule 1):
    * it logs offline, stores its own cover, titles and `updatedAt`, and appears in Home, Collection
-   * and Stats with zero owed writes.
+   * and Stats with zero owed writes. The typed title is the item's localized — display — title
+   * (AC-58): it is the one name the owner chose.
    */
   suspend fun createLocal(
     title: String,
@@ -155,6 +164,7 @@ class ItemSetup(
       status = status,
       total = total,
       links = emptyList(),
+      titles = Titles(localized = title.trim()),
       now = clock(),
     )
 
