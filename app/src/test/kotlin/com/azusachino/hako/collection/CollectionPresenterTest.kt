@@ -1,0 +1,408 @@
+package com.azusachino.hako.collection
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.data.FakeScheduler
+import com.azusachino.hako.data.HakoDatabase
+import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.ItemEntity
+import com.azusachino.hako.data.NOW
+import com.azusachino.hako.data.newDatabase
+import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.settings.CollectionTab
+import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.PreferencesSettingsStore
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.settings.SortOrder
+import com.azusachino.hako.shell.CollectionScreen
+import com.slack.circuit.test.CircuitReceiveTurbine
+import com.slack.circuit.test.FakeNavigator
+import com.slack.circuit.test.test
+import java.io.File
+import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+/**
+ * AC-65 and AC-66 from the shelf's side: the pill tabs' counts narrowing live with the kind filter,
+ * the opening tab coming from the store, each of the three sorts ordering the shelf its own way —
+ * *Last updated* by `Item.updatedAt`, which `+1` carries — the inline search matching the title and
+ * every `Titles` language, a tap opening the item's own screen, an inline status change logging
+ * through the repository, and the Grid/List choice round-tripping through the settings store.
+ */
+@RunWith(RobolectricTestRunner::class)
+class CollectionPresenterTest {
+  private lateinit var context: Context
+  private lateinit var database: HakoDatabase
+  private lateinit var scheduler: FakeScheduler
+
+  @get:Rule val folder = TemporaryFolder()
+
+  /**
+   * A [SettingsStore] in memory: the shelf's reads, with no DataStore file. The view-mode round
+   * trip below uses the real store over a real file instead — that round trip is the point.
+   */
+  private class FakeStore(initial: Settings = Settings()) : SettingsStore {
+    val state = MutableStateFlow(initial)
+
+    override val settings = state
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+      state.value = transform(state.value)
+    }
+  }
+
+  @Before
+  fun setUp() {
+    context = RuntimeEnvironment.getApplication()
+    database = newDatabase(context)
+    scheduler = FakeScheduler()
+  }
+
+  @After
+  fun tearDown() {
+    database.close()
+  }
+
+  /** No tracker is wired and no token is stored: every test here runs without a network. */
+  private fun repository(): HakoRepository = newRepository(database, scheduler)
+
+  /** The shelf's emissions, until one answers the predicate — the reads each test asserts on. */
+  private suspend fun CircuitReceiveTurbine<CollectionScreen.State>.awaitState(
+    predicate: (CollectionScreen.State) -> Boolean,
+  ): CollectionScreen.State {
+    repeat(20) {
+      val state = awaitItem()
+      if (predicate(state)) return state
+    }
+    throw AssertionError("No emitted state matched after 20 items")
+  }
+
+  /**
+   * AC-65: the counts per status tab follow the kind filter — each count is how many items that tab
+   * would show once tapped, and *All* counts everything the filter lets through.
+   */
+  @Test
+  fun theTabsCountWhatTheKindFilterLetsThrough() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT, kind = Kind.ANIME)
+    seedItem(id = "m1", title = "Manga", status = Status.CURRENT, kind = Kind.MANGA)
+    seedItem(id = "b1", title = "Book", status = Status.PLANNING, kind = Kind.BOOK)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val all = awaitState { it.counts[CollectionTab.ALL] == 3 }
+
+      assertEquals(CollectionTab.ALL, all.tab)
+      assertEquals(3, all.counts[CollectionTab.ALL])
+      assertEquals(2, all.counts[CollectionTab.CURRENT])
+      assertEquals(1, all.counts[CollectionTab.PLANNING])
+      assertEquals(0, all.counts[CollectionTab.COMPLETED])
+      assertEquals(0, all.counts[CollectionTab.PAUSED])
+      assertEquals(0, all.counts[CollectionTab.DROPPED])
+
+      all.eventSink(CollectionScreen.Event.SelectKind(Kind.MANGA))
+
+      val manga = awaitState { it.counts[CollectionTab.ALL] == 1 }
+
+      assertEquals(1, manga.counts[CollectionTab.ALL])
+      assertEquals(1, manga.counts[CollectionTab.CURRENT])
+      assertEquals(0, manga.counts[CollectionTab.PLANNING])
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-73: the shelf opens on the store's `collectionTab`, `All` only until it is changed. */
+  @Test
+  fun theShelfOpensOnTheStoredTab() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT, kind = Kind.ANIME)
+    seedItem(id = "c1", title = "Gamma", status = Status.COMPLETED, kind = Kind.BOOK)
+
+    CollectionPresenter(
+        FakeNavigator(CollectionScreen),
+        repository,
+        scheduler,
+        FakeStore(Settings(collectionTab = CollectionTab.COMPLETED)),
+      )
+      .test {
+        val state = awaitState { it.tab == CollectionTab.COMPLETED && it.entries.isNotEmpty() }
+
+        assertEquals(CollectionTab.COMPLETED, state.tab)
+        assertEquals(listOf("Gamma"), state.entries.map { it.title })
+        cancelAndIgnoreRemainingEvents()
+      }
+  }
+
+  /** AC-65: *Title* reads A to Z, whatever order the library's rows come in. */
+  @Test
+  fun sortByTitleOrdersAlphabetically() = runTest {
+    val repository = repository()
+    seedItem(id = "c1", title = "Gamma", status = Status.CURRENT, progress = 10)
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT, progress = 1)
+    seedItem(id = "b1", title = "Beta", status = Status.CURRENT, progress = 5)
+
+    CollectionPresenter(
+        FakeNavigator(CollectionScreen),
+        repository,
+        scheduler,
+        FakeStore(Settings(sortOrder = SortOrder.TITLE)),
+      )
+      .test {
+        val state = awaitState { it.entries.size == 3 }
+
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), state.entries.map { it.title })
+        cancelAndIgnoreRemainingEvents()
+      }
+  }
+
+  /** AC-65: *Progress* puts the furthest along first, tie or no tie. */
+  @Test
+  fun sortByProgressPutsTheFurthestAlongFirst() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT, progress = 30)
+    seedItem(id = "b1", title = "Beta", status = Status.CURRENT, progress = 5)
+    seedItem(id = "c1", title = "Gamma", status = Status.CURRENT, progress = 10)
+
+    CollectionPresenter(
+        FakeNavigator(CollectionScreen),
+        repository,
+        scheduler,
+        FakeStore(Settings(sortOrder = SortOrder.PROGRESS)),
+      )
+      .test {
+        val state = awaitState { it.entries.size == 3 }
+
+        assertEquals(listOf("Alpha", "Gamma", "Beta"), state.entries.map { it.title })
+        cancelAndIgnoreRemainingEvents()
+      }
+  }
+
+  /**
+   * AC-58 and AC-65: *Last updated* reads `Item.updatedAt` — which only an edit writes, not
+   * `statusChangedAt`, which two of these items share — and `+1` carries it, so the +1'd item jumps
+   * first. Seeding both items at one `statusChangedAt` with distinct `updatedAt` values proves the
+   * sort reads the edit stamp: a `statusChangedAt` sort would tie and fall back to the title, which
+   * reads the other way round.
+   */
+  @Test
+  fun aPlusOneBumpsUpdatedAtAndFlipsTheLastUpdatedSort() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "a1",
+      title = "Alpha",
+      status = Status.CURRENT,
+      progress = 1,
+      statusChangedAt = NOW,
+      updatedAt = NOW.minusSeconds(100),
+    )
+    seedItem(
+      id = "b1",
+      title = "Beta",
+      status = Status.CURRENT,
+      progress = 2,
+      statusChangedAt = NOW,
+      updatedAt = NOW,
+    )
+
+    CollectionPresenter(
+        FakeNavigator(CollectionScreen),
+        repository,
+        scheduler,
+        FakeStore(Settings(sortOrder = SortOrder.LAST_UPDATED)),
+      )
+      .test {
+        val before = awaitState { it.entries.size == 2 }
+
+        assertEquals(listOf("Beta", "Alpha"), before.entries.map { it.title })
+
+        // The +1 stamps its own edit time on `updatedAt`, so Alpha — the older edit — jumps first.
+        repository.increment("a1")
+        val after = awaitState { it.entries.firstOrNull()?.id == "a1" }
+
+        assertEquals(listOf("Alpha", "Beta"), after.entries.map { it.title })
+        assertEquals("2", after.entries.first().progressLabel)
+        cancelAndIgnoreRemainingEvents()
+      }
+  }
+
+  /**
+   * AC-65: the inline search matches the display title and every `Titles` language — original,
+   * localized, romaji, english — case-insensitively, and leaves what matches none of them out.
+   */
+  @Test
+  fun theSearchMatchesTheTitleAndEveryTitlesLanguage() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "a1",
+      title = "Cosmos",
+      status = Status.CURRENT,
+      titles =
+        Titles(
+          original = "宇宙",
+          localized = "浩瀚星辰",
+          romaji = "Uchuu",
+          english = "Space",
+        ),
+    )
+    seedItem(id = "b1", title = "Unrelated", status = Status.CURRENT)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val shelf = awaitState { it.entries.size == 2 }
+
+      for (needle in listOf("Cosmos", "宇宙", "浩瀚", "UCHUU", "space")) {
+        shelf.eventSink(CollectionScreen.Event.Query(needle))
+        val found = awaitState { it.entries.map { e -> e.id } == listOf("a1") }
+        assertEquals("query \"$needle\"", listOf("a1"), found.entries.map { it.id })
+        assertEquals("query \"$needle\"", listOf("Cosmos"), found.entries.map { it.title })
+      }
+
+      shelf.eventSink(CollectionScreen.Event.Query("nothing like this"))
+      assertEquals(emptyList<String>(), awaitState { it.entries.isEmpty() }.entries.map { it.id })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-57 and AC-63: a tapped entry opens the item's own screen. */
+  @Test
+  fun openItemNavigatesToTheItemScreen() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    val navigator = FakeNavigator(CollectionScreen)
+
+    CollectionPresenter(navigator, repository, scheduler, FakeStore()).test {
+      awaitState { it.entries.isNotEmpty() }.eventSink(CollectionScreen.Event.OpenItem("a1"))
+
+      assertEquals(ItemScreen("a1"), navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * US-4: an entry's status changed inline logs through the repository, the way a log action does.
+   */
+  @Test
+  fun aStatusChangeFromTheMenuLogsThroughTheRepository() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      awaitState { it.entries.isNotEmpty() }
+        .eventSink(CollectionScreen.Event.SetStatus("a1", Status.PAUSED))
+
+      val paused = awaitState { it.entries.singleOrNull()?.status == Status.PAUSED }
+
+      assertEquals(Status.PAUSED, paused.entries.single().status)
+      assertEquals(Status.PAUSED, repository.state().item("a1")!!.status)
+      assertEquals(1, scheduler.drains.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-66: the Grid/List choice round-trips through the settings store — the toggle writes the
+   * store the settings sections write, and a new store over the same file (a cold start) opens on
+   * what was chosen. `SettingsStoreTest` proves the key's persistence; this proves the shelf's
+   * reads and writes land on it.
+   */
+  @Test
+  fun theViewModeRoundTripsThroughTheSettingsStore() {
+    val file = File(folder.root, "collection-view.preferences_pb")
+    val firstScope = CoroutineScope(Dispatchers.IO + Job())
+    try {
+      val store =
+        PreferencesSettingsStore(PreferenceDataStoreFactory.create(scope = firstScope) { file })
+      runTest {
+        CollectionPresenter(FakeNavigator(CollectionScreen), repository(), scheduler, store).test {
+          val initial = awaitItem()
+          assertEquals(CollectionViewMode.GRID, initial.viewMode)
+
+          initial.eventSink(CollectionScreen.Event.SelectView(CollectionViewMode.LIST))
+
+          // The write lands in the store, not only in the state the shelf drew.
+          awaitState { it.viewMode == CollectionViewMode.LIST }
+          assertEquals(CollectionViewMode.LIST, store.settings.first().collectionViewMode)
+          cancelAndIgnoreRemainingEvents()
+        }
+      }
+    } finally {
+      firstScope.coroutineContext[Job]!!.cancelAndJoinBlocking()
+    }
+
+    // A cold start: a new store over the same file, opened after the first store is closed.
+    val secondScope = CoroutineScope(Dispatchers.IO + Job())
+    try {
+      val reopened =
+        PreferencesSettingsStore(PreferenceDataStoreFactory.create(scope = secondScope) { file })
+      runTest {
+        CollectionPresenter(FakeNavigator(CollectionScreen), repository(), scheduler, reopened)
+          .test {
+            // The state starts at the model's default and flips once the stored file is read —
+            // unless that read beat the turbine, in which case the first state already holds it.
+            val initial = awaitItem()
+            if (initial.viewMode != CollectionViewMode.LIST) {
+              awaitState { it.viewMode == CollectionViewMode.LIST }
+            }
+            cancelAndIgnoreRemainingEvents()
+          }
+      }
+    } finally {
+      secondScope.coroutineContext[Job]!!.cancelAndJoinBlocking()
+    }
+  }
+
+  /** One item row with everything app-owned under the test's control, straight into Room. */
+  private suspend fun seedItem(
+    id: String,
+    title: String,
+    status: Status = Status.PLANNING,
+    kind: Kind = Kind.ANIME,
+    progress: Int = 0,
+    titles: Titles = Titles(),
+    statusChangedAt: Instant = NOW,
+    updatedAt: Instant = statusChangedAt,
+  ) {
+    database
+      .hakoDao()
+      .insertItems(
+        listOf(
+          ItemEntity(
+            id = id,
+            title = title,
+            kind = kind,
+            status = status,
+            progress = progress,
+            total = null,
+            statusChangedAt = statusChangedAt,
+            titles = titles.takeIf { it != Titles() },
+            updatedAt = updatedAt,
+          ),
+        ),
+      )
+  }
+
+  /** `Job.join` is suspend, and the round-trip's `finally` is not; `runBlocking` bridges it. */
+  private fun Job.cancelAndJoinBlocking() {
+    cancel()
+    runBlocking { join() }
+  }
+}

@@ -1,62 +1,90 @@
 package com.azusachino.hako.shell
 
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import com.azusachino.hako.home.HomePresenter
-import com.azusachino.hako.home.HomeScreen
-import com.azusachino.hako.home.HomeUi
-import com.slack.circuit.codegen.annotations.CircuitInject
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.settings.CollectionTab
+import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.SortOrder
+import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
-import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
-import com.slack.circuit.runtime.ui.Ui
 import com.slack.circuit.serialization.CircuitSerializable
 import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.Assisted
-import dev.zacsweers.metro.AssistedFactory
-import dev.zacsweers.metro.AssistedInject
-import dev.zacsweers.metro.Inject
 import kotlinx.serialization.Serializable
 
 /**
- * AC-57's Collection tab until slice 7 builds the full shelf. The brief keeps the existing library
- * screen on this tab meanwhile, so the screen's own state carries [HomeScreen.State] and both the
- * presenter and the Ui delegate to the home ones — the same grid, rooted on this tab's own stack.
- * Slice 7 replaces this whole file with `collection/` and the shell drops it.
+ * AC-65 and AC-66's full shelf, the shell's Collection tab. The presenter (in `collection/`) reads
+ * [com.azusachino.hako.data.HakoRepository.library] and the settings store's `collectionTab`,
+ * `sortOrder` and `collectionViewMode` keys; the tab, the kind filter, the query and the sort are
+ * the screen's own view state and are never stored. Slice 5's delegation to the home grid is gone.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data object CollectionScreen : Screen {
   data class State(
-    /** The library grid's state, presented by [HomePresenter] and drawn by [HomeUi]. */
-    val home: HomeScreen.State,
-  ) : CircuitUiState
-}
-
-/** The Collection tab's presenter while it hosts the existing library screen. */
-@AssistedInject
-class CollectionPresenter(
-  @Assisted private val navigator: Navigator,
-  private val homePresenterFactory: HomePresenter.Factory,
-) : Presenter<CollectionScreen.State> {
-  @Composable
-  override fun present(): CollectionScreen.State =
-    CollectionScreen.State(homePresenterFactory.create(navigator).present())
-
-  @CircuitInject(CollectionScreen::class, AppScope::class)
-  @AssistedFactory
-  fun interface Factory {
-    fun create(@Assisted navigator: Navigator): CollectionPresenter
+    /** AC-65: the status pill tab the shelf shows, `All` first. */
+    val tab: CollectionTab,
+    /** AC-65: the kind the shelf is narrowed to, or `null` for *All*. */
+    val kind: Kind?,
+    /** AC-65: the inline search's text, matched against the title and every `Titles` language. */
+    val query: String,
+    /** AC-65: the shelf's order — *Last updated* by `Item.updatedAt`, *Title*, or *Progress*. */
+    val sort: SortOrder,
+    /** AC-66: the clean-cover poster grid or the tonal list tiles, persisted in DataStore. */
+    val viewMode: CollectionViewMode,
+    /**
+     * AC-65: how many items each pill tab holds under the current [kind], so a count is never a
+     * promise the tab does not keep once tapped.
+     */
+    val counts: Map<CollectionTab, Int>,
+    /** AC-65: the visible entries — the tab's, the kind's, the query's, in [sort] order. */
+    val entries: List<Entry>,
+    /** AC-38: a pull-to-refresh is running; the shelf updates when the merge lands. */
+    val refreshing: Boolean,
+    val eventSink: (Event) -> Unit,
+  ) : CircuitUiState {
+    /** The library holds nothing at all, so the empty state can offer the way to start one. */
+    val emptyLibrary: Boolean
+      get() = counts[CollectionTab.ALL] == 0
   }
-}
 
-/** The Collection tab's Ui while it hosts the existing library screen. */
-@CircuitInject(CollectionScreen::class, AppScope::class)
-@Inject
-class CollectionUi : Ui<CollectionScreen.State> {
-  @Composable
-  override fun Content(state: CollectionScreen.State, modifier: Modifier) {
-    HomeUi().Content(state.home, modifier)
+  /** AC-65: one entry on the shelf, drawn as a poster card or a list tile. */
+  data class Entry(
+    val id: String,
+    /** AC-9: the title the app owns. */
+    val title: String,
+    /** AC-29: the cover a link confirmed, or `null` and the entry draws its placeholder. */
+    val coverUrl: String?,
+    val kind: Kind,
+    val status: Status,
+    /** AC-9: `n / total` when the total is known, else `n`. */
+    val progress: Int,
+    val progressLabel: String,
+  )
+
+  sealed interface Event : CircuitUiEvent {
+    /** AC-65: a status pill tab was tapped. */
+    data class SelectTab(val tab: CollectionTab) : Event
+
+    /** AC-65: a kind chip was tapped; `null` is *All*. */
+    data class SelectKind(val kind: Kind?) : Event
+
+    /** AC-65: the inline search's text changed. */
+    data class Query(val text: String) : Event
+
+    /** AC-65: a sort order was picked from the menu. */
+    data class SelectSort(val sort: SortOrder) : Event
+
+    /** AC-66: a side of the Grid/List toggle was tapped; the choice is stored. */
+    data class SelectView(val mode: CollectionViewMode) : Event
+
+    /** AC-57 and AC-63: an entry opens the item's own screen. */
+    data class OpenItem(val itemId: String) : Event
+
+    /** US-4: an entry's status changed inline, from the card's or tile's menu. */
+    data class SetStatus(val itemId: String, val status: Status) : Event
+
+    /** AC-38: pull-to-refresh asks for a one-shot pull. */
+    data object Refresh : Event
   }
 }
