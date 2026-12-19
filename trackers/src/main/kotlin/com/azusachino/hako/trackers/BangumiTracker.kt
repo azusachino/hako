@@ -138,10 +138,11 @@ class BangumiTracker(
   /**
    * `searchSubjects` with a tag filter (design.md §5.1, §14 slice 2): the OpenAPI document's 条目搜索
    * body — required `keyword`, `sort` one of match/heat/rank/score, `filter.tag` an AND'd string
-   * array, `filter.type` a `SubjectType` array, `nsfw: false` leaving NSFW excluded
-   * (<https://bangumi.github.io/api/>) — asked for anime subjects ranked by wiki rank, the filter
-   * Kazumi's popular page sends for one of its 15 `defaultAnimeTags`
-   * (`vendor/kazumi/lib/request/apis/bangumi_api.dart:100-167`). Paged with `limit`/`offset`, and
+   * array, `filter.type` a `SubjectType` array, `filter.rank` an AND'd list of comparisons, `nsfw:
+   * false` leaving NSFW excluded (<https://bangumi.github.io/api/>) — asked for anime subjects
+   * ranked by wiki rank with the unranked excluded: `rank: [">0"]`, because `sort: rank` alone
+   * leads with the rank-0 subjects, the comparison Kazumi pairs with the same sort
+   * (`vendor/kazumi/lib/request/apis/bangumi_api.dart:155-162`). Paged with `limit`/`offset`, and
    * unauthenticated — the endpoint is `OptionalHTTPBearer`, so a blank token sends no header at
    * all, exactly as a signed-out public search reads it (AC-59). The answer is the same
    * `Page<Subject>` search maps, so a tagged card carries both names, the widest cover and the
@@ -160,6 +161,9 @@ class BangumiTracker(
           buildJsonObject {
             put("type", buildJsonArray { add(JsonPrimitive(SUBJECT_ANIME)) })
             put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
+            // An unranked subject reads as rank 0, and sort:rank would lead with it; this
+            // comparison keeps the grid on ranked subjects only.
+            put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
             put("nsfw", false)
           },
         )
@@ -569,6 +573,9 @@ class BangumiTracker(
 
     /** `limit` on `searchSubjects`; the endpoint documents one but no maximum. */
     private const val SEARCH_LIMIT = 20
+
+    /** The rank comparison a tag browse sends, excluding the unranked (rank 0) subjects. */
+    private const val RANKED_ONLY = ">0"
 
     /** `default_query_limit`'s maximum, so a collection page is as large as it can be. */
     private const val COLLECTION_PAGE = 50

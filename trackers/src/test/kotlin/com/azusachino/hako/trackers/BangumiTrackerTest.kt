@@ -1033,13 +1033,13 @@ class BangumiTrackerTest {
   }
 
   /**
-   * design.md §5.1, §14 slice 2: a tag browse is `searchSubjects` with a tag filter, asked on the
-   * v0 host unauthenticated (`OptionalHTTPBearer`, so no `Authorization` header), POSTed with the
-   * exact body the OpenAPI document describes and Kazumi's popular page sends — empty keyword,
-   * `rank` order, anime subjects, one tag, NSFW excluded — and paged by `limit`/`offset`. The
-   * answer is the `Page<Subject>` search maps, so a tagged card maps like a search result: both
-   * names, the widest cover, and an anime's episode count, which the p1 trending subject carries
-   * none of.
+   * design.md §5.1, §14 slice 2: a tag browse is `searchSubjects` with a tag filter and a rank
+   * floor, asked on the v0 host unauthenticated (`OptionalHTTPBearer`, so no `Authorization`
+   * header), POSTed with the exact body the OpenAPI document describes and Kazumi's popular page
+   * pairs with the same sort — empty keyword, `rank` order, anime subjects, one tag, the unranked
+   * excluded, NSFW off — and paged by `limit`/`offset`. The answer is the `Page<Subject>` search
+   * maps, so a tagged card maps like a search result: both names, the widest cover, and an anime's
+   * episode count, which the p1 trending subject carries none of.
    */
   @Test
   fun taggedAsksTheSearchEndpointUnauthenticatedAndMapsLikeSearch() {
@@ -1072,7 +1072,7 @@ class BangumiTrackerTest {
     assertTrue(request.isJson)
     assertEquals(
       json(
-        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "tag": ["日常"], "nsfw": false}}""",
+        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "tag": ["日常"], "rank": [">0"], "nsfw": false}}""",
       ),
       json(request.body),
     )
