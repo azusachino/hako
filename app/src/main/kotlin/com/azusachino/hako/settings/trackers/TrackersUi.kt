@@ -9,20 +9,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,12 +33,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.accounts.label
-import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.shell.HakoScreenScaffold
+import com.azusachino.hako.ui.components.TrackerLogo
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -47,13 +48,16 @@ import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.launch
 
 /**
- * AC-49: the three trackers as rows, each with a round avatar carrying its initial in that
- * tracker's own color, the tracker's name, and the account name or *Sign in*. A row's sheet holds
- * either the account name and Sign out — with AC-51's *Import collection* on either tracker whose
- * collection the import can read — or, for Hardcover, the token it signs in with (AC-40).
+ * AC-49: the three trackers as Mihon's tracker rows — the `48dp` brand logo in a rounded square,
+ * the tracker's name in `titleLarge` Medium with the account name or *Sign in* under it, and a
+ * green check on the trailing side once signed in. Tapping a signed-out row starts that sign-in;
+ * tapping a signed-in row opens its sheet, which holds the account, Sign out — with AC-51's *Import
+ * collection* on either tracker whose collection the import can read — or, for Hardcover, the token
+ * it signs in with (AC-40).
  *
- * AC-72: each row's trailing side carries the plugin's `Enable` and *Pin in Global Search*
- * switches, so a disabled plugin keeps its sign-in row while its pull, drain and search pause.
+ * AC-72: the plugin's `Enable` and *Pin in Global Search* switches moved off the rows into the
+ * signed-in sheet, so a disabled plugin keeps its sign-in row while its pull, drain and search
+ * pause, and a row's one tap is sign-in or sign-out — the keys and presenter are untouched.
  *
  * AC-50: the first-sign-in offer is a dialog over the list, so answering it is the only way past
  * it.
@@ -79,7 +83,6 @@ class TrackersUi : Ui<TrackersScreen.State> {
             if (index > 0) HorizontalDivider()
             TrackerRowItem(
               row = row,
-              onToggle = state.eventSink,
               onClick = {
                 state.eventSink(TrackersScreen.Event.Tap(row.tracker))
                 // AC-3: a signed-out browser row opens the tracker's authorize page; the row's
@@ -106,7 +109,7 @@ class TrackersUi : Ui<TrackersScreen.State> {
           onDismissRequest = { state.eventSink(TrackersScreen.Event.DismissSheet) },
         ) {
           when (sheet) {
-            is TrackersScreen.Sheet.Account -> AccountSheet(sheet, state.eventSink)
+            is TrackersScreen.Sheet.Account -> AccountSheet(sheet, state.rows, state.eventSink)
             is TrackersScreen.Sheet.Token -> TokenSheet(sheet, state)
           }
         }
@@ -135,32 +138,48 @@ class TrackersUi : Ui<TrackersScreen.State> {
 }
 
 /**
- * AC-49: the avatar, the tracker's name and the account name or *Sign in*; AC-72: the plugin's
- * `Enable` and *Pin in Global Search* toggles on the trailing side, kept off the row's tap so a
- * signed-out browser row's sign-in and a toggle never share one gesture.
+ * AC-49 in Mihon's tracker-row shape: the `48dp` logo, the tracker's name in `titleLarge` Medium,
+ * the account name under it in `bodyMedium` only once signed in (Mihon's TrackingPreferenceWidget
+ * renders the line inside `if (isLoggedIn && displayName.isNotBlank())`), and the green `#4CAF50`
+ * check on the trailing side once signed in. The whole row taps, so a signed-out row starts that
+ * sign-in and a signed-in row opens its sheet.
  */
 @Composable
-private fun TrackerRowItem(
-  row: TrackersScreen.Row,
-  onToggle: (TrackersScreen.Event) -> Unit,
-  onClick: () -> Unit,
-) {
-  ListItem(
-    headlineContent = { Text(row.tracker.label()) },
-    supportingContent = { Text(row.supporting) },
-    leadingContent = { TrackerAvatar(tracker = row.tracker, initial = row.initial) },
-    trailingContent = {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.width(132.dp)) {
-        PluginToggle("Enabled", row.enabled) {
-          onToggle(TrackersScreen.Event.SetEnabled(row.tracker, !row.enabled))
-        }
-        PluginToggle("Pin in Global Search", row.pinned) {
-          onToggle(TrackersScreen.Event.SetPinned(row.tracker, !row.pinned))
-        }
+private fun TrackerRowItem(row: TrackersScreen.Row, onClick: () -> Unit) {
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clickable(onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    TrackerLogo(tracker = row.tracker)
+    Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
+      Text(
+        text = row.tracker.label(),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (row.signedIn) {
+        Text(
+          text = row.supporting,
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
-    },
-    modifier = Modifier.clickable(onClick = onClick),
-  )
+    }
+    if (row.signedIn) {
+      Icon(
+        imageVector = Icons.Filled.Check,
+        contentDescription = "Signed in",
+        tint = Color(0xFF4CAF50),
+        modifier = Modifier.padding(4.dp).size(32.dp),
+      )
+    }
+  }
 }
 
 /** AC-72: one labeled switch; the label and the switch send the same change. */
@@ -172,33 +191,38 @@ private fun PluginToggle(label: String, checked: Boolean, onChange: () -> Unit) 
   }
 }
 
-/** AC-49: the initial in the tracker's own color, so a row is recognizable without a logo. */
-@Composable
-private fun TrackerAvatar(tracker: TrackerId, initial: Char) {
-  Surface(
-    shape = CircleShape,
-    color = tracker.avatarColor(),
-    contentColor = Color.White,
-    modifier = Modifier.size(40.dp),
-  ) {
-    Box(contentAlignment = Alignment.Center) {
-      Text(text = initial.toString(), style = MaterialTheme.typography.titleMedium)
-    }
-  }
-}
-
-/** AC-49: a signed-in row's sheet: the account it is signed in as, and the way out. */
+/**
+ * AC-49: a signed-in row's sheet: the logo, the account it is signed in as, and the way out. AC-72:
+ * the `Enable` and *Pin in Global Search* switches read their row from the live state, so a move
+ * lands on the list behind the sheet at once and writes the same store key as before.
+ */
 @Composable
 private fun AccountSheet(
   sheet: TrackersScreen.Sheet.Account,
+  rows: List<TrackersScreen.Row>,
   eventSink: (TrackersScreen.Event) -> Unit,
 ) {
+  val row = rows.first { it.tracker == sheet.tracker }
   Column(
     modifier = Modifier.fillMaxWidth().padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Text(text = sheet.tracker.label(), style = MaterialTheme.typography.titleLarge)
-    Text(text = sheet.name, style = MaterialTheme.typography.bodyLarge)
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      TrackerLogo(tracker = sheet.tracker)
+      Column {
+        Text(text = sheet.tracker.label(), style = MaterialTheme.typography.titleLarge)
+        Text(text = sheet.name, style = MaterialTheme.typography.bodyLarge)
+      }
+    }
+    PluginToggle("Enabled", row.enabled) {
+      eventSink(TrackersScreen.Event.SetEnabled(sheet.tracker, !row.enabled))
+    }
+    PluginToggle("Pin in Global Search", row.pinned) {
+      eventSink(TrackersScreen.Event.SetPinned(sheet.tracker, !row.pinned))
+    }
     // AC-51: the import runs from here, on the tracker whose collection it reads.
     if (sheet.canImport) {
       Button(
@@ -265,14 +289,6 @@ private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.
     }
   }
 }
-
-/** AC-49: one color per tracker, so two rows' avatars are told apart at a glance. */
-private fun TrackerId.avatarColor(): Color =
-  when (this) {
-    TrackerId.BANGUMI -> Color(0xFFF48FB1)
-    TrackerId.ANILIST -> Color(0xFF02A9FF)
-    TrackerId.HARDCOVER -> Color(0xFF7B5E3B)
-  }
 
 private fun TrackersScreen.Message.text(): String =
   when (this) {

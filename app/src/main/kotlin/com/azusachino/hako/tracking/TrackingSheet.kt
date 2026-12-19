@@ -6,12 +6,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.add.AddScreen
@@ -46,6 +50,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.ui.components.TrackerLogo
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 
@@ -140,10 +145,12 @@ private fun Status.label(): String =
 
 /**
  * The sheet itself: a scrim over the Detail page and, at the bottom, the `28dp` modal surface the
- * visual tokens name — drag handle first, then one row per plugin. A bound row draws the 2-cell bar
- * in a `surfaceContainerHighest` pill, its sync state with `Retry` beside it when a write is
- * waiting or failed, and the overflow answers (Re-match, Episode offset on anime, Unlink); an
- * unbound row offers `+ Add tracking`, which opens the inline search. Tapping the scrim dismisses.
+ * visual tokens name — drag handle first, then one Mihon-style card per plugin. A bound card draws
+ * Mihon's `TrackInfoItem` shape: the `48dp` logo on the left, the tracked title beside it, then the
+ * detail cells `[Status | Progress / Total]` in a `surfaceContainerHighest` box, the inline sync
+ * state with `Retry` beside it when a write is waiting or failed (AC-37), and the overflow answers
+ * (Re-match, Episode offset on anime, Unlink). An unbound card is Mihon's `TrackInfoItemEmpty`: the
+ * logo and `+ Add tracking`, which opens the inline search. Tapping the scrim dismisses.
  */
 @Composable
 fun TrackingSheet(
@@ -202,72 +209,74 @@ fun TrackingSheet(
   state.picking?.let { picking -> PickingDialog(picking, state.eventSink) }
 }
 
-/** One plugin's row: the bar, the sync state, and the answers it offers. */
+/**
+ * One plugin's Mihon-style card: the logo and title row, and under it the detail cells, the sync
+ * state and the answers it offers.
+ */
 @Composable
 private fun TrackingRow(state: TrackingSheet.State, row: TrackingSheet.Row) {
   var menuOpen by remember { mutableStateOf(false) }
   var offsetOpen by remember { mutableStateOf(false) }
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Column(Modifier.weight(1f)) {
-        Text(
-          row.displayName,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-        )
-        row.remoteTitle?.let {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      TrackerLogo(tracker = row.tracker)
+      if (row.bound) {
+        Box(
+          modifier = Modifier.height(48.dp).weight(1f).padding(start = 16.dp),
+          contentAlignment = Alignment.CenterStart,
+        ) {
           Text(
-            it,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            row.remoteTitle ?: row.displayName,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-      }
-      if (row.bound) {
-        IconButton(onClick = { menuOpen = true }) {
-          Icon(Icons.Filled.MoreVert, contentDescription = "${row.displayName} options")
-        }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-          DropdownMenuItem(
-            text = { Text("Re-match") },
-            onClick = {
-              menuOpen = false
-              state.eventSink(TrackingSheet.Event.OpenSearch(row.tracker))
-            },
-          )
-          if (state.kind == Kind.ANIME) {
+        VerticalDivider()
+        Box(modifier = Modifier.wrapContentSize(Alignment.TopStart)) {
+          IconButton(onClick = { menuOpen = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "${row.displayName} options")
+          }
+          DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             DropdownMenuItem(
-              text = { Text("Episode offset") },
+              text = { Text("Re-match") },
               onClick = {
                 menuOpen = false
-                offsetOpen = true
+                state.eventSink(TrackingSheet.Event.OpenSearch(row.tracker))
+              },
+            )
+            if (state.kind == Kind.ANIME) {
+              DropdownMenuItem(
+                text = { Text("Episode offset") },
+                onClick = {
+                  menuOpen = false
+                  offsetOpen = true
+                },
+              )
+            }
+            DropdownMenuItem(
+              text = { Text("Unlink") },
+              onClick = {
+                menuOpen = false
+                state.eventSink(TrackingSheet.Event.Unlink(row.tracker))
               },
             )
           }
-          DropdownMenuItem(
-            text = { Text("Unlink") },
-            onClick = {
-              menuOpen = false
-              state.eventSink(TrackingSheet.Event.Unlink(row.tracker))
-            },
-          )
         }
       } else {
         TextButton(
           onClick = { state.eventSink(TrackingSheet.Event.OpenSearch(row.tracker)) },
+          modifier = Modifier.padding(start = 16.dp).weight(1f),
         ) {
           Text("+ Add tracking")
         }
       }
     }
-    StatsBar(row)
-    SyncLine(state, row)
+    if (row.bound) {
+      StatsBar(row)
+      SyncLine(state, row)
+    }
   }
   if (offsetOpen) {
     OffsetDialog(
@@ -282,33 +291,43 @@ private fun TrackingRow(state: TrackingSheet.State, row: TrackingSheet.Row) {
 }
 
 /**
- * AC-64's 2-cell bar: `[Status | Progress / Total]` in one `surfaceContainerHighest` pill, the
- * score cell omitted (scores are out of scope). Nothing read yet reads as dashes, so the bar is
- * never blank.
+ * AC-64's detail cells as Mihon's `TrackInfoItem` draws them: `[Status | Progress / Total]` in one
+ * `surfaceContainerHighest` box, a divider between the two centered cells — the score and date
+ * cells Mihon adds are out of hako's scope, so they are omitted. Nothing read yet reads as dashes,
+ * so the bar is never blank.
  */
 @Composable
 private fun StatsBar(row: TrackingSheet.Row) {
   Surface(
     shape = RoundedCornerShape(12.dp),
     color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    modifier = Modifier.fillMaxWidth().testTag("tracking.bar"),
+    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("tracking.bar"),
   ) {
-    Row(Modifier.padding(vertical = 8.dp)) {
-      Text(
-        row.status?.label() ?: "—",
-        style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.weight(1f).padding(start = 12.dp),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Row(Modifier.height(IntrinsicSize.Min)) {
+      TrackDetailsCell(
+        text = row.status?.label() ?: "—",
+        modifier = Modifier.weight(1f),
       )
-      Text(
-        row.progressLabel(),
-        style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.weight(1f).padding(end = 12.dp),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+      VerticalDivider()
+      TrackDetailsCell(
+        text = row.progressLabel(),
+        modifier = Modifier.weight(1f),
       )
     }
+  }
+}
+
+/** Mihon's `TrackDetailsItem`: one centered cell of the card's detail box. */
+@Composable
+private fun TrackDetailsCell(text: String, modifier: Modifier = Modifier) {
+  Box(modifier = modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.bodyMedium,
+      textAlign = TextAlign.Center,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
