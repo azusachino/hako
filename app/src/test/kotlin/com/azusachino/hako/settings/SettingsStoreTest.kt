@@ -52,7 +52,7 @@ class SettingsStoreTest {
   fun anEmptyFileReadsAsEveryDefault() = withStore { store ->
     val settings = store.settings.first()
 
-    assertEquals("hako", settings.themePreset)
+    assertEquals("green", settings.themePreset)
     assertEquals(ThemeMode.SYSTEM, settings.themeMode)
     assertEquals(false, settings.pureBlack)
     assertEquals(GridSize.COMFORTABLE, settings.gridSize)
@@ -143,7 +143,7 @@ class SettingsStoreTest {
     assertTrue(settings.wifiOnly)
     assertTrue(settings.pureBlack)
     assertEquals(SyncInterval.SIX_HOURS, settings.syncInterval)
-    assertEquals("hako", settings.themePreset)
+    assertEquals("green", settings.themePreset)
   }
 
   /** AC-50 and AC-55: the offered trackers and a picked folder round-trip, and `null` clears it. */

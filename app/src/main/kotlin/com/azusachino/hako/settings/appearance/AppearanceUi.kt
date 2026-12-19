@@ -40,9 +40,9 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-44 and AC-45: the preset cards in a grid, Dynamic (wallpaper) below them where the device
- * offers it, then the mode and the Pure black toggle. Every control sends one event; nothing is
- * held here, because the presenter reads the stored value back.
+ * AC-44 and AC-45: the seed-color swatches in a grid, Dynamic (wallpaper) below them where the
+ * device offers it, then the mode and the Pure black toggle. Every control sends one event; nothing
+ * is held here, because the presenter reads the stored value back.
  */
 @CircuitInject(AppearanceScreen::class, AppScope::class)
 @Inject
@@ -61,7 +61,7 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("Theme preset") }
+        item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("Theme color") }
         items(state.presets, key = { it.id }) { preset ->
           PresetCard(
             preset = preset,
@@ -126,8 +126,8 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
 }
 
 /**
- * AC-44: one preset's card. The block shows the preset's light primary over its dark one, so both
- * variants are visible on the card; the check is drawn on the chosen preset's card.
+ * AC-44: one swatch's card. The block shows the swatch's light primary over its dark one, so both
+ * variants are visible on the card; the check is drawn on the chosen swatch's card.
  */
 @Composable
 private fun PresetCard(

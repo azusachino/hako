@@ -9,6 +9,12 @@ compose-bom = "2026.09.00"
 circuit = "0.40.0"
 metro = "1.6.1"
 ktor = "3.6.2"
+# MaterialKolor generates the schemes Kazumi's `colorSchemeSeed` generates: Material Color
+# Utilities' tonal-spot variant, which the hand-rolled palette in `ui/theme` drifted from (the
+# lead's fix round on 8237491 authorized this dependency for exactly that). Latest stable on
+# Maven Central (2026-12-19,
+# https://repo1.maven.org/maven2/com/materialkolor/material-kolor/).
+materialkolor = "5.0.1"
 # Coil 3.7.0, the latest stable on Maven Central (2026-12-08,
 # https://repo1.maven.org/maven2/io/coil-kt/coil3/coil-compose/maven-metadata.xml), needs
 # minCompileMinorSdk=1, i.e. compileSdk 37.1; the newest platform installed here is 37.0, and
@@ -60,6 +66,7 @@ ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
+materialkolor = { module = "com.materialkolor:material-kolor", version.ref = "materialkolor" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
