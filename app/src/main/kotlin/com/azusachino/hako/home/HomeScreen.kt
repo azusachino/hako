@@ -73,8 +73,8 @@ data object HomeScreen : Screen {
     data class OpenItem(val itemId: String) : Event
 
     /**
-     * US-1 and AC-57: the empty desk's *Search to Add* switches to the Explore tab, whose root is
-     * Global Search.
+     * US-1 and AC-57: the empty desk's *Search to Add* switches to the Explore tab and opens Global
+     * Search on it — the same push the tab's top-bar search glyph makes (design.md §5.1).
      */
     data object OpenSearch : Event
 

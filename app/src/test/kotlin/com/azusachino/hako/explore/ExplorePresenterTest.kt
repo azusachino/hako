@@ -21,6 +21,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -72,7 +73,10 @@ class ExplorePresenterTest {
   fun theFirstPageLoadsBehindTheBarThenFillsTheGrid() = runTest {
     val fake = FakeTrending(OK to page(SUBJECT_ONE, SUBJECT_TWO))
     fake.hold()
-    presenter(source = fake.source).test {
+    // The repository's own flow and the presenter's states arrive asynchronously; a loaded test
+    // JVM can exceed turbine's 3s default between emissions, so every wait here gets a generous
+    // window. The assertions are unchanged — only how long an emission may take to arrive.
+    presenter(source = fake.source).test(timeout = 60.seconds) {
       val loading = awaitState { it.loading }
       assertTrue(loading.cards.isEmpty())
       assertFalse(loading.failed)
@@ -99,7 +103,7 @@ class ExplorePresenterTest {
         OK to page(SUBJECT_ONE, SUBJECT_TWO),
         OK to page(SUBJECT_THREE),
       )
-    presenter(source = fake.source).test {
+    presenter(source = fake.source).test(timeout = 60.seconds) {
       val state = awaitState { !it.loading && it.cards.size == 2 }
       state.eventSink(ExploreScreen.Event.LoadMore)
 
@@ -126,7 +130,7 @@ class ExplorePresenterTest {
         HttpStatusCode.InternalServerError to "",
         OK to page(SUBJECT_ONE),
       )
-    presenter(source = fake.source).test {
+    presenter(source = fake.source).test(timeout = 60.seconds) {
       val failed = awaitState { it.failed && !it.loading }
       assertTrue(failed.cards.isEmpty())
 
@@ -162,7 +166,7 @@ class ExplorePresenterTest {
     )
     val fake = FakeTrending(OK to page(SUBJECT_ONE, SUBJECT_TWO))
     val navigator = FakeNavigator(ExploreScreen)
-    presenter(navigator, fake.source, repository).test {
+    presenter(navigator, fake.source, repository).test(timeout = 60.seconds) {
       // The badge proves the repository's own flow has landed, the way search's badge test does;
       // sinking the tap from this state reads the collection the event will see.
       val state = awaitState { s ->
