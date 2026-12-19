@@ -110,6 +110,32 @@ class HomePresenterTest {
   }
 
   /**
+   * AC-9's fallback: an item whose names never arrived still shows the stored title, never
+   * (untitled).
+   */
+  @Test
+  fun theDeskShowsTheStoredTitleWhenTheItemCarriesNoNames() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = "s1",
+      // The add learned no names, so `setItemDisplayData` wrote a NULL titles column and the
+      // item holds only its stored title.
+      title = "中文标题",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = emptyList(),
+      now = NOW,
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.cards.size == 1 }
+      assertEquals("中文标题", state.cards.single().title)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * The owner's title preference: a desk card reads `titles` native-first, the stored title falling
    * back.
    */
