@@ -173,6 +173,7 @@ private fun PosterCard(row: SearchScreen.Row, onOpen: () -> Unit) {
         text = row.originalTitle ?: row.title,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Medium,
+        minLines = 2,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
