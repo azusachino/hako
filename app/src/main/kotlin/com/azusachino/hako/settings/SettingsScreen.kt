@@ -1,5 +1,7 @@
 package com.azusachino.hako.settings
 
+import androidx.annotation.DrawableRes
+import com.azusachino.hako.R
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
@@ -30,17 +32,34 @@ data object SettingsScreen : Screen {
 }
 
 /**
- * AC-46: the six sections, with the title each screen carries and the one line the index shows.
- * They are the spec's sections in the owner's order — Appearance, Collection, Sync, Trackers,
- * Backup and About — and the enum is serialized into the screen, so a restored stack names a
- * section. AC-73: the Library section is renamed Collection.
+ * AC-46: the six sections, with the title each screen carries, the one line the index shows and the
+ * Material glyph its row leads with. They are the spec's sections in the owner's order —
+ * Appearance, Collection, Sync, Trackers, Backup and About — and the enum is serialized into the
+ * screen, so a restored stack names a section. AC-73: the Library section is renamed Collection.
+ * [icon] is the app's own vector drawable; it is decorative, since the row's title says what it is.
  */
 @Serializable
-enum class SettingsSection(val title: String, val summary: String) {
-  APPEARANCE("Appearance", "Theme preset, light or dark, and Pure black"),
-  COLLECTION("Collection", "Grid size, view, opening tab, sort order and progress badges"),
-  SYNC("Sync", "How often hako pulls, and on which network"),
-  TRACKERS("Trackers", "Sign in, sign out and import a collection"),
-  BACKUP("Backup", "Create a backup file, restore one, and automatic backups"),
-  ABOUT("About", "Version, license and the source repository"),
+enum class SettingsSection(
+  val title: String,
+  val summary: String,
+  @field:DrawableRes val icon: Int,
+) {
+  APPEARANCE(
+    "Appearance",
+    "Theme preset, light or dark, and Pure black",
+    R.drawable.ic_nav_palette,
+  ),
+  COLLECTION(
+    "Collection",
+    "Grid size, view, opening tab, sort order and progress badges",
+    R.drawable.ic_nav_grid_view,
+  ),
+  SYNC("Sync", "How often hako pulls, and on which network", R.drawable.ic_nav_sync),
+  TRACKERS("Trackers", "Sign in, sign out and import a collection", R.drawable.ic_nav_link),
+  BACKUP(
+    "Backup",
+    "Create a backup file, restore one, and automatic backups",
+    R.drawable.ic_nav_cloud_upload,
+  ),
+  ABOUT("About", "Version, license and the source repository", R.drawable.ic_nav_info),
 }

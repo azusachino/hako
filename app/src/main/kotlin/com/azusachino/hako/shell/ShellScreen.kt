@@ -20,9 +20,7 @@ import kotlinx.serialization.Serializable
  * stack: Home is the active desk, Collection the full shelf, Explore hosts Global Search until a
  * later slice adds the popular and calendar sections, Stats the activity read, and Settings the
  * index of its six sections — a section's own screen is pushed above it on the Settings tab's
- * stack, with its back arrow and title. [icon] is the app's own vector drawable; Explore and
- * Settings still carry the glyphs the top bar used for them until their compass and gear drawables
- * land.
+ * stack, with its back arrow and title. [icon] is the app's own vector drawable, a Material glyph.
  */
 enum class Destination(
   val screen: Screen,
@@ -31,9 +29,9 @@ enum class Destination(
 ) {
   HOME(HomeScreen, "Home", R.drawable.ic_nav_home),
   COLLECTION(CollectionScreen, "Collection", R.drawable.ic_nav_library),
-  EXPLORE(SearchScreen, "Explore", R.drawable.ic_nav_search),
+  EXPLORE(SearchScreen, "Explore", R.drawable.ic_nav_explore),
   STATS(StatsScreen, "Stats", R.drawable.ic_nav_stats),
-  SETTINGS(SettingsScreen, "Settings", R.drawable.ic_nav_me);
+  SETTINGS(SettingsScreen, "Settings", R.drawable.ic_nav_settings);
 
   companion object {
     /** The destination a root screen belongs to, or `null` for a screen pushed above one. */
