@@ -2,23 +2,25 @@ package com.azusachino.hako.ui.theme
 
 import android.os.Build
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import com.azusachino.hako.settings.DEFAULT_THEME_PRESET
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.ThemeMode
+import com.materialkolor.hct.Hct
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The strength the scheme's neutral palette keeps, the same one the swatches derive with. */
-private const val NEUTRAL_CHROMA = 4.0
-
 /**
  * AC-44 and AC-45: the swatch layer. A handful of seed-color swatches, Kazumi's picker's colors,
  * green — its own default seed, `#4CAF50` — first and chosen on a fresh install; each one seed
- * through the tonal palettes to a light and a dark scheme. The mode picks the variant, Pure black
- * empties the dark surfaces, and Dynamic is offered from Android 12 only.
+ * through Material Color Utilities' tonal-spot variant (the derivation Kazumi's `colorSchemeSeed`
+ * runs) to a light and a dark scheme. The mode picks the variant, Pure black empties the dark
+ * surfaces, and Dynamic is offered from Android 12 only.
  */
 class ThemePresetsTest {
   /** AC-44: green leads the picker, and a handful of other swatches follow it. */
@@ -40,6 +42,34 @@ class ThemePresetsTest {
     assertEquals(ThemePresets.green, ThemePresets.byId(DEFAULT_THEME_PRESET))
     assertEquals(ThemePresets.green, ThemePresets.default)
     assertEquals(Color(0xFF4CAF50), ThemePresets.green.seed)
+  }
+
+  /**
+   * AC-44: the tonal-spot spread, the finding this asserts: green's secondary stays on the seed's
+   * hue at its own chroma, and the tertiary palette sits on the hue 60° on, so the UI is not one
+   * color read three times. Asserted in HCT, the color space the variant itself works in.
+   */
+  @Test
+  fun theGreenSchemesSpreadSecondaryAndTertiaryOffThePrimaryHue() {
+    ThemePresets.green.let { green ->
+      listOf(green.light, green.dark).forEach { scheme ->
+        val primaryHue = Hct.fromInt(scheme.primary.toArgb()).hue
+        val secondaryHue = Hct.fromInt(scheme.secondary.toArgb()).hue
+        val tertiaryHue = Hct.fromInt(scheme.tertiary.toArgb()).hue
+
+        assertNotEquals(scheme.primary, scheme.secondary)
+        assertNotEquals(scheme.primary, scheme.tertiary)
+        assertNotEquals(scheme.secondary, scheme.tertiary)
+        assertTrue(
+          "secondary stays on the seed's hue ($secondaryHue° vs $primaryHue°)",
+          abs(angularDistance(secondaryHue, primaryHue)) <= HUE_TOLERANCE_DEGREES,
+        )
+        assertTrue(
+          "tertiary sits 60° on ($tertiaryHue° vs ${primaryHue + 60}°)",
+          abs(angularDistance(tertiaryHue, primaryHue + 60.0)) <= HUE_TOLERANCE_DEGREES,
+        )
+      }
+    }
   }
 
   /**
@@ -83,13 +113,16 @@ class ThemePresetsTest {
       assertEquals(preset.id, Color.Black, scheme.surface)
       assertEquals(preset.id, Color.Black, scheme.surfaceDim)
       assertEquals(preset.id, Color.Black, scheme.surfaceContainerLowest)
-      // The tonal cards' container is the swatch's neutral at tone 10, never black.
+      // The tonal cards' container is untouched — the dark scheme's own neutral tone, above black.
       assertEquals(
         preset.id,
-        TonalPalette.of(preset.seed).muted(NEUTRAL_CHROMA).tone(10),
+        preset.dark.surfaceContainerLow,
         scheme.surfaceContainerLow,
       )
-      assertNotEquals(preset.id, Color.Black, scheme.surfaceContainerLow)
+      assertTrue(
+        "${preset.id}'s surfaceContainerLow is above #000000",
+        scheme.surfaceContainerLow.luminance() > 0f,
+      )
       assertNotEquals(preset.id, Color.Black, scheme.onSurface)
       assertNotEquals(preset.id, Color.Black, scheme.surfaceContainerHigh)
     }
@@ -162,4 +195,13 @@ class ThemePresetsTest {
     assertFalse(Settings().appearance().dynamic)
     assertFalse(Settings().appearance().pureBlack)
   }
+}
+
+/** Hue rounding through the ARGB round-trip; the variant itself works in whole-degree hues. */
+private const val HUE_TOLERANCE_DEGREES = 2.0
+
+/** The shortest distance between two hues, in degrees of the circle. */
+private fun angularDistance(a: Double, b: Double): Double {
+  val raw = abs(a - b) % 360.0
+  return if (raw > 180.0) 360.0 - raw else raw
 }
