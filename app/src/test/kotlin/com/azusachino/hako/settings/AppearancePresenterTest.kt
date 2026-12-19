@@ -30,7 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * AC-44 and AC-45 from the screen's side: the picker lists every preset and starts on hako's, each
+ * AC-44 and AC-45 from the screen's side: the picker lists every swatch and starts on green, each
  * tap writes only its own key, the mode and Pure black reach the color scheme, and a choice read
  * back from the file is what a cold start draws.
  */
@@ -41,9 +41,9 @@ class AppearancePresenterTest {
   private fun presenter(store: SettingsStore = FakeSettingsStore()): AppearancePresenter =
     AppearancePresenter(navigator = FakeNavigator(AppearanceScreen), settingsStore = store)
 
-  /** AC-44: the picker offers the presets in order, hako's first, in light and in dark. */
+  /** AC-44: the picker offers the swatches in order, green's first, in light and in dark. */
   @Test
-  fun thePickerOffersEveryPresetAndStartsOnHakos() = runBlocking {
+  fun thePickerOffersEverySwatchAndStartsOnGreen() = runBlocking {
     presenter().test {
       val state = awaitItem()
 
@@ -51,7 +51,7 @@ class AppearancePresenterTest {
       assertEquals(ThemePresets.all.map { it.name }, state.presets.map { it.name })
       assertEquals(ThemePresets.all.size, state.presets.map { it.light }.toSet().size)
       assertEquals(ThemePresets.all.size, state.presets.map { it.dark }.toSet().size)
-      assertEquals(ThemePresets.hako.id, state.chosenPresetId)
+      assertEquals(ThemePresets.green.id, state.chosenPresetId)
       assertFalse(state.dynamic)
       // minSdk is 33, so the wallpaper palette is always there to offer.
       assertTrue(state.dynamicAvailable)
@@ -68,24 +68,25 @@ class AppearancePresenterTest {
   fun choosingAPresetClearsDynamicAndChoosingDynamicKeepsThePreset() = runBlocking {
     val store = FakeSettingsStore(Settings(dynamicColor = true))
     presenter(store).test {
-      awaitState { it.dynamic }.eventSink(AppearanceScreen.Event.ChoosePreset(ThemePresets.plum.id))
+      awaitState { it.dynamic }
+        .eventSink(AppearanceScreen.Event.ChoosePreset(ThemePresets.violet.id))
 
       val chosen = awaitState { !it.dynamic }
 
-      assertEquals(ThemePresets.plum.id, chosen.chosenPresetId)
+      assertEquals(ThemePresets.violet.id, chosen.chosenPresetId)
       cancelAndIgnoreRemainingEvents()
     }
 
-    assertEquals(ThemePresets.plum.id, store.settings.first().themePreset)
+    assertEquals(ThemePresets.violet.id, store.settings.first().themePreset)
     assertFalse(store.settings.first().dynamicColor)
 
     presenter(store).test {
-      awaitState { it.chosenPresetId == ThemePresets.plum.id }
+      awaitState { it.chosenPresetId == ThemePresets.violet.id }
         .eventSink(AppearanceScreen.Event.ChooseDynamic)
 
-      // AC-44: the preset is remembered under Dynamic, so turning it off comes back to that card.
+      // AC-44: the swatch is remembered under Dynamic, so turning it off comes back to that card.
       val dynamic = awaitState { it.dynamic }
-      assertEquals(ThemePresets.plum.id, dynamic.chosenPresetId)
+      assertEquals(ThemePresets.violet.id, dynamic.chosenPresetId)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -121,7 +122,7 @@ class AppearancePresenterTest {
 
     assertTrue("Dark mode is dark whatever the device is set to", appearance.isDark(false))
     assertEquals(Color.Black, scheme.surface)
-    assertEquals(ThemePresets.hako.dark.primary, scheme.primary)
+    assertEquals(ThemePresets.green.dark.primary, scheme.primary)
   }
 
   /**
@@ -133,7 +134,7 @@ class AppearancePresenterTest {
   fun aStoredChoiceIsAppliedOnAColdStart() {
     withStore { store ->
       store.update {
-        it.copy(themePreset = ThemePresets.plum.id, themeMode = ThemeMode.DARK, pureBlack = true)
+        it.copy(themePreset = ThemePresets.violet.id, themeMode = ThemeMode.DARK, pureBlack = true)
       }
     }
 
@@ -146,10 +147,10 @@ class AppearancePresenterTest {
         pureBlack = appearance.pureBlack,
       )
 
-    assertEquals(ThemePresets.plum.id, appearance.presetId)
+    assertEquals(ThemePresets.violet.id, appearance.presetId)
     assertTrue(appearance.isDark(systemDark = false))
     assertEquals(Color.Black, scheme.surface)
-    assertEquals(ThemePresets.plum.dark.primary, scheme.primary)
+    assertEquals(ThemePresets.violet.dark.primary, scheme.primary)
   }
 
   /**

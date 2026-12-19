@@ -117,6 +117,16 @@ dependencies {
   implementation(libs.activity.compose)
 
   /**
+   * AC-44: the theme schemes come from MaterialKolor's `dynamicColorScheme` with
+   * `PaletteStyle.TonalSpot`, which is the Material Color Utilities variant Kazumi's
+   * `ThemeData(colorSchemeSeed:)` generates — the default a fresh install must match. The
+   * dependency exists for exactly that (the lead's fix round on 8237491); it ships the tonal-spot
+   * engine (`material-color-utilities`) as an api dependency, so the tests read hues from its `Hct`
+   * without another coordinate.
+   */
+  implementation(libs.materialkolor)
+
+  /**
    * AC-29, AC-31, AC-34: a tracker's cover image loads from its URL. Coil ships no networking in
    * 3.x, so the OkHttp fetcher is a second artifact and hako already carries OkHttp through Ktor.
    * Sources: <https://coil-kt.github.io/coil/quick-start/#quick-start>,

@@ -63,8 +63,8 @@ data class Settings(
   val autoBackupFolder: String? = null,
 )
 
-/** AC-44: the default theme is one of hako's own presets, never Dynamic. */
-const val DEFAULT_THEME_PRESET: String = "hako"
+/** AC-44: the default theme is Kazumi's green swatch (`#4CAF50`), never Dynamic. */
+const val DEFAULT_THEME_PRESET: String = "green"
 
 /** AC-45: the theme mode, following the device until the owner chooses otherwise. */
 enum class ThemeMode {
