@@ -1,0 +1,124 @@
+{
+  "1": [
+    {
+      "subject": {
+        "id": 1001,
+        "name": "オリジナルタイトル一",
+        "nameCN": "中文标题一",
+        "type": 2,
+        "series": false,
+        "info": "12话 / 2027年1月4日 / スタッフ / 原作",
+        "metaTags": ["TV", "日本", "漫画改"],
+        "rating": {
+          "rank": 367,
+          "count": [8, 8, 7, 27, 62, 238, 979, 2186, 585, 320],
+          "score": 7.85,
+          "total": 4420
+        },
+        "locked": false,
+        "nsfw": false,
+        "platform": {
+          "id": 1,
+          "type": "TV",
+          "typeCN": "TV",
+          "alias": "tv",
+          "order": 0,
+          "enableHeader": true,
+          "wikiTpl": "TVAnime"
+        },
+        "images": {
+          "large": "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+          "common": "https://lain.bgm.tv/r/400/pic/cover/l/aa/bb/1001.jpg",
+          "medium": "https://lain.bgm.tv/r/200/pic/cover/l/aa/bb/1001.jpg",
+          "small": "https://lain.bgm.tv/r/100/pic/cover/l/aa/bb/1001.jpg",
+          "grid": "https://lain.bgm.tv/r/100x100/pic/cover/l/aa/bb/1001.jpg"
+        }
+      },
+      "watchers": 3858
+    }
+  ],
+  "2": [
+    {
+      "subject": {
+        "id": 1002,
+        "name": "Original Title Two",
+        "nameCN": "",
+        "type": 2,
+        "series": true,
+        "info": "12话 / 2027年1月5日",
+        "metaTags": ["科幻", "日本"],
+        "rating": { "rank": 0, "count": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "score": 0, "total": 0 },
+        "locked": false,
+        "nsfw": false,
+        "platform": {
+          "id": 5,
+          "type": "WEB",
+          "typeCN": "WEB",
+          "alias": "web",
+          "order": 1,
+          "enableHeader": true,
+          "wikiTpl": "TVAnime"
+        }
+      },
+      "watchers": 12
+    }
+  ],
+  "3": [
+    {
+      "subject": {
+        "id": 1003,
+        "name": "オリジナルタイトル三",
+        "nameCN": "中文标题三",
+        "type": 2,
+        "images": {
+          "large": "https://lain.bgm.tv/pic/cover/l/cc/dd/1003.jpg"
+        }
+      },
+      "watchers": 100
+    }
+  ],
+  "4": [
+    {
+      "subject": {
+        "id": 1004,
+        "name": "オリジナルタイトル四",
+        "nameCN": "中文标题四",
+        "type": 2
+      },
+      "watchers": 90
+    }
+  ],
+  "5": [
+    {
+      "subject": {
+        "id": 1005,
+        "name": "オリジナルタイトル五",
+        "nameCN": "中文标题五",
+        "type": 2
+      },
+      "watchers": 80
+    }
+  ],
+  "6": [
+    {
+      "subject": {
+        "id": 1006,
+        "name": "オリジナルタイトル六",
+        "nameCN": "中文标题六",
+        "type": 2
+      },
+      "watchers": 70
+    }
+  ],
+  "7": [
+    {
+      "subject": {
+        "id": 1007,
+        "name": "オリジナルタイトル七",
+        "nameCN": "中文标题七",
+        "type": 2
+      },
+      "watchers": 60
+    }
+  ]
+}

@@ -26,9 +26,10 @@ class FakeTrackerBindings(private val trackers: Map<TrackerId, Tracker>) {
   @Provides fun provideTrackers(): Map<TrackerId, Tracker> = trackers
 
   /**
-   * design.md §5.1, §14 slices 1–2: the journey's Explore reads answer empty pages — trending and
-   * the tag menu's tagged read alike — so the tab opens on its §12 empty state, deterministic, and
-   * no real request reaches `next.bgm.tv` or `api.bgm.tv` from an emulator.
+   * design.md §5.1, §5.2, §14 slices 1–3: the journey's Explore reads answer empty — trending and
+   * the tag menu's tagged read alike, and the calendar every day empty — so the tab opens on its
+   * §12 empty states, deterministic, and no real request reaches `next.bgm.tv` or `api.bgm.tv` from
+   * an emulator.
    */
   @Provides
   fun provideTrendingSource(): TrendingSource =
@@ -38,6 +39,8 @@ class FakeTrackerBindings(private val trackers: Map<TrackerId, Tracker>) {
 
       override suspend fun tagged(tag: String, limit: Int, offset: Int) =
         TrackerResult.Ok(emptyList<Candidate>())
+
+      override suspend fun calendar() = TrackerResult.Ok(emptyMap<Int, List<Candidate>>())
     }
 }
 

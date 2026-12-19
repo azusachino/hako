@@ -121,19 +121,32 @@ class BangumiTracker(
         .decodeFromString<BangumiTrendingPage>(body)
         .data
         .mapNotNull { it.subject }
-        .map { subject ->
-          val title = subject.nameCn.ifBlank { subject.name }
-          if (title.isBlank()) malformed("Bangumi returned a trending subject with no name")
-          Candidate(
-            remoteId = subject.id.toString(),
-            title = title,
-            alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
-            coverUrl = subject.images?.cover,
-            titles = titlesOf(subject.name, subject.nameCn),
-          )
-        }
+        .map(::candidateOf)
     }
   }
+
+  /**
+   * `GET /p1/calendar` on Bangumi's next-generation host (design.md §5.2, §14 slice 3), the
+   * endpoint Kazumi's timeline page reads
+   * (`vendor/kazumi/lib/request/apis/bangumi_api.dart:14-36`): one object keyed `"1"`..`"7"` —
+   * Monday first, Bangumi's own week order and ISO's — each key that day's airing list,
+   * unauthenticated like the trending host (no `Authorization` header at all, AC-59). One call,
+   * paged by nothing. Each entry's subject maps exactly as a trending subject does: both names, the
+   * widest cover, no episode count (the p1 subject carries none) — which is what lets a calendar
+   * card open the same flow a search result opens. A day the answer omits, or one it sends empty,
+   * is a day with nothing airing, which the calendar shows as its empty day — not as a failure; a
+   * key outside the week is not a day at all and is dropped.
+   */
+  suspend fun calendar(): TrackerResult<Map<Int, List<Candidate>>> =
+    call("", HttpMethod.Get, CALENDAR_PATH, base = NEXT_BASE_URL) { body ->
+      json
+        .decodeFromString<Map<String, List<BangumiCalendarEntry>>>(body)
+        .mapKeys { (day, _) ->
+          day.toIntOrNull() ?: malformed("Bangumi sent an unreadable calendar day key: $day")
+        }
+        .filterKeys { it in CALENDAR_DAYS }
+        .mapValues { (_, entries) -> entries.mapNotNull { it.subject }.map(::candidateOf) }
+    }
 
   /**
    * `searchSubjects` with a tag filter (design.md §5.1, §14 slice 2): the OpenAPI document's 条目搜索
@@ -562,6 +575,12 @@ class BangumiTracker(
      */
     const val NEXT_BASE_URL: String = "https://next.bgm.tv"
 
+    /** The p1 path the week calendar read asks (design.md §5.2). */
+    private const val CALENDAR_PATH = "/p1/calendar"
+
+    /** `/p1/calendar`'s day keys: `1` is Monday and `7` Sunday, Bangumi's own week order. */
+    private val CALENDAR_DAYS = 1..7
+
     /** The infobox keys AC-7 needs: a book's ISBN and its page count. */
     private const val ISBN = "ISBN"
 
@@ -646,6 +665,23 @@ class BangumiTracker(
         Kind.MANGA -> eps.takeIf { it > 0 } ?: volumes.takeIf { it > 0 }
         Kind.BOOK -> null
       }
+
+    /**
+     * One p1 subject — a trending entry's or a calendar entry's, the same shape — as a [Candidate],
+     * mapped exactly as a search result is: both names, the widest cover, no episode count (the p1
+     * subject carries none). A nameless subject is retried, never drawn as a nameless card.
+     */
+    private fun candidateOf(subject: BangumiTrendingSubject): Candidate {
+      val title = subject.nameCn.ifBlank { subject.name }
+      if (title.isBlank()) malformed("Bangumi returned a p1 subject with no name")
+      return Candidate(
+        remoteId = subject.id.toString(),
+        title = title,
+        alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
+        coverUrl = subject.images?.cover,
+        titles = titlesOf(subject.name, subject.nameCn),
+      )
+    }
 
     /**
      * AC-26's Bangumi titles: `name` is the original one and `name_cn` the localized one, and a

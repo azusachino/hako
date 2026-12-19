@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -30,6 +33,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,17 +69,21 @@ import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.flow.filter
 
 /**
- * design.md §5.1 and §14 slices 1–2: the Explore tab's trending section. A section header — its
- * title reads *Trending on Bangumi*, or the chosen tag — with a 4dp `LinearProgressIndicator` while
- * any page is out, then Kazumi's popular grid — 3 columns in portrait, 5 at 600dp, 6 at 840dp
+ * design.md §5.1, §5.2 and §14 slices 1–3: the Explore tab as one scroll. The calendar section
+ * (§5.2) sits on top — the lead's placement: the trending grid loads more forever, so anything
+ * beneath it is unreachable — under its own "This week" header: Kazumi's week selector (a pill day
+ * indicator in a 28dp-radius `surfaceContainerLow` box, `timeline_week_selector.dart:28-66`) over
+ * one horizontal row of the selected day's poster cards, then the trending section — its title
+ * reads *Trending on Bangumi*, or the chosen tag — with a 4dp `LinearProgressIndicator` while any
+ * page is out, and Kazumi's popular grid — 3 columns in portrait, 5 at 600dp, 6 at 840dp
  * (`popular_page.dart:127-132`), 8dp cross / 6dp main gaps — of §4's 0.65 poster cards with a w500
- * two-line title, the native name first (the owner's title preference). The header carries slice
- * 2's tag menu: a 48dp tonal outlined menu button opening a stock `DropdownMenu` of *Popular* plus
- * Kazumi's 15 `defaultAnimeTags` (`constants.dart:206-222`), where its app-bar title opens one
+ * two-line title, the native name first (the owner's title preference). The trending header carries
+ * slice 2's tag menu: a 48dp tonal outlined menu button opening a stock `DropdownMenu` of *Popular*
+ * plus Kazumi's 15 `defaultAnimeTags` (`constants.dart:206-222`), where its app-bar title opens one
  * (`popular_page.dart:198-201`). The next page is asked within ~200px of the grid's end
- * (`popular_page.dart:53-56`); §12's empty and error states cover a fresh tab and a failed first
- * page, with Retry — whichever source is on screen. The shell's top bar titles the tab and carries
- * its search glyph, so this screen draws no bar of its own.
+ * (`popular_page.dart:53-56`); §12's empty and error states cover a fresh tab, a failed first page,
+ * a failed calendar — whose Retry alone — and an empty day. The shell's top bar titles the tab and
+ * carries its search glyph, so this screen draws no bar of its own.
  */
 @CircuitInject(ExploreScreen::class, AppScope::class)
 @Inject
@@ -88,14 +97,7 @@ class ExploreUi : Ui<ExploreScreen.State> {
           maxWidth >= TABLET -> 5
           else -> 3
         }
-      Column(Modifier.fillMaxSize()) {
-        SectionHeader(state)
-        when {
-          state.failed && state.cards.isEmpty() -> ErrorState(state)
-          state.cards.isEmpty() && !state.loading -> EmptyState()
-          else -> TrendingGrid(state, columns)
-        }
-      }
+      ExploreGrid(state, columns)
     }
   }
 }
@@ -109,6 +111,21 @@ private val WIDE_TABLET = 840.dp
 
 /** The header's title while no tag is chosen — Kazumi's 热门番组. */
 private const val TRENDING_TITLE = "Trending on Bangumi"
+
+/** §5.2's calendar header, the one that names the section above the trending grid. */
+private const val CALENDAR_TITLE = "This week"
+
+/** The calendar row's fixed card width (the lead's slice-3 call: ~120dp posters in one row). */
+private val DAY_CARD_WIDTH = 120.dp
+
+/** §5.2's day labels, Monday first — Bangumi's week order and ISO's. */
+private val DAY_LABELS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+/** The week's length, Bangumi's calendar day keys and the selector's tab count alike. */
+private const val DAYS_PER_WEEK = 7
+
+/** The selector label for a Bangumi day key (`1` Monday .. `7` Sunday). */
+private fun dayLabel(day: Int): String = DAY_LABELS.getOrElse(day - 1) { "?" }
 
 /**
  * Kazumi's `defaultAnimeTags` in its own order (`constants.dart:206-222`); each string is also the
@@ -133,10 +150,13 @@ private val ANIME_TAGS =
     "异世界",
   )
 
-/** The section title, and the 4dp bar that stands for the first page and for every load-more. */
+/**
+ * The trending section's title, and the 4dp bar that stands for the first page and every load-more.
+ */
 @Composable
 private fun SectionHeader(state: ExploreScreen.State) {
-  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+  // The scroll's own 16dp content padding covers the edges; only rhythm stays here.
+  Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
         text = state.selectedTag ?: TRENDING_TITLE,
@@ -199,8 +219,14 @@ private fun TagMenu(selectedTag: String?, onSelect: (String?) -> Unit) {
 private fun selectedColor(selected: Boolean): Color =
   if (selected) MaterialTheme.colorScheme.primary else Color.Unspecified
 
+/**
+ * The whole tab as one scroll (§5.2's lead placement): the calendar section rides on top of the
+ * same `LazyVerticalGrid` as the trending cards — full-span items for the calendar header, the day
+ * selector and the day's row — so the calendar stays reachable however far the forever-loading
+ * trending grid grows.
+ */
 @Composable
-private fun TrendingGrid(state: ExploreScreen.State, columns: Int) {
+private fun ExploreGrid(state: ExploreScreen.State, columns: Int) {
   val gridState = rememberLazyGridState()
   // Kazumi asks for the next page within 200px of the end (popular_page.dart:53-56): the last row
   // being on screen with less than 200px of it still below the viewport's edge is that moment. The
@@ -220,8 +246,177 @@ private fun TrendingGrid(state: ExploreScreen.State, columns: Int) {
     verticalArrangement = Arrangement.spacedBy(6.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    items(state.cards, key = { "${it.tracker.name}:${it.remoteId}" }) { row ->
-      PosterCard(row) { state.eventSink(ExploreScreen.Event.Open(row.tracker, row.remoteId)) }
+    item(span = { GridItemSpan(maxLineSpan) }) { CalendarSection(state) }
+    item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader(state) }
+    when {
+      state.failed && state.cards.isEmpty() ->
+        item(span = { GridItemSpan(maxLineSpan) }) { ErrorState(state) }
+      state.cards.isEmpty() && !state.loading ->
+        item(span = { GridItemSpan(maxLineSpan) }) { EmptyState() }
+      else ->
+        items(state.cards, key = { "${it.tracker.name}:${it.remoteId}" }) { row ->
+          PosterCard(row, modifier = Modifier.fillMaxWidth()) {
+            state.eventSink(ExploreScreen.Event.Open(row.tracker, row.remoteId))
+          }
+        }
+    }
+  }
+}
+
+/**
+ * §5.2's calendar section: the "This week" header, the 4dp bar while the one read is out, the day
+ * selector, then the selected day's row — a horizontal row of poster cards, §12's Retry alone on a
+ * failed read (the trending grid stays up), and the empty-day line when nothing airs.
+ */
+@Composable
+private fun CalendarSection(state: ExploreScreen.State) {
+  val calendar = state.calendar
+  Column(Modifier.fillMaxWidth().testTag("explore.calendarSection")) {
+    Text(
+      text = CALENDAR_TITLE,
+      style = MaterialTheme.typography.titleLarge,
+      fontWeight = FontWeight.Bold,
+      modifier = Modifier.padding(vertical = 8.dp).testTag("explore.calendarHeader"),
+    )
+    if (calendar.loading) {
+      LinearProgressIndicator(
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .height(4.dp)
+            .testTag("explore.calendarLoading"),
+      )
+    }
+    DaySelector(calendar) { state.eventSink(ExploreScreen.Event.SelectDay(it)) }
+    when {
+      calendar.failed -> CalendarError { state.eventSink(ExploreScreen.Event.RetryCalendar) }
+      calendar.loading -> Unit
+      else ->
+        DayRow(calendar) { row ->
+          state.eventSink(ExploreScreen.Event.Open(row.tracker, row.remoteId))
+        }
+    }
+  }
+}
+
+/**
+ * Kazumi's week selector (`timeline_week_selector.dart:28-66`): a 28dp-radius `surfaceContainerLow`
+ * box with 4dp padding holding a stock `ScrollableTabRow` — divider removed — whose tabs read
+ * Today/Mon..Sun with the day's airing count beneath, the selected label `onPrimary` bold, the
+ * others `onSurfaceVariant`. The tab-filling `primary` pill rides on the selected tab's own
+ * background rather than the `indicator` slot: material3 places that slot's content *above* the
+ * tabs (`ScrollableTabRowWithSubcomposeImpl` places tabs, then divider, then the indicator — its
+ * KDoc: the indicator is stacked on top of the entire TabRow), so a full pill there covered the
+ * selected label (the lead's fix round on 12ed820). A composable's background modifier draws before
+ * its own content, so the label renders over the pill; the trade is the pill snapping between days
+ * instead of `tabIndicatorOffset`'s slide, which only exists in that above-the-tabs layer. The row
+ * itself scrolls the selected day into view: `ScrollableTabData.onLaidOut` centers the selected tab
+ * on first layout and on every selection change, so it is never clipped. Selecting a day is a local
+ * redraw: the week was read once.
+ */
+@Composable
+private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) -> Unit) {
+  Box(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(28.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        .padding(4.dp)
+        .testTag("explore.daySelector"),
+  ) {
+    ScrollableTabRow(
+      selectedTabIndex = (calendar.selectedDay - 1).coerceIn(0, DAYS_PER_WEEK - 1),
+      containerColor = Color.Transparent,
+      edgePadding = 4.dp,
+      divider = {},
+      indicator = {},
+    ) {
+      (1..DAYS_PER_WEEK).forEach { day ->
+        val selected = day == calendar.selectedDay
+        Tab(
+          selected = selected,
+          onClick = { onSelect(day) },
+          modifier =
+            Modifier.clip(RoundedCornerShape(24.dp))
+              .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+              .testTag("explore.dayTab." + dayLabel(day)),
+          text = {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = if (day == calendar.today) "Today" else dayLabel(day),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color =
+                  if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+              Text(
+                text = calendar.days[day].orEmpty().size.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                  if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+            }
+          },
+        )
+      }
+    }
+  }
+}
+
+/**
+ * The selected day's airing row: one horizontal `LazyRow` of the same 0.65 poster cards at the
+ * fixed ~120dp width (the lead's call), 8dp gaps — or the empty-day line when the day carries
+ * nothing, an absent day key reading exactly like an empty one.
+ */
+@Composable
+private fun DayRow(calendar: ExploreScreen.State.Calendar, onOpen: (SearchScreen.Row) -> Unit) {
+  val rows = calendar.days[calendar.selectedDay].orEmpty()
+  if (rows.isEmpty()) {
+    Text(
+      text = "Nothing airs on " + dayLabel(calendar.selectedDay),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(vertical = 8.dp).testTag("explore.calendarEmpty"),
+    )
+  } else {
+    LazyRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("explore.calendarRow"),
+    ) {
+      items(rows.size) { index ->
+        PosterCard(rows[index], modifier = Modifier.width(DAY_CARD_WIDTH)) { onOpen(rows[index]) }
+      }
+    }
+  }
+}
+
+/** §12's error state for the calendar alone: the line and Retry; the trending grid stays up. */
+@Composable
+private fun CalendarError(onRetry: () -> Unit) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("explore.calendarError"),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = "The calendar did not load",
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.weight(1f),
+    )
+    FilledTonalButton(onClick = onRetry, modifier = Modifier.testTag("explore.calendarRetry")) {
+      Text("Retry")
     }
   }
 }
@@ -243,8 +438,12 @@ private val NEAR_END = 200.dp
  * the owner's title preference; the localized one stays on the row for the flow the tap opens.
  */
 @Composable
-private fun PosterCard(row: SearchScreen.Row, onOpen: () -> Unit) {
-  TonalCard(modifier = Modifier.fillMaxWidth().testTag("explore.posterCard")) {
+private fun PosterCard(
+  row: SearchScreen.Row,
+  modifier: Modifier = Modifier,
+  onOpen: () -> Unit,
+) {
+  TonalCard(modifier = modifier.testTag("explore.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
       Box(
         modifier =

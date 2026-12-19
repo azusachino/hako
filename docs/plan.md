@@ -134,7 +134,7 @@ The Kazumi-study implementation slices of [design.md](design.md) §14, Explore f
 | --- | --- | --- |
 | 1 | **Explore: Bangumi trending.** `explore/` (new ExploreScreen/Presenter/Ui behind `Destination.EXPLORE`), `:trackers` `BangumiTracker.trending` (`next.bgm.tv/p1/trending/subjects`) through the `TrendingSource` port, the shell's Explore top-bar search glyph, journey opens search from the glyph | `make validate` exits 0, with the named tests in [verification](verification.md#v04-criterion-to-evidence) |
 | 2 | **Explore: tag selector.** The 15-tag menu over `/v0/search/subjects` (`BangumiTracker.tagged`) | choosing a tag swaps the grid's source and title |
-| 3 | **Explore: weekly calendar.** `BangumiClient.calendar` (`/p1/calendar`), day `TabRow` defaulting to today | each weekday shows that day's airing titles |
+| 3 | **Explore: weekly calendar.** `BangumiTracker.calendar` (`/p1/calendar`) through the `TrendingSource` port, the day `TabRow` defaulting to today (injectable clock), the section above the trending grid — the lead's placement, the grid loading more forever — and its row one horizontal run of the same poster cards | each weekday shows that day's airing titles |
 | 4 | **Explore: AniList trending.** AniList trending query, second section with source chips | both sections render and a tap routes to the right tracker flow |
 | 5 | **Shared-element covers.** `SharedTransitionLayout` in the shell | tapping any card flies its cover into the detail hero, both directions |
 | 6 | **Pill `TabRow` + stock `ConnectedButtonGroup`.** Stock pill indicator, stock expressive group | the components' tests read the same state off stock components |

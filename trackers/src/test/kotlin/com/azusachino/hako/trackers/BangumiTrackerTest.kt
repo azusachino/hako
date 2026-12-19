@@ -1109,6 +1109,78 @@ class BangumiTrackerTest {
     }
   }
 
+  /**
+   * design.md §5.2, §14 slice 3: the calendar is asked on the next-generation host, one GET, paged
+   * by nothing, with no `Authorization` header at all — the endpoint is unauthenticated. The
+   * answer's seven day keys each map like a trending page: the widest cover, both names, and no
+   * episode count (the p1 subject carries none), which is what lets a calendar card open search's
+   * own flow.
+   */
+  @Test
+  fun calendarReadsTheNextHostUnauthenticatedAndMapsAllSevenDays() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("calendar.json")))
+    val result = runBlocking { fake.tracker.calendar() }
+
+    val days = ok(result)
+    assertEquals(listOf(1, 2, 3, 4, 5, 6, 7), days.keys.sorted())
+    // Day 1 is the live shape's fullest entry: both names, the widest cover, mapped like a
+    // trending subject — and no episode count, which the p1 subject carries none of.
+    assertEquals(
+      listOf(
+        Candidate(
+          "1001",
+          "中文标题一",
+          "オリジナルタイトル一",
+          coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+          titles = Titles("オリジナルタイトル一", "中文标题一"),
+        ),
+      ),
+      days[1],
+    )
+    // A blank `nameCN` and no `images` read as absent: the native name is the title and there is
+    // no cover, exactly as a trending subject with neither would map.
+    assertEquals(
+      listOf(Candidate("1002", "Original Title Two", null, titles = Titles("Original Title Two"))),
+      days[2],
+    )
+    val request = fake.requests.single()
+    assertEquals("GET", request.method)
+    assertEquals("https://next.bgm.tv/p1/calendar", request.url)
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertEquals("", request.body)
+  }
+
+  /**
+   * A day the answer omits, or one it sends empty, is a day with nothing airing — the calendar's
+   * empty day, not a failure. Keys the client cannot read as a week day are dropped.
+   */
+  @Test
+  fun calendarOfAMissingOrEmptyDayIsEmptyAndAnUnreadableKeyIsDropped() {
+    val body =
+      """{"1": [{"subject": {"id": 1001, "name": "Monday", "nameCN": ""}}], "2": [], "0": []}"""
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
+
+    val days = ok(runBlocking { fake.tracker.calendar() })
+    assertEquals(listOf(1, 2), days.keys.sorted())
+    assertEquals(listOf(Candidate("1001", "Monday", null, titles = Titles("Monday"))), days[1])
+    assertEquals(emptyList<Candidate>(), days[2])
+    assertEquals(null, days[3])
+  }
+
+  /** The calendar's failures are the client's other reads': rule 10, one reply per case. */
+  @Test
+  fun calendarMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.calendar() },
+      )
+      assertEquals("https://next.bgm.tv/p1/calendar", fake.requests.single().url)
+    }
+  }
+
   private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
   /** A result the test expects to have succeeded, failing the test rather than casting. */
