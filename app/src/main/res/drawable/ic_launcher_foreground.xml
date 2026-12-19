@@ -4,9 +4,11 @@
   ears, with closed happy eyes, blush, and a play-mark nose. One mark that says anime and books.
 
   Translated from the owner's concept SVG (108x108, .tmp/hako-icon/concept-a.svg) and scaled by
-  0.88 about the canvas centre (54,54): the concept's ears reach y=18 and its notch y=86, outside
-  the 66dp safe zone, and the scaled mark spans y 22.32..82.16, x 35.52..72.48, inside the safe
-  zone (21dp..87dp) of the 108dp layer canvas. Source:
+  0.88, then a further 0.93 (0.82 total), about the canvas centre (54,54): the concept's ears
+  reach y=18 and its notch y=86, outside the 66dp safe zone — the circle of radius 33 about
+  (54,54), which a bounding box does not prove. Measured by sampling every path point (stroke
+  edges included), the maximum radius is 32.94 at the ear tips, inside the safe zone; the mark
+  spans y 24.54..80.19, x 36.81..71.19. Source:
   https://developer.android.com/develop/ui/views/launch/icon_design_adaptive
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -14,52 +16,52 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Ears: triangles from the head top up to tips at (38.16,22.32) and (69.84,22.32); the body
-       paints over their bases. -->
+  <!-- Ears: triangles from the head top up to tips at (39.269,24.538) and (68.731,24.538); the
+       body paints over their bases. -->
   <path
       android:fillColor="@color/ic_launcher_foreground"
-      android:pathData="M35.52,36.4L38.16,22.32L47.84,31.12z" />
+      android:pathData="M36.814,37.632L39.269,24.538L48.271,32.722z" />
   <path
       android:fillColor="@color/ic_launcher_foreground"
-      android:pathData="M72.48,36.4L69.84,22.32L60.16,31.12z" />
-  <!-- Body: the bookmark ribbon, x 35.52..72.48, y 29.36..82.16, rounded top corners, notch 12.32
-       deep with its apex at (54,69.84). -->
+      android:pathData="M71.186,37.632L68.731,24.538L59.729,32.722z" />
+  <!-- Body: the bookmark ribbon, x 36.814..71.186, y 31.085..80.189, rounded top corners, notch
+       11.458 deep with its apex at (54,68.731). -->
   <path
       android:fillColor="@color/ic_launcher_foreground"
-      android:pathData="M35.52,32.88Q35.52,29.36 39.04,29.36H68.96Q72.48,29.36 72.48,32.88V82.16L54,69.84L35.52,82.16z" />
+      android:pathData="M36.814,34.358Q36.814,31.085 40.087,31.085H67.913Q71.186,31.085 71.186,34.358V80.189L54,68.731L36.814,80.189z" />
   <!-- Inner ears, pink, dipping onto the head top as in the concept. -->
   <path
       android:fillColor="@color/ic_launcher_pink"
-      android:pathData="M39.92,24.52L41.68,30.24L45.2,31.12z" />
+      android:pathData="M40.906,26.584L42.542,31.903L45.816,32.722z" />
   <path
       android:fillColor="@color/ic_launcher_pink"
-      android:pathData="M68.08,24.52L66.32,30.24L62.8,31.12z" />
+      android:pathData="M67.094,26.584L65.458,31.903L62.184,32.722z" />
   <!-- Eyes: two closed happy-eye arcs, stroked in the background colour so they read as cut out;
-       2.64 = 3 * 0.88 stroke width, round caps. -->
+       2.455 = 3 * 0.88 * 0.93 stroke width, round caps. -->
   <path
       android:fillColor="#00000000"
-      android:pathData="M42.56,46.96q4.4,-5.28 8.8,0"
+      android:pathData="M43.361,47.453q4.092,-4.91 8.184,0"
       android:strokeColor="@color/ic_launcher_background"
       android:strokeLineCap="round"
-      android:strokeWidth="2.64" />
+      android:strokeWidth="2.455" />
   <path
       android:fillColor="#00000000"
-      android:pathData="M56.64,46.96q4.4,-5.28 8.8,0"
+      android:pathData="M56.455,47.453q4.092,-4.91 8.184,0"
       android:strokeColor="@color/ic_launcher_background"
       android:strokeLineCap="round"
-      android:strokeWidth="2.64" />
-  <!-- Blush: two pink ellipses at 0.8 alpha, rx 3.52, ry 2.2, centres (42.56,53.12) and
-       (66.32,53.12). -->
+      android:strokeWidth="2.455" />
+  <!-- Blush: two pink ellipses at 0.8 alpha, rx 3.274, ry 2.046, centres (43.361,53.182) and
+       (65.458,53.182). -->
   <path
       android:fillAlpha="0.8"
       android:fillColor="@color/ic_launcher_pink"
-      android:pathData="M39.04,53.12a3.52,2.2 0 1,0 7.04,0a3.52,2.2 0 1,0 -7.04,0z" />
+      android:pathData="M40.087,53.182a3.274,2.046 0 1,0 6.547,0a3.274,2.046 0 1,0 -6.547,0z" />
   <path
       android:fillAlpha="0.8"
       android:fillColor="@color/ic_launcher_pink"
-      android:pathData="M62.8,53.12a3.52,2.2 0 1,0 7.04,0a3.52,2.2 0 1,0 -7.04,0z" />
-  <!-- Nose: the play mark, a right-pointing triangle x 50.48..58.4, y 52.24..61.04. -->
+      android:pathData="M62.184,53.182a3.274,2.046 0 1,0 6.547,0a3.274,2.046 0 1,0 -6.547,0z" />
+  <!-- Nose: the play mark, a right-pointing triangle x 50.726..58.092, y 52.363..60.547. -->
   <path
       android:fillColor="@color/ic_launcher_accent"
-      android:pathData="M50.48,52.24l7.92,4.4l-7.92,4.4z" />
+      android:pathData="M50.726,52.363l7.366,4.092l-7.366,4.092z" />
 </vector>
