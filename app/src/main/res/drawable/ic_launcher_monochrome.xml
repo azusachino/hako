@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Launcher icon monochrome layer for themed icons (API 33+): the same box silhouette as
-  drawable/ic_launcher_foreground.xml in a single colour, which the launcher tints from the
-  user's wallpaper. Same geometry, so the mask, the lid and the check keep their shape. Source:
+  Launcher icon monochrome layer for themed icons (API 33+): the same cat-eared bookmark mark as
+  drawable/ic_launcher_foreground.xml in a single colour, which the launcher tints from the user's
+  wallpaper. One even-odd path: the silhouette is the exact union outline of body and ears — each
+  ear edge runs from its tip down to its true intersection with the rounded head top,
+  (37.936,31.647) and (70.064,31.647), then follows the remaining corner arc — so the outline
+  matches the foreground exactly (same ear tips, same ear-edge lines, same corner arcs). The
+  closed-eye arcs are 2.455-wide lens holes and the play-mark nose is a triangle hole. Rescaled by
+  0.93 about (54,54) together with the foreground (0.82 total from the concept); measured max
+  radius over every path point is 32.94 at the ear tips, inside the 33 radius safe zone. Source:
   https://developer.android.com/develop/ui/views/launch/icon_design_adaptive#design-adaptive-icons
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -12,17 +18,6 @@
     android:viewportHeight="108">
   <path
       android:fillColor="#FFFFFFFF"
-      android:pathData="M26,26h56v12h-56z" />
-  <path
-      android:fillColor="#00000000"
-      android:pathData="M33,38h42v40h-42z"
-      android:strokeColor="#FFFFFFFF"
-      android:strokeWidth="6" />
-  <path
-      android:fillColor="#00000000"
-      android:pathData="M45,59l5,5l13,-14"
-      android:strokeColor="#FFFFFFFF"
-      android:strokeLineCap="round"
-      android:strokeLineJoin="round"
-      android:strokeWidth="5.5" />
+      android:fillType="evenOdd"
+      android:pathData="M36.814,34.358Q36.814,32.442 37.936,31.647L39.269,24.538L46.471,31.085L61.529,31.085L68.731,24.538L70.064,31.647Q71.186,32.442 71.186,34.358V80.189L54,68.731L36.814,80.189zM43.361,46.225q4.092,-4.91 8.184,0l0,2.455q-4.092,-4.91 -8.184,0zM56.455,46.225q4.092,-4.91 8.184,0l0,2.455q-4.092,-4.91 -8.184,0zM50.726,52.363l7.366,4.092l-7.366,4.092z" />
 </vector>
