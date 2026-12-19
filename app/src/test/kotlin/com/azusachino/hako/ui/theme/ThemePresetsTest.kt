@@ -11,31 +11,44 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The strength the scheme's neutral palette keeps, the same one the presets derive with. */
+/** The strength the scheme's neutral palette keeps, the same one the swatches derive with. */
 private const val NEUTRAL_CHROMA = 4.0
 
 /**
- * AC-44 and AC-45: the preset layer. Six or more named presets, each one seed through the tonal
- * palettes to a light and a dark scheme, hako's own as the default; the mode picks the variant,
- * Pure black empties the dark surfaces, and Dynamic is offered from Android 12 only.
+ * AC-44 and AC-45: the swatch layer. A handful of seed-color swatches, Kazumi's picker's colors,
+ * green — its own default seed, `#4CAF50` — first and chosen on a fresh install; each one seed
+ * through the tonal palettes to a light and a dark scheme. The mode picks the variant, Pure black
+ * empties the dark surfaces, and Dynamic is offered from Android 12 only.
  */
 class ThemePresetsTest {
-  /** AC-44: at least six presets, each with an id and a name of its own. */
+  /** AC-44: green leads the picker, and a handful of other swatches follow it. */
   @Test
-  fun thereAreAtLeastSixNamedPresets() {
-    assertTrue("at least six presets, was ${ThemePresets.all.size}", ThemePresets.all.size >= 6)
+  fun thePickerOpensOnGreenWithTheOtherSwatchesAfterIt() {
+    assertEquals(ThemePresets.green, ThemePresets.all.first())
+    assertTrue(
+      "at least green and four other swatches, was ${ThemePresets.all.size}",
+      ThemePresets.all.size >= 5,
+    )
     assertEquals(ThemePresets.all.size, ThemePresets.all.map { it.id }.toSet().size)
     assertEquals(ThemePresets.all.size, ThemePresets.all.map { it.name }.toSet().size)
     assertTrue(ThemePresets.all.all { it.id.isNotBlank() && it.name.isNotBlank() })
   }
 
+  /** AC-44: the default is Kazumi's green, the seed its own picker opens with. */
+  @Test
+  fun theDefaultSwatchIsKazumisGreen() {
+    assertEquals(ThemePresets.green, ThemePresets.byId(DEFAULT_THEME_PRESET))
+    assertEquals(ThemePresets.green, ThemePresets.default)
+    assertEquals(Color(0xFF4CAF50), ThemePresets.green.seed)
+  }
+
   /**
-   * AC-44: every preset derives both variants from its seed without colliding with another preset,
-   * which is the whole point of six seeds — a grey pair of schemes would pass a count and fail
+   * AC-44: every swatch derives both variants from its seed without colliding with another swatch,
+   * which is the whole point of several seeds — a grey pair of schemes would pass a count and fail
    * this.
    */
   @Test
-  fun everyPresetYieldsADistinctLightAndDistinctDarkScheme() {
+  fun everySwatchYieldsADistinctLightAndDistinctDarkScheme() {
     val light = ThemePresets.all.map { it.light.primary }
     val dark = ThemePresets.all.map { it.dark.primary }
 
@@ -47,19 +60,13 @@ class ThemePresetsTest {
     }
   }
 
-  /** AC-44: the default is hako's own preset, built around the app icon's brown and gold. */
+  /** AC-44: an id this build does not know still opens the app, in the green default. */
   @Test
-  fun theDefaultPresetIsHakosOwn() {
-    assertEquals(ThemePresets.hako, ThemePresets.byId(DEFAULT_THEME_PRESET))
-    assertEquals(ThemePresets.hako, ThemePresets.default)
-    assertEquals(Color(0xFF7C3A28), ThemePresets.hako.seed)
-    assertEquals(Color(0xFFE9A73A), ThemePresets.hako.secondarySeed)
-  }
-
-  /** AC-44: an id this build does not know still opens the app, in the default preset. */
-  @Test
-  fun anUnknownPresetIdFallsBackToTheDefault() {
-    assertEquals(ThemePresets.hako, ThemePresets.byId("a-preset-this-build-lost"))
+  fun anUnknownPresetIdFallsBackToTheGreenDefault() {
+    assertEquals(ThemePresets.green, ThemePresets.byId("a-preset-this-build-lost"))
+    // A stored id from before the swatches is one this build lost, and it reads as green.
+    assertEquals(ThemePresets.green, ThemePresets.byId("hako"))
+    assertEquals(ThemePresets.green, ThemePresets.byId("plum"))
   }
 
   /**
@@ -76,7 +83,7 @@ class ThemePresetsTest {
       assertEquals(preset.id, Color.Black, scheme.surface)
       assertEquals(preset.id, Color.Black, scheme.surfaceDim)
       assertEquals(preset.id, Color.Black, scheme.surfaceContainerLowest)
-      // The tonal cards' container is the preset's neutral at tone 10, never black.
+      // The tonal cards' container is the swatch's neutral at tone 10, never black.
       assertEquals(
         preset.id,
         TonalPalette.of(preset.seed).muted(NEUTRAL_CHROMA).tone(10),
@@ -88,7 +95,7 @@ class ThemePresetsTest {
     }
   }
 
-  /** AC-76: `withPureBlack()` itself, for every preset: `surface` `#000000`, container distinct. */
+  /** AC-76: `withPureBlack()` itself, for every swatch: `surface` `#000000`, container distinct. */
   @Test
   fun withPureBlackSetsSurfaceToBlackAndKeepsSurfaceContainerLowDistinct() {
     ThemePresets.all.forEach { preset ->
@@ -137,7 +144,7 @@ class ThemePresetsTest {
   fun theStoredKeysAreTheAppearance() {
     val settings =
       Settings(
-        themePreset = ThemePresets.plum.id,
+        themePreset = ThemePresets.violet.id,
         themeMode = ThemeMode.DARK,
         dynamicColor = false,
         pureBlack = true,
@@ -145,13 +152,14 @@ class ThemePresetsTest {
 
     val appearance = settings.appearance()
 
-    assertEquals(ThemePresets.plum.id, appearance.presetId)
+    assertEquals(ThemePresets.violet.id, appearance.presetId)
     assertEquals(ThemeMode.DARK, appearance.mode)
     assertTrue(appearance.pureBlack)
     assertFalse(appearance.dynamic)
-    // The default, before anything is written, is hako's preset in System mode.
-    assertEquals(ThemePresets.hako.id, Settings().appearance().presetId)
+    // The default, before anything is written, is Kazumi's green in System mode.
+    assertEquals(ThemePresets.green.id, Settings().appearance().presetId)
     assertEquals(ThemeMode.SYSTEM, Settings().appearance().mode)
     assertFalse(Settings().appearance().dynamic)
+    assertFalse(Settings().appearance().pureBlack)
   }
 }
