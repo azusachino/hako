@@ -1,6 +1,7 @@
 package com.azusachino.hako.debug
 
 import android.app.Application
+import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
@@ -25,13 +26,19 @@ class FakeTrackerBindings(private val trackers: Map<TrackerId, Tracker>) {
   @Provides fun provideTrackers(): Map<TrackerId, Tracker> = trackers
 
   /**
-   * design.md §5.1: the journey's trending answers an empty page, so the Explore tab opens on its
-   * §12 empty state — deterministic, and no real request reaches `next.bgm.tv` from an emulator.
+   * design.md §5.1, §14 slices 1–2: the journey's Explore reads answer empty pages — trending and
+   * the tag menu's tagged read alike — so the tab opens on its §12 empty state, deterministic, and
+   * no real request reaches `next.bgm.tv` or `api.bgm.tv` from an emulator.
    */
   @Provides
-  fun provideTrendingSource(): TrendingSource = TrendingSource { _, _ ->
-    TrackerResult.Ok(emptyList())
-  }
+  fun provideTrendingSource(): TrendingSource =
+    object : TrendingSource {
+      override suspend fun trending(limit: Int, offset: Int) =
+        TrackerResult.Ok(emptyList<Candidate>())
+
+      override suspend fun tagged(tag: String, limit: Int, offset: Int) =
+        TrackerResult.Ok(emptyList<Candidate>())
+    }
 }
 
 /** The app's graph with [fakes] in place of the three real clients. */
