@@ -165,8 +165,8 @@ class SearchPresenterTest {
 
       assertEquals(listOf(TrackerId.ANILIST), answered.results.map { it.tracker })
       assertEquals("葬送のフリーレン", answered.results.single().title)
-      // Titles.display: with no localized title the headline *is* the original, so the line
-      // under it is null rather than a duplicate — romaji never outranks original.
+      // Titles.display: the native name headlines; the localized-first line's first answer is the
+      // original itself here — no localized title exists — so the row keeps one name.
       assertNull(answered.results.single().originalTitle)
       assertEquals(COVER, answered.results.single().coverUrl)
       assertTrue(answered.failures.containsKey(TrackerId.BANGUMI))
@@ -410,6 +410,12 @@ class SearchPresenterTest {
       events(SearchScreen.Event.ChangeQuery(QUERY))
       events(SearchScreen.Event.Search)
       val answered = awaitState { it.searched }
+
+      // The row headlines the native name — the owner's title preference — with the localized one
+      // beneath it, while the pick keeps the tracker's own name (AC-9).
+      assertEquals("葬送のフリーレン", answered.results.single().title)
+      assertEquals("葬送的芙莉莲", answered.results.single().originalTitle)
+      assertEquals("葬送のフリーレン", answered.results.single().pickTitle)
 
       // The row carries the names per language it will hand on.
       assertEquals(

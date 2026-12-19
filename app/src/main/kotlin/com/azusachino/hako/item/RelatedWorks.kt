@@ -78,9 +78,9 @@ private fun Relation.card(tracker: TrackerId): ItemScreen.RelatedCard? {
     tracker = tracker,
     remoteId = remoteId,
     kind = related,
-    // AC-26: the name in the owner's language first, and the related work's id rather than a
-    // blank card when the tracker sent no name at all.
-    title = titles.display(preferLocalized = true) ?: remoteId,
+    // AC-26: the native name first (the owner's title preference), and the related work's id
+    // rather than a blank card when the tracker sent no name at all.
+    title = titles.display() ?: remoteId,
     relation = relation,
     coverUrl = coverUrl,
   )

@@ -254,7 +254,9 @@ class ExplorePresenter(
                     remoteId = row.remoteId,
                     kind = row.kind,
                     title = row.pickTitle,
-                    original = row.originalTitle,
+                    // The original-language name itself, the one queryFor prefers for a Bangumi
+                    // pick — not the row's secondary line, which now names the owner's language.
+                    original = row.titles.original?.takeIf { it.isNotBlank() } ?: row.originalTitle,
                     coverUrl = row.coverUrl,
                     total = row.total,
                     names =

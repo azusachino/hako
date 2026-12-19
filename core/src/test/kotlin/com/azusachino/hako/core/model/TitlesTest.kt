@@ -21,6 +21,13 @@ class TitlesTest {
   }
 
   @Test
+  fun nativeFirstIsTheDefaultOrder() {
+    val all = titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲", romaji = "Frieren")
+    assertEquals("葬送のフリーレン", all.display())
+    assertEquals(all.display(preferLocalized = false), all.display())
+  }
+
+  @Test
   fun eachStepOfTheLocalizedOrderAnswersInTurn() {
     assertEquals(
       "葬送のフリーレン",

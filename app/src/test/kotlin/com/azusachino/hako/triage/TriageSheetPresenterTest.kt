@@ -78,6 +78,8 @@ class TriageSheetPresenterTest {
       )
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.ANILIST, "anilist-token")
+    // The pull's own title is the localized one — what Bangumi's mapping sends — and the names
+    // beside it carry the native one, so the sheet's row proves the native name leads.
     val aniList =
       FakeTracker(
         TrackerId.ANILIST,
@@ -88,7 +90,7 @@ class TriageSheetPresenterTest {
               Status.PLANNING,
               3,
               NOW,
-              title = "Stray Entry",
+              title = "迷えた作品",
               coverUrl = "https://example.test/2002.jpg",
               titles = Titles(original = "Stray Entry", localized = "迷えた作品", english = "The Stray"),
             ),

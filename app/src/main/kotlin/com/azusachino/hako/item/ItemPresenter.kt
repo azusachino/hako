@@ -167,8 +167,9 @@ private fun ItemScreen.RelatedCard.linkedBy(library: Library): Boolean =
 /**
  * AC-32: where a tapped card goes — the item the library already links it to (AC-34's first case),
  * otherwise the add flow prefilled with it, which is AC-34's second case and one tap from adding.
- * The card's display data rides along (AC-58): the cover the card drew and its title as the item's
- * localized name, so an item added from here owns what the owner saw even at 0 links.
+ * The card's display data rides along (AC-58): the cover the card drew and its title — the native
+ * name first, the owner's title preference — so an item added from here owns what the owner saw
+ * even at 0 links.
  */
 private fun ItemScreen.RelatedCard.target(library: Library): Screen {
   val owning =
@@ -184,7 +185,7 @@ private fun ItemScreen.RelatedCard.target(library: Library): Screen {
           kind = kind,
           title = title,
           coverUrl = coverUrl,
-          names = AddScreen.Prefill.Names(localized = title),
+          names = AddScreen.Prefill.Names(original = title),
         ),
     )
 }
@@ -200,17 +201,17 @@ private fun Titles.otherThan(title: String): List<String> =
     .distinct()
 
 /**
- * AC-31: one tracker's row. The title is what that tracker calls the work, preferring the name in
- * the owner's language and falling back to the entry's plain title. Status and progress are what
- * the tracker confirmed, or the write still owed to it, so a row shows something from the first
- * action on. [syncs] holds AC-12's state for every link, so a missing entry answers
+ * AC-31: one tracker's row. The title is what that tracker calls the work, the native name first
+ * (the owner's title preference) and falling back to the entry's plain title. Status and progress
+ * are what the tracker confirmed, or the write still owed to it, so a row shows something from the
+ * first action on. [syncs] holds AC-12's state for every link, so a missing entry answers
  * [LinkSync.Synced] only if the read model stopped listing it.
  */
 private fun Link.row(syncs: Map<TrackerId, LinkSync>): ItemScreen.TrackerRow {
   val entry = confirmed
   return ItemScreen.TrackerRow(
     tracker = tracker,
-    title = entry?.titles?.display(preferLocalized = true, fallback = entry.title),
+    title = entry?.titles?.display(fallback = entry.title),
     status = entry?.status ?: owed?.status,
     progress = entry?.progress ?: owed?.progress,
     state = syncs[tracker] ?: LinkSync.Synced,

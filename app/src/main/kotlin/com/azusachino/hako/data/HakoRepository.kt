@@ -71,7 +71,20 @@ class HakoRepository(
     combine(dao.observeItemsWithRelations(), dao.observeSignInState()) { rows, signIn ->
       Library(
         items = rows.map { it.toItem() },
-        titles = rows.mapNotNull { row -> row.item.title?.let { row.item.id to it } }.toMap(),
+        // The owner's title preference (design.md §5.1): the display title reads the item's own
+        // `titles` native-first and falls back to the stored title an older add picked
+        // localized-first — no stored row is rewritten. The stored titles stay beside them as
+        // AC-65's match key. The stored-title fallback answers even when the titles field itself
+        // is null, so the declared-nullable column can never drop an item into (untitled).
+        titles =
+          rows
+            .mapNotNull { row ->
+              (row.item.titles?.display(fallback = row.item.title) ?: row.item.title)?.let {
+                row.item.id to it
+              }
+            }
+            .toMap(),
+        storedTitles = rows.mapNotNull { row -> row.item.title?.let { row.item.id to it } }.toMap(),
         signedOut = signIn.filter { it.signedOut }.map { it.tracker }.toSet(),
       )
     }

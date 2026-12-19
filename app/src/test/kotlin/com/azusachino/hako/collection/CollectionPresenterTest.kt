@@ -273,7 +273,8 @@ class CollectionPresenterTest {
         shelf.eventSink(CollectionScreen.Event.Query(needle))
         val found = awaitState { it.entries.map { e -> e.id } == listOf("a1") }
         assertEquals("query \"$needle\"", listOf("a1"), found.entries.map { it.id })
-        assertEquals("query \"$needle\"", listOf("Cosmos"), found.entries.map { it.title })
+        // The stored title stays matchable (AC-65); the row shows the native name first.
+        assertEquals("query \"$needle\"", listOf("宇宙"), found.entries.map { it.title })
       }
 
       shelf.eventSink(CollectionScreen.Event.Query("nothing like this"))

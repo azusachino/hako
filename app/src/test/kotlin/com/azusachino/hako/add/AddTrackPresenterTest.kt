@@ -120,6 +120,24 @@ class AddTrackPresenterTest {
     }
   }
 
+  /** The owner's title preference: the sheet's pick names the native title first (AC-60). */
+  @Test
+  fun theSheetsPickNamesTheNativeTitleFirstWithTheSearchTitleFallingBack() = runTest {
+    val withNames =
+      PREFILL.copy(names = AddScreen.Prefill.Names(original = "葬送のフリーレン", localized = TITLE))
+    presenter(AddScreen(prefill = withNames)).test {
+      val state = awaitState { !it.loading }
+      assertEquals("葬送のフリーレン", state.picked?.title)
+      cancelAndIgnoreRemainingEvents()
+    }
+    // A pick that carries no names keeps the search's own title.
+    presenter(AddScreen(prefill = PREFILL)).test {
+      val state = awaitState { !it.loading }
+      assertEquals("中文标题一", state.picked?.title)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /**
    * AC-60, 1 plugin: the other side is searched by the pick's original name and `bestMatch`'s
    * answer is pre-selected first, with nothing linked before the confirm.
@@ -151,7 +169,8 @@ class AddTrackPresenterTest {
       assertEquals("21", row.selected)
       assertTrue(row.candidates.first().selected)
       assertFalse(row.candidates[1].selected)
-      assertEquals("Frieren", row.candidates.first().title)
+      // The row names the native title first — the romaji one, this media's native name.
+      assertEquals("ＳＯＵＳＯＵ　ＮＯ　ＦＲＩＥＲＥＮ", row.candidates.first().title)
       assertEquals("https://anilist.test/21.jpg", row.candidates.first().coverUrl)
       assertEquals(listOf("ＳＯＵＳＯＵ　ＮＯ　ＦＲＩＥＲＥＮ"), row.candidates.first().titles)
       assertTrue(repository.state().items.isEmpty())

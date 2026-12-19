@@ -13,7 +13,13 @@ import com.azusachino.hako.core.model.TrackerId
  */
 data class Library(
   val items: List<Item> = emptyList(),
+  /**
+   * The title each screen draws: the item's own `titles` native-first, the owner's preference, or
+   * the stored title when the item carries no names at all.
+   */
   val titles: Map<String, String> = emptyMap(),
+  /** AC-9's stored title, kept for AC-65's match: a query typed for it still finds the item. */
+  val storedTitles: Map<String, String> = emptyMap(),
   val signedOut: Set<TrackerId> = emptySet(),
 ) {
   fun title(itemId: String): String = titles[itemId] ?: UNTITLED

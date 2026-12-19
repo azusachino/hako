@@ -160,8 +160,10 @@ private fun CollectionTab.holds(item: Item): Boolean =
 private fun Item.holds(kind: Kind?): Boolean = kind == null || this.kind == kind
 
 /**
- * AC-65's inline search: the display title and every `Titles` language — original, localized,
- * romaji, english — match, case-insensitively, by substring. An empty query matches everything.
+ * AC-65's inline search: the display title, the stored title, and every `Titles` language —
+ * original, localized, romaji, english — match, case-insensitively, by substring. The stored title
+ * keeps matching on its own: the display title now reads `titles` native-first, and a query typed
+ * for the name an older add stored must still find the item. An empty query matches everything.
  */
 private fun Item.matches(library: Library, query: String): Boolean {
   if (query.isBlank()) return true
@@ -169,6 +171,7 @@ private fun Item.matches(library: Library, query: String): Boolean {
   val names =
     sequenceOf(
         library.title(id),
+        library.storedTitles[id],
         titles.original,
         titles.localized,
         titles.romaji,
