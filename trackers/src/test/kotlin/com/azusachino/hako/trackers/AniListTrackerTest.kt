@@ -210,6 +210,78 @@ class AniListTrackerTest {
     }
   }
 
+  /**
+   * design.md §5.3, §14 slice 4: trending asks `Page(page:, perPage:)` for anime in AniList's own
+   * `TRENDING_DESC` order with adult media excluded, unauthenticated — no `Authorization` header on
+   * the wire at all (the docs answer public anime data without authentication,
+   * <https://docs.anilist.co/guide/auth/>) — and maps each media exactly as a search result is
+   * mapped: the widest cover, every name, the episode count where AniList keeps one.
+   */
+  @Test
+  fun trendingAsksAnisListTrendingUnauthenticatedAndMapsLikeSearch() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("trending-anime.json")))
+    val result = runBlocking { fake.tracker.trending(page = 1, perPage = 24) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate(
+            "21",
+            "Frieren: Beyond Journey's End",
+            "葬送のフリーレン",
+            total = 28,
+            coverUrl = FRIEREN_COVER_XL,
+            titles =
+              Titles(
+                original = "葬送のフリーレン",
+                romaji = "Sousou no Frieren",
+                english = "Frieren: Beyond Journey's End",
+              ),
+          ),
+          Candidate(
+            "22",
+            "Mushishi",
+            alternateTitle = null,
+            coverUrl = MUSHISHI_COVER_LARGE,
+            // No `extraLarge` sent, so the documented `large` fallback answers; a blank native
+            // name is absent, and the romaji one is what the row headlines.
+            titles = Titles(romaji = "Mushishi"),
+          ),
+        ),
+      ),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertTrendingRequest(request, """{"page": 1, "perPage": 24}""")
+  }
+
+  /** An empty trending page is an empty answer, the grid's end-of-pages sign — not a failure. */
+  @Test
+  fun trendingOfAnEmptyPageIsEmpty() {
+    val fake =
+      FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("trending-anime-empty.json")))
+
+    assertEquals(
+      TrackerResult.Ok(emptyList<Candidate>()),
+      runBlocking { fake.tracker.trending(page = 2, perPage = 24) },
+    )
+    assertTrendingRequest(fake.requests.single(), """{"page": 2, "perPage": 24}""")
+  }
+
+  @Test
+  fun trendingMapsEveryFailure() {
+    anilistFailures.forEach { (reply, expected) ->
+      val fake = FakeAniList(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.trending(page = 1, perPage = 24) },
+      )
+      assertTrendingRequest(fake.requests.single(), """{"page": 1, "perPage": 24}""")
+    }
+  }
+
   @Test
   fun readAsksTheViewersOwnEntryByMediaId() {
     val fake =
@@ -562,6 +634,22 @@ class AniListTrackerTest {
 
   private fun String.normalized(): String = trim().replace(WHITESPACE, " ")
 
+  /**
+   * The questions the trending request answers, without the `Authorization` header — trending is
+   * public data, so the header's absence is its own assertion, in the test that checks it.
+   */
+  private fun assertTrendingRequest(request: Recorded, variables: String) {
+    assertEquals("POST", request.method)
+    assertEquals("https://graphql.anilist.co", request.url)
+    assertTrue(request.isJson)
+    val body = Json.parseToJsonElement(request.body).jsonObject
+    assertEquals(
+      TRENDING_QUERY.normalized(),
+      body.getValue("query").jsonPrimitive.content.normalized(),
+    )
+    assertEquals(json(variables), body.getValue("variables"))
+  }
+
   private fun TrackerResult<*>.failureOrNull(): TrackerFailure? =
     (this as? TrackerResult.Failed)?.failure
 
@@ -585,6 +673,12 @@ private val SEARCH_QUERY =
   "query (\$search: String!, \$type: MediaType!) { Page(perPage: 20) { " +
     "media(search: \$search, type: \$type) { id title { romaji english native } " +
     "coverImage { extraLarge large } episodes chapters volumes } } }"
+
+/** AniList's trending order: `Page(page:, perPage:)` on `TRENDING_DESC` anime, adults excluded. */
+private val TRENDING_QUERY =
+  "query (\$page: Int, \$perPage: Int) { Page(page: \$page, perPage: \$perPage) { " +
+    "media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { id title { romaji english native } " +
+    "coverImage { extraLarge large } episodes } } }"
 
 /** `MediaList`: the viewer's own entry for one media; AniList never infers the account. */
 private val ENTRY_QUERY =

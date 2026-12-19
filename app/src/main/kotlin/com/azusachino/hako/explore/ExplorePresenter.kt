@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Item
@@ -46,6 +47,13 @@ import kotlinx.coroutines.launch
  * in the device's own zone ([clock], `java.time`, Bangumi's `1` = Monday), and a tapped calendar
  * card flowing through the same [ExploreScreen.Event.Open] the grid's cards use.
  *
+ * §5.3 adds AniList trending as the grid's second source (the lead's placement: the grid loads more
+ * forever, so a second section beneath it would be unreachable): [ExploreScreen.Event.SelectSource]
+ * swaps between Bangumi's — trending or the selected tag, the tag kept across the swap — and
+ * AniList's `TRENDING_DESC` pages, restarting the paging either way. An AniList row carries
+ * [TrackerId.ANILIST], so its tap opens exactly the flow an AniList Global Search result opens. The
+ * state's title names the source on screen, and the Ui reads it verbatim.
+ *
  * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen; on
  * this screen it only opens a card. Source:
  * <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection>.
@@ -69,12 +77,15 @@ class ExplorePresenter(
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    // Paging state the Ui never draws: the tag the grid reads (null is trending), the offset the
-    // next page asks from, whether the tracker has no more pages (an empty page says so), and the
-    // one retained read — a new page, a retry or a tag swap cancels the still-outstanding one, so
-    // an old answer can never write into the new page list.
+    // Paging state the Ui never draws: the source the grid reads (§5.3's switch), the tag it reads
+    // on Bangumi (null is trending; kept across a source swap), the paging cursor — Bangumi pages
+    // by offset, AniList by page number — whether the tracker has no more pages (an empty page says
+    // so), and the one retained read — a new page, a retry, a tag or source swap cancels the
+    // still-outstanding one, so an old answer can never write into the new page list.
+    var selectedSource by remember { mutableStateOf(ExploreScreen.Source.BANGUMI) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableStateOf(0) }
+    var page by remember { mutableStateOf(1) }
     var endReached by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
@@ -101,18 +112,31 @@ class ExplorePresenter(
       } else {
         loadingMore = true
       }
-      val asked = offset
+      val askedOffset = offset
+      val askedPage = page
       job = scope.launch {
-        when (val page = trending.read(selectedTag, PAGE_SIZE, asked)) {
+        when (
+          val result = trending.read(selectedSource, selectedTag, PAGE_SIZE, askedOffset, askedPage)
+        ) {
           is TrackerResult.Failed ->
             // A failed append keeps the pages already on screen; a failed first page is §12's
             // error state. Either way the next scroll can ask again.
             if (cards.isEmpty()) failed = true
           is TrackerResult.Ok -> {
             failed = false
-            cards = cards + page.value.map { it.row(Kind.ANIME, TrackerId.BANGUMI) }
-            offset = asked + page.value.size
-            if (page.value.isEmpty()) endReached = true
+            when (selectedSource) {
+              ExploreScreen.Source.BANGUMI -> {
+                cards = cards + result.value.map { it.row(Kind.ANIME, TrackerId.BANGUMI) }
+                offset = askedOffset + result.value.size
+              }
+              ExploreScreen.Source.ANILIST -> {
+                // AC-59/§5.3: the row carries the AniList tracker, so the tap routes to exactly
+                // the flow an AniList Global Search result opens.
+                cards = cards + result.value.map { it.row(Kind.ANIME, TrackerId.ANILIST) }
+                page = askedPage + 1
+              }
+            }
+            if (result.value.isEmpty()) endReached = true
           }
         }
         loading = false
@@ -139,13 +163,14 @@ class ExplorePresenter(
       }
     }
 
-    // §12: the first page of the source on screen loads again — Retry, or a tag swap's reset. The
-    // retained read is cancelled first, so an answer to the old source cannot write into the new
-    // one (the Retry comment's rule, now covering the tag too).
+    // §12: the first page of the source on screen loads again — Retry, or a tag or source swap's
+    // reset. The retained read is cancelled first, so an answer to the old source cannot write into
+    // the new one (the Retry comment's rule, now covering the tag and the source too).
     fun restart() {
       job?.cancel()
       cards = emptyList()
       offset = 0
+      page = 1
       endReached = false
       failed = false
       read(firstPage = true)
@@ -165,7 +190,10 @@ class ExplorePresenter(
       if (calendarDays.isEmpty() && !calendarFailed && !calendarLoading) loadCalendar()
     }
 
-    val sink: (ExploreScreen.Event) -> Unit = sink@{ event ->
+    // One snapshot per event (Molecule recomposes on every write, so an event's writes must land
+    // together — a frame could otherwise draw the new source's title over the old source's cards;
+    // the same atomicity covers a tag swap and Retry's reset).
+    fun handle(event: ExploreScreen.Event) {
       when (event) {
         ExploreScreen.Event.Retry -> {
           // Retry starts the list over: the error state is only on screen while it is empty, but a
@@ -176,8 +204,17 @@ class ExplorePresenter(
         is ExploreScreen.Event.SelectTag -> {
           // Kazumi's tag menu: a tag swap restarts the grid on the tagged source, and *Popular*
           // returns to trending. Re-picking the tag already on screen leaves the grid alone.
-          if (event.tag == selectedTag) return@sink
+          if (event.tag == selectedTag) return
           selectedTag = event.tag
+          restart()
+        }
+        is ExploreScreen.Event.SelectSource -> {
+          // §5.3's source switch: AniList replaces the grid's source — its trending pages, the
+          // tag menu hidden — and switching back returns Bangumi's, the selected tag kept. A
+          // source swap restarts paging, exactly as a tag swap does; re-picking the source on
+          // screen leaves the grid alone.
+          if (event.source == selectedSource) return
+          selectedSource = event.source
           restart()
         }
         is ExploreScreen.Event.SelectDay -> {
@@ -189,7 +226,7 @@ class ExplorePresenter(
         ExploreScreen.Event.LoadMore -> {
           // The Ui asks liberally as the grid nears its end; the guards keep it to one page at a
           // time, none past the end, and nothing before the first page has landed.
-          if (loading || loadingMore || endReached || cards.isEmpty()) return@sink
+          if (loading || loadingMore || endReached || cards.isEmpty()) return
           read(firstPage = false)
         }
         is ExploreScreen.Event.Open -> {
@@ -201,7 +238,7 @@ class ExplorePresenter(
               row.tracker == event.tracker && row.remoteId == event.remoteId
             }
               ?: cards.firstOrNull { it.tracker == event.tracker && it.remoteId == event.remoteId }
-              ?: return@sink
+              ?: return
           val itemId = tracked.ownedBy()[row.tracker to row.remoteId]
           if (itemId != null) {
             navigator.goTo(ItemScreen(itemId))
@@ -237,6 +274,10 @@ class ExplorePresenter(
       }
     }
 
+    val sink: (ExploreScreen.Event) -> Unit = { event ->
+      Snapshot.withMutableSnapshot { handle(event) }
+    }
+
     return ExploreScreen.State(
       cards =
         cards.map { row ->
@@ -244,7 +285,13 @@ class ExplorePresenter(
           // collection links opens the item, and the state says which, so a test can await it.
           row.badgedBy(tracked)
         },
+      source = selectedSource,
       selectedTag = selectedTag,
+      sectionTitle =
+        when (selectedSource) {
+          ExploreScreen.Source.ANILIST -> ANILIST_TITLE
+          ExploreScreen.Source.BANGUMI -> selectedTag ?: TRENDING_TITLE
+        },
       calendar =
         ExploreScreen.State.Calendar(
           days = calendarDays.mapValues { (_, rows) -> rows.map { it.badgedBy(tracked) } },
@@ -269,6 +316,11 @@ class ExplorePresenter(
   }
 }
 
+/** The trending section's titles (design.md §5.1, §5.3): Kazumi's popular header, and AniList's. */
+private const val TRENDING_TITLE = "Trending on Bangumi"
+
+private const val ANILIST_TITLE = "Trending on AniList"
+
 /** AC-59's `In Collection` index, the one a search result's tap reads too: link -> item id. */
 private fun List<Item>.ownedBy(): Map<Pair<TrackerId, String>, String> = buildMap {
   for (item in this@ownedBy) {
@@ -280,10 +332,17 @@ private fun List<Item>.ownedBy(): Map<Pair<TrackerId, String>, String> = buildMa
 private fun SearchScreen.Row.badgedBy(tracked: List<Item>): SearchScreen.Row =
   tracked.ownedBy()[tracker to remoteId]?.let { copy(inCollection = true, itemId = it) } ?: this
 
-/** One page of the source on screen: a tag's ranked subjects, or trending when no tag is set. */
+/** One page of the source on screen: a tag's ranked subjects, trending, or AniList's trending. */
 private suspend fun TrendingSource.read(
+  source: ExploreScreen.Source,
   tag: String?,
-  limit: Int,
+  perPage: Int,
   offset: Int,
+  page: Int,
 ): TrackerResult<List<Candidate>> =
-  if (tag == null) trending(limit, offset) else tagged(tag, limit, offset)
+  when (source) {
+    ExploreScreen.Source.BANGUMI ->
+      if (tag == null) trending(perPage, offset) else tagged(tag, perPage, offset)
+    // AniList pages by page number, not an offset (design.md §5.3).
+    ExploreScreen.Source.ANILIST -> trendingAniList(page, perPage)
+  }

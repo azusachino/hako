@@ -349,6 +349,13 @@ read-only query operation with MockEngine tests. Rendered as the same poster
 grid with a small source chip per card (Bangumi/AniList), so a tap can route
 to the right tracker's detail/add flow. Order: Bangumi first (the owner's
 primary tracker), AniList second, search on top.
+*(Slice 4 as landed: a second section beneath the trending grid is unreachable — the grid
+loads more forever, the lead's slice-3 reasoning again — so AniList trending is a second
+*source* of the same grid instead: a stock M3 `SingleChoiceSegmentedButtonRow` of Bangumi |
+AniList under the section title, Bangumi's keeping the tag menu, AniList's hiding it and
+titling the section "Trending on AniList"; switching source restarts paging, and a tap routes
+to the row's own tracker's flow. The per-card source chip goes with the second section it
+served.)*
 
 ### 5.4 Search
 

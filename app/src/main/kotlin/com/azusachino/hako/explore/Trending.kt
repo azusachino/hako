@@ -4,16 +4,23 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.TrackerResult
 
 /**
- * The reads the Explore tab makes (design.md §5.1, §5.2, §14 slices 1–3), kept a port so the screen
- * and its test never touch a client directly — the `:trackers`-only operations reach `:app` through
- * one adapter, the way `ImportSource` carries Bangumi's collection read (AC-19). The real answers
- * are `BangumiTracker.trending`, `BangumiTracker.tagged` and `BangumiTracker.calendar`, bound in
- * `di/`; the journey's debug graph answers all three from memory, so `make e2e` stays on the fake
- * network (AC-24).
+ * The reads the Explore tab makes (design.md §5.1, §5.2, §5.3, §14 slices 1–4), kept a port so the
+ * screen and its test never touch a client directly — the `:trackers`-only operations reach `:app`
+ * through one adapter, the way `ImportSource` carries Bangumi's collection read (AC-19). The real
+ * answers are `BangumiTracker.trending`, `AniListTracker.trending`, `BangumiTracker.tagged` and
+ * `BangumiTracker.calendar`, bound in `di/`; the journey's debug graph answers all four from
+ * memory, so `make e2e` stays on the fake network (AC-24).
  */
 interface TrendingSource {
   /** One page of trending anime, in the tracker's own ranked order. */
   suspend fun trending(limit: Int, offset: Int): TrackerResult<List<Candidate>>
+
+  /**
+   * One page of AniList's trending anime (design.md §5.3, §14 slice 4), in AniList's own
+   * `TRENDING_DESC` order — paged by page number, which is what AniList's `Page` takes —
+   * unauthenticated like [trending].
+   */
+  suspend fun trendingAniList(page: Int, perPage: Int): TrackerResult<List<Candidate>>
 
   /** One page of anime carrying [tag], in Bangumi's wiki-rank order (design.md §5.1 slice 2). */
   suspend fun tagged(tag: String, limit: Int, offset: Int): TrackerResult<List<Candidate>>
