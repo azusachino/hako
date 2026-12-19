@@ -34,6 +34,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,21 +72,25 @@ import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.flow.filter
 
 /**
- * design.md §5.1, §5.2 and §14 slices 1–3: the Explore tab as one scroll. The calendar section
- * (§5.2) sits on top — the lead's placement: the trending grid loads more forever, so anything
- * beneath it is unreachable — under its own "This week" header: Kazumi's week selector (a pill day
- * indicator in a 28dp-radius `surfaceContainerLow` box, `timeline_week_selector.dart:28-66`) over
- * one horizontal row of the selected day's poster cards, then the trending section — its title
- * reads *Trending on Bangumi*, or the chosen tag — with a 4dp `LinearProgressIndicator` while any
- * page is out, and Kazumi's popular grid — 3 columns in portrait, 5 at 600dp, 6 at 840dp
- * (`popular_page.dart:127-132`), 8dp cross / 6dp main gaps — of §4's 0.65 poster cards with a w500
- * two-line title, the native name first (the owner's title preference). The trending header carries
- * slice 2's tag menu: a 48dp tonal outlined menu button opening a stock `DropdownMenu` of *Popular*
- * plus Kazumi's 15 `defaultAnimeTags` (`constants.dart:206-222`), where its app-bar title opens one
- * (`popular_page.dart:198-201`). The next page is asked within ~200px of the grid's end
- * (`popular_page.dart:53-56`); §12's empty and error states cover a fresh tab, a failed first page,
- * a failed calendar — whose Retry alone — and an empty day. The shell's top bar titles the tab and
- * carries its search glyph, so this screen draws no bar of its own.
+ * design.md §5.1, §5.2, §5.3 and §14 slices 1–4: the Explore tab as one scroll. The calendar
+ * section (§5.2) sits on top — the lead's placement: the trending grid loads more forever, so
+ * anything beneath it is unreachable — under its own "This week" header: Kazumi's week selector (a
+ * pill day indicator in a 28dp-radius `surfaceContainerLow` box,
+ * `timeline_week_selector.dart:28-66`) over one horizontal row of the selected day's poster cards,
+ * then the trending section — its title reads *Trending on Bangumi*, the chosen tag, or *Trending
+ * on AniList* (§5.3) — with a 4dp `LinearProgressIndicator` while any page is out, and Kazumi's
+ * popular grid — 3 columns in portrait, 5 at 600dp, 6 at 840dp (`popular_page.dart:127-132`), 8dp
+ * cross / 6dp main gaps — of §4's 0.65 poster cards with a w500 two-line title, the native name
+ * first (the owner's title preference). The trending header carries slice 2's tag menu — a 48dp
+ * tonal outlined menu button opening a stock `DropdownMenu` of *Popular* plus Kazumi's 15
+ * `defaultAnimeTags` (`constants.dart:206-222`), where its app-bar title opens one
+ * (`popular_page.dart:198-201`) — on Bangumi only, and slice 4's source switch: a stock M3
+ * `SingleChoiceSegmentedButtonRow` of *Bangumi* | *AniList* under the section title (the lead's
+ * placement: the grid loads more forever, so a second section beneath it would be unreachable). The
+ * next page is asked within ~200px of the grid's end (`popular_page.dart:53-56`); §12's empty and
+ * error states cover a fresh tab, a failed first page on either source, a failed calendar — whose
+ * Retry alone — and an empty day. The shell's top bar titles the tab and carries its search glyph,
+ * so this screen draws no bar of its own.
  */
 @CircuitInject(ExploreScreen::class, AppScope::class)
 @Inject
@@ -108,9 +115,6 @@ class ExploreUi : Ui<ExploreScreen.State> {
 private val TABLET = 600.dp
 
 private val WIDE_TABLET = 840.dp
-
-/** The header's title while no tag is chosen — Kazumi's 热门番组. */
-private const val TRENDING_TITLE = "Trending on Bangumi"
 
 /** §5.2's calendar header, the one that names the section above the trending grid. */
 private const val CALENDAR_TITLE = "This week"
@@ -151,7 +155,9 @@ private val ANIME_TAGS =
   )
 
 /**
- * The trending section's title, and the 4dp bar that stands for the first page and every load-more.
+ * The trending section's title — the presenter names the source (and the tag, on Bangumi) — the
+ * source switch under it (§5.3), the tag menu beside it (Bangumi only), and the 4dp bar that stands
+ * for the first page and every load-more.
  */
 @Composable
 private fun SectionHeader(state: ExploreScreen.State) {
@@ -159,18 +165,55 @@ private fun SectionHeader(state: ExploreScreen.State) {
   Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
-        text = state.selectedTag ?: TRENDING_TITLE,
+        text = state.sectionTitle,
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.weight(1f).testTag("explore.sectionHeader"),
       )
-      TagMenu(state.selectedTag) { state.eventSink(ExploreScreen.Event.SelectTag(it)) }
+      // AniList's trending has no tags: the menu is Bangumi's own control (design.md §5.3).
+      if (state.source == ExploreScreen.Source.BANGUMI) {
+        TagMenu(state.selectedTag) { state.eventSink(ExploreScreen.Event.SelectTag(it)) }
+      }
     }
+    SourceSwitch(selected = state.source) { state.eventSink(ExploreScreen.Event.SelectSource(it)) }
     if (state.loading || state.loadingMore) {
       LinearProgressIndicator(
         modifier =
           Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp).testTag("explore.loading"),
       )
+    }
+  }
+}
+
+/**
+ * Slice 4's source switch (design.md §5.3, the lead's placement): a stock M3
+ * `SingleChoiceSegmentedButtonRow` of *Bangumi* | *AniList* under the section title — a second
+ * section beneath a grid that loads more forever would be unreachable. A swap restarts the grid on
+ * the chosen source's first page; the presenter owns the rule.
+ */
+@Composable
+private fun SourceSwitch(
+  selected: ExploreScreen.Source,
+  onSelect: (ExploreScreen.Source) -> Unit,
+) {
+  SingleChoiceSegmentedButtonRow(
+    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("explore.sourceSwitch"),
+  ) {
+    SegmentedButton(
+      selected = selected == ExploreScreen.Source.BANGUMI,
+      onClick = { onSelect(ExploreScreen.Source.BANGUMI) },
+      shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+      modifier = Modifier.testTag("explore.sourceBangumi"),
+    ) {
+      Text("Bangumi")
+    }
+    SegmentedButton(
+      selected = selected == ExploreScreen.Source.ANILIST,
+      onClick = { onSelect(ExploreScreen.Source.ANILIST) },
+      shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+      modifier = Modifier.testTag("explore.sourceAniList"),
+    ) {
+      Text("AniList")
     }
   }
 }
@@ -518,7 +561,7 @@ private fun EmptyState() {
       fontWeight = FontWeight.Bold,
     )
     Text(
-      text = "Bangumi's trending list came back empty. Check back later.",
+      text = "The trending list came back empty. Check back later.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -540,7 +583,7 @@ private fun ErrorState(state: ExploreScreen.State) {
       fontWeight = FontWeight.Bold,
     )
     Text(
-      text = "Bangumi could not be reached just now.",
+      text = "The trending source could not be reached just now.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

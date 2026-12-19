@@ -12,6 +12,7 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.trackers.AniListTracker
 import com.azusachino.hako.trackers.BangumiTracker
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
@@ -48,7 +49,10 @@ import org.robolectric.RuntimeEnvironment
  * and titles the section with the tag, *Popular* returns to trending, and a failed tagged page
  * retries on the tagged source. Slice 3 adds the calendar: one read of `/p1/calendar` defaulting to
  * today (a fixed clock), a day switch redrawing the row locally, and a failed calendar whose Retry
- * alone — the trending grid stays up.
+ * alone — the trending grid stays up. Slice 4 adds AniList trending as the grid's second source
+ * (design.md §5.3): the source switch swaps to AniList's pages and its title, switching back keeps
+ * the selected tag, a failed AniList page retries on AniList, and an AniList card's tap routes to
+ * the AniList tracker's flow.
  */
 @RunWith(RobolectricTestRunner::class)
 class ExplorePresenterTest {
@@ -305,6 +309,179 @@ class ExplorePresenterTest {
   }
 
   /**
+   * Slice 4: the source switch swaps the grid to AniList's trending — its own pages, its title, the
+   * AniList tracker on every row — and load-more asks the next page (the switch reset the paging),
+   * the romaji name headlining a media that sent no native one.
+   */
+  @Test
+  fun selectingAniListSwapsTheSourceItsTitleAndItsPages() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        aniListReplies =
+          listOf(
+            OK to anilistPage(ANILIST_MEDIA_ONE),
+            OK to anilistPage(ANILIST_MEDIA_TWO),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      assertEquals(ExploreScreen.Source.BANGUMI, loaded.source)
+      assertEquals("Trending on Bangumi", loaded.sectionTitle)
+
+      loaded.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val aniList = awaitState {
+        it.source == ExploreScreen.Source.ANILIST &&
+          !it.loading &&
+          it.sectionTitle == "Trending on AniList" &&
+          it.cards.size == 1
+      }
+      assertEquals(TrackerId.ANILIST, aniList.cards[0].tracker)
+      assertEquals("アニリストタイトル一", aniList.cards[0].title)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://graphql.anilist.co",
+        ),
+        fake.requests + fake.aniListRequests,
+      )
+
+      aniList.eventSink(ExploreScreen.Event.LoadMore)
+      val more = awaitState { it.cards.size == 2 && !it.loadingMore }
+      assertEquals("3002", more.cards[1].remoteId)
+      assertEquals("Romaji Only Two", more.cards[1].title)
+      assertEquals(2, fake.aniListRequests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Slice 4: switching back to Bangumi keeps the selected tag — the tag menu is Bangumi's own
+   * control — and the grid restarts on the tagged source, the title reading the tag again.
+   */
+  @Test
+  fun returningToBangumiKeepsTheSelectedTag() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      val tagged = awaitState { it.selectedTag == "日常" && !it.loading && it.cards.size == 1 }
+
+      tagged.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val aniList = awaitState {
+        it.source == ExploreScreen.Source.ANILIST && !it.loading && it.cards.isEmpty()
+      }
+      assertEquals("Trending on AniList", aniList.sectionTitle)
+
+      aniList.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.BANGUMI))
+      val back = awaitState {
+        it.source == ExploreScreen.Source.BANGUMI &&
+          !it.loading &&
+          it.selectedTag == "日常" &&
+          it.sectionTitle == "日常" &&
+          it.cards.size == 1
+      }
+      assertEquals("1001", back.cards[0].remoteId)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      assertEquals(listOf("https://graphql.anilist.co"), fake.aniListRequests)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Slice 4, §12: a failed AniList page is the error state, and Retry reloads the source on screen
+   * — AniList's trending, not Bangumi's.
+   */
+  @Test
+  fun aFailedAniListPageShowsTheRetryStateAndRetryReloadsAniList() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        aniListReplies =
+          listOf(
+            HttpStatusCode.InternalServerError to "",
+            OK to anilistPage(ANILIST_MEDIA_ONE),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val failed = awaitState {
+        it.failed && it.source == ExploreScreen.Source.ANILIST && it.cards.isEmpty()
+      }
+
+      failed.eventSink(ExploreScreen.Event.Retry)
+      val retried = awaitState {
+        !it.failed && it.source == ExploreScreen.Source.ANILIST && it.cards.size == 1
+      }
+      assertEquals("3001", retried.cards[0].remoteId)
+      assertEquals(2, fake.aniListRequests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Slice 4: an AniList card's tap opens exactly the flow an AniList Global Search result opens —
+   * the linked item through the AniList link, the untracked one the prefilled sheet naming the
+   * AniList tracker.
+   */
+  @Test
+  fun aTappedAniListCardRoutesToTheAniListTracker() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = "item-1",
+      title = "Tracked One",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.ANILIST, "3001")),
+      now = NOW,
+    )
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        aniListReplies = listOf(OK to anilistPage(ANILIST_MEDIA_ONE, ANILIST_MEDIA_TWO)),
+      )
+    val navigator = FakeNavigator(ExploreScreen)
+    presenter(navigator, fake.source, repository).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val state = awaitState { s ->
+        !s.loading &&
+          s.source == ExploreScreen.Source.ANILIST &&
+          s.cards.size == 2 &&
+          s.cards.first { it.remoteId == "3001" }.inCollection &&
+          !s.cards.first { it.remoteId == "3002" }.inCollection
+      }
+
+      state.eventSink(ExploreScreen.Event.Open(TrackerId.ANILIST, "3001"))
+      assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
+
+      state.eventSink(ExploreScreen.Event.Open(TrackerId.ANILIST, "3002"))
+      val sheet = navigator.awaitNextScreen() as AddScreen
+      assertEquals(TrackerId.ANILIST, sheet.prefill?.tracker)
+      assertEquals("3002", sheet.prefill?.remoteId)
+      assertEquals(Kind.ANIME, sheet.prefill?.kind)
+      // The pick title is the one search records (AC-9): AniList's romaji-or-english name.
+      assertEquals("Romaji Only Two", sheet.prefill?.title)
+      assertNull(sheet.prefill?.original)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * Slice 3: the calendar loads behind its own bar and opens on today — a fixed clock says
    * 2026-01-14, a Wednesday, so the selector defaults to Bangumi day key 3 and the row under it is
    * Wednesday's own subjects, the native title first (the owner's preference).
@@ -455,47 +632,95 @@ class ExplorePresenterTest {
 
     /** A fixed clock: 2026-01-14 is a Wednesday, so today's Bangumi day key is 3. */
     val CLOCK = Clock.fixed(Instant.parse("2026-01-14T12:00:00Z"), ZoneId.of("UTC"))
+
+    /**
+     * Slice 4: one AniList `Page` answer of the live shape (shaped from a read-only `POST
+     * https://graphql.anilist.co` trending ask), the media list possibly empty.
+     */
+    fun anilistPage(vararg media: String): String =
+      """{"data": {"Page": {"media": [${media.joinToString(",")}]}}}"""
+
+    /**
+     * One trending media of the live shape: names per language, both cover sizes, the episode
+     * count. The first carries a native name, the second only a romaji one — the headline is the
+     * native title first, falling back to the romaji one (the owner's preference, §5.3).
+     */
+    val ANILIST_MEDIA_ONE =
+      """{"id": 3001, "title": {"native": "アニリストタイトル一", "romaji": "AniList Title One", "english": null},""" +
+        """ "coverImage": {"extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx3001.jpg",""" +
+        """ "large": null}, "episodes": 12}"""
+
+    val ANILIST_MEDIA_TWO =
+      """{"id": 3002, "title": {"native": "", "romaji": "Romaji Only Two", "english": null},""" +
+        """ "coverImage": {"extraLarge": null, "large": null}, "episodes": null}"""
   }
 }
 
 /**
- * The trending host on a `MockEngine`: the queued replies go out in order, every request is
+ * The trending hosts on a `MockEngine`: the queued replies go out in order, every request is
  * recorded, and the first answer can be held behind [hold] so a test can watch the loading state.
- * The calendar endpoint pops its own queue, so the calendar's and the grid's answers never swap,
- * however the two reads interleave. The answers are the real client's to read — this is the
- * network, faked, not a stubbed port.
+ * Each endpoint pops its own queue — the calendar's, AniList GraphQL's, and Bangumi's trending and
+ * tagged reads — so the answers never swap across hosts, however the reads interleave. The answers
+ * are the real clients' to read — this is the network, faked, not a stubbed port.
  */
 private class FakeTrending(
   vararg replies: Pair<HttpStatusCode, String>,
   calendarReplies: List<Pair<HttpStatusCode, String>> = listOf(HttpStatusCode.OK to "{}"),
+  aniListReplies: List<Pair<HttpStatusCode, String>> =
+    listOf(HttpStatusCode.OK to """{"data": {"Page": {"media": []}}}"""),
 ) {
   private val queue = ArrayDeque(replies.toList())
   private val calendarQueue = ArrayDeque(calendarReplies.toList())
+  private val aniListQueue = ArrayDeque(aniListReplies.toList())
   private var gate: CompletableDeferred<Unit>? = null
   val requests = mutableListOf<String>()
   val calendarRequests = mutableListOf<String>()
+  val aniListRequests = mutableListOf<String>()
+
+  private enum class Host {
+    BANGUMI,
+    CALENDAR,
+    ANILIST,
+  }
 
   private val engine = MockEngine { request ->
     val url = request.url.toString()
-    val isCalendar = url.contains("/p1/calendar")
-    (if (isCalendar) calendarRequests else requests) += url
+    val host =
+      when {
+        url.contains("/p1/calendar") -> Host.CALENDAR
+        url == "https://graphql.anilist.co" -> Host.ANILIST
+        else -> Host.BANGUMI
+      }
+    when (host) {
+      Host.BANGUMI -> requests += url
+      Host.CALENDAR -> calendarRequests += url
+      Host.ANILIST -> aniListRequests += url
+    }
     gate?.await()
     val (status, body) =
-      (if (isCalendar) calendarQueue else queue).removeFirstOrNull()
-        ?: error("unexpected explore ask $url")
+      (when (host) {
+          Host.BANGUMI -> queue
+          Host.CALENDAR -> calendarQueue
+          Host.ANILIST -> aniListQueue
+        })
+        .removeFirstOrNull() ?: error("unexpected explore ask $url")
     respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
   }
 
-  private val client = BangumiTracker(engine)
+  private val bangumi = BangumiTracker(engine)
+  private val aniList = AniListTracker(engine)
 
   val source =
     object : TrendingSource {
-      override suspend fun trending(limit: Int, offset: Int) = client.trending(limit, offset)
+      override suspend fun trending(limit: Int, offset: Int) = bangumi.trending(limit, offset)
+
+      override suspend fun trendingAniList(page: Int, perPage: Int) =
+        aniList.trending(page = page, perPage = perPage)
 
       override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-        client.tagged(tag, limit, offset)
+        bangumi.tagged(tag, limit, offset)
 
-      override suspend fun calendar() = client.calendar()
+      override suspend fun calendar() = bangumi.calendar()
     }
 
   /** Holds every answer until [release], so the loading state is observable. */

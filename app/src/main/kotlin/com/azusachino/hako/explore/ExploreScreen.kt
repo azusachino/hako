@@ -21,16 +21,32 @@ import kotlinx.serialization.Serializable
  * tag; *Popular* returns to trending. Slice 3 adds the weekly calendar above the grid (the lead's
  * placement: the grid loads more forever, so anything below it is unreachable) — one read of
  * `/p1/calendar`, a pill day selector defaulting to today, and one horizontal row of the selected
- * day's cards.
+ * day's cards. Slice 4 adds AniList trending (design.md §5.3) as a second *source* of the same grid
+ * — the lead's placement: a second section beneath a grid that loads more forever would be
+ * unreachable — so [State] names the [Source] and the section's title, and [Event.SelectSource]
+ * swaps between Bangumi's (tag menu kept) and AniList's trending, restarting the paging.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data object ExploreScreen : Screen {
+  /** The trending grid's source (design.md §5.3, §14 slice 4): Bangumi's own, or AniList's. */
+  enum class Source {
+    BANGUMI,
+    ANILIST,
+  }
+
   data class State(
     /** The loaded cards, in the tracker's ranked order, one page after another. */
     val cards: List<SearchScreen.Row>,
+    /** The source the trending grid reads; AniList's hides the tag menu (design.md §5.3). */
+    val source: Source = Source.BANGUMI,
     /** The tag the grid reads, or `null` for trending; the header title reads it too. */
     val selectedTag: String? = null,
+    /**
+     * The trending section's title, which names the source: the chosen tag or trending on Bangumi,
+     * or trending on AniList (design.md §5.3).
+     */
+    val sectionTitle: String = "Trending on Bangumi",
     /** §5.2's weekly calendar, above the trending grid. */
     val calendar: Calendar = Calendar(),
     /** The first page is still out; the section header's 4dp bar covers this and load-more. */
@@ -67,6 +83,13 @@ data object ExploreScreen : Screen {
      * restarts the grid: the source's first page, ranked by Bangumi's wiki rank.
      */
     data class SelectTag(val tag: String?) : Event
+
+    /**
+     * design.md §5.3: the source switch chose a source. A swap restarts the grid on the new
+     * source's first page — AniList's trending, or Bangumi's (the selected tag kept) — exactly as a
+     * tag swap does; re-picking the source already on screen leaves the grid alone.
+     */
+    data class SelectSource(val source: Source) : Event
 
     /** §5.2: the day selector chose a Bangumi day key (`1` Monday .. `7` Sunday). */
     data class SelectDay(val day: Int) : Event

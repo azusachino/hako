@@ -87,6 +87,33 @@ class AniListTracker(
   }
 
   /**
+   * `Page(page:, perPage:)` on `media(type: ANIME, sort: TRENDING_DESC, isAdult: false)` —
+   * AniList's own trending order, the one its browse page shows, adult media excluded
+   * (<https://docs.anilist.co/guide/graphql/queries/media>, the browse page's query; `Page`'s
+   * `perPage` max is 50, <https://docs.anilist.co/reference/query>). Paged by page number, not an
+   * offset: AniList's `Page` takes `page` and `perPage`. It is unauthenticated — the endpoint
+   * answers public anime data signed out, so no `Authorization` header goes out at all, the same
+   * way a signed-out public search reads it (AC-59). A trending media is mapped exactly as a search
+   * result is ([candidate]), the widest cover and every name — the Explore grid displays the native
+   * one first, the owner's preference, the romaji one behind it — and the episode count rides along
+   * where AniList keeps one, so a trending card opens the same flow a search result opens with the
+   * same total a search result carries (design.md §5.3, §14 slice 4).
+   */
+  suspend fun trending(page: Int, perPage: Int): TrackerResult<List<Candidate>> {
+    val variables = buildJsonObject {
+      put("page", page)
+      put("perPage", perPage)
+    }
+    // The blank token: trending is public data, so the exchange sends no header.
+    return call("", QUERY_TRENDING, variables) { data ->
+      val trendingPage =
+        json.decodeFromJsonElement<AniListPageData>(data).page
+          ?: malformed("AniList returned no trending page")
+      trendingPage.media.map { it.candidate(Kind.ANIME) }
+    }
+  }
+
+  /**
    * A candidate's title is the English name or, untranslated, the romaji one; the alternate the
    * native title (AC-6 searches AniList by a Bangumi subject's original name). `total` is the
    * media's own count in the item's unit. AC-26 adds the cover and every title it has.
@@ -370,6 +397,28 @@ class AniListTracker(
         Viewer {
           id
           name
+        }
+      }
+      """
+        .trimIndent()
+
+    private val QUERY_TRENDING =
+      """
+      query (${'$'}page: Int, ${'$'}perPage: Int) {
+        Page(page: ${'$'}page, perPage: ${'$'}perPage) {
+          media(type: ANIME, sort: TRENDING_DESC, isAdult: false) {
+            id
+            title {
+              romaji
+              english
+              native
+            }
+            coverImage {
+              extraLarge
+              large
+            }
+            episodes
+          }
         }
       }
       """
