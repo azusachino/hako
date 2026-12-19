@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Launcher icon monochrome layer for themed icons (API 33+): the same bookmark-with-play mark as
+  Launcher icon monochrome layer for themed icons (API 33+): the same cat-eared bookmark mark as
   drawable/ic_launcher_foreground.xml in a single colour, which the launcher tints from the user's
-  wallpaper. One even-odd path, so the play mark is a hole in the ribbon silhouette and keeps its
-  shape under the tint. Source:
+  wallpaper. One even-odd path: the silhouette is body and ears as one non-overlapping outline
+  (the ears' bases sit on the straight head top, x 39.04..68.96 at y 29.36, instead of overlapping
+  the rounded corners, so even-odd needs no overlap holes), with the closed-eye arcs drawn as
+  2.64-wide lens holes and the play-mark nose as a triangle hole. Source:
   https://developer.android.com/develop/ui/views/launch/icon_design_adaptive#design-adaptive-icons
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -14,5 +16,5 @@
   <path
       android:fillColor="#FFFFFFFF"
       android:fillType="evenOdd"
-      android:pathData="M40,28h28v52l-14,-12l-14,12zM46,39l17,9l-17,9z" />
+      android:pathData="M35.52,32.88Q35.52,29.36 39.04,29.36L38.16,22.32L45.904,29.36L62.096,29.36L69.84,22.32L68.96,29.36Q72.48,29.36 72.48,32.88V82.16L54,69.84L35.52,82.16zM42.56,45.64q4.4,-5.28 8.8,0l0,2.64q-4.4,-5.28 -8.8,0zM56.64,45.64q4.4,-5.28 8.8,0l0,2.64q-4.4,-5.28 -8.8,0zM50.48,52.24l7.92,4.4l-7.92,4.4z" />
 </vector>

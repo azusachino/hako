@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Launcher icon foreground: a bookmark ribbon with the classic bottom notch, holding one play
-  mark — one simple shape that says "anime and books" (a bookmark for reading, a play mark for
-  anime), in the Kazumi green palette.
+  Launcher icon foreground: a cat-eared bookmark spirit — the bookmark ribbon grown a pair of
+  ears, with closed happy eyes, blush, and a play-mark nose. One mark that says anime and books.
 
-  The 108dp canvas is the layer size; only the central 66dp safe zone (21dp..87dp) is guaranteed to
-  survive an OEM mask, and every shape here stays inside it. Source:
+  Translated from the owner's concept SVG (108x108, .tmp/hako-icon/concept-a.svg) and scaled by
+  0.88 about the canvas centre (54,54): the concept's ears reach y=18 and its notch y=86, outside
+  the 66dp safe zone, and the scaled mark spans y 22.32..82.16, x 35.52..72.48, inside the safe
+  zone (21dp..87dp) of the 108dp layer canvas. Source:
   https://developer.android.com/develop/ui/views/launch/icon_design_adaptive
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -13,12 +14,52 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Bookmark ribbon, x 40..68, y 28..80, notch 12dp deep with its apex at (54,68). -->
+  <!-- Ears: triangles from the head top up to tips at (38.16,22.32) and (69.84,22.32); the body
+       paints over their bases. -->
   <path
       android:fillColor="@color/ic_launcher_foreground"
-      android:pathData="M40,28h28v52l-14,-12l-14,12z" />
-  <!-- Play mark: a right-pointing triangle centred in the ribbon, x 46..63, y 39..57. -->
+      android:pathData="M35.52,36.4L38.16,22.32L47.84,31.12z" />
+  <path
+      android:fillColor="@color/ic_launcher_foreground"
+      android:pathData="M72.48,36.4L69.84,22.32L60.16,31.12z" />
+  <!-- Body: the bookmark ribbon, x 35.52..72.48, y 29.36..82.16, rounded top corners, notch 12.32
+       deep with its apex at (54,69.84). -->
+  <path
+      android:fillColor="@color/ic_launcher_foreground"
+      android:pathData="M35.52,32.88Q35.52,29.36 39.04,29.36H68.96Q72.48,29.36 72.48,32.88V82.16L54,69.84L35.52,82.16z" />
+  <!-- Inner ears, pink, dipping onto the head top as in the concept. -->
+  <path
+      android:fillColor="@color/ic_launcher_pink"
+      android:pathData="M39.92,24.52L41.68,30.24L45.2,31.12z" />
+  <path
+      android:fillColor="@color/ic_launcher_pink"
+      android:pathData="M68.08,24.52L66.32,30.24L62.8,31.12z" />
+  <!-- Eyes: two closed happy-eye arcs, stroked in the background colour so they read as cut out;
+       2.64 = 3 * 0.88 stroke width, round caps. -->
+  <path
+      android:fillColor="#00000000"
+      android:pathData="M42.56,46.96q4.4,-5.28 8.8,0"
+      android:strokeColor="@color/ic_launcher_background"
+      android:strokeLineCap="round"
+      android:strokeWidth="2.64" />
+  <path
+      android:fillColor="#00000000"
+      android:pathData="M56.64,46.96q4.4,-5.28 8.8,0"
+      android:strokeColor="@color/ic_launcher_background"
+      android:strokeLineCap="round"
+      android:strokeWidth="2.64" />
+  <!-- Blush: two pink ellipses at 0.8 alpha, rx 3.52, ry 2.2, centres (42.56,53.12) and
+       (66.32,53.12). -->
+  <path
+      android:fillAlpha="0.8"
+      android:fillColor="@color/ic_launcher_pink"
+      android:pathData="M39.04,53.12a3.52,2.2 0 1,0 7.04,0a3.52,2.2 0 1,0 -7.04,0z" />
+  <path
+      android:fillAlpha="0.8"
+      android:fillColor="@color/ic_launcher_pink"
+      android:pathData="M62.8,53.12a3.52,2.2 0 1,0 7.04,0a3.52,2.2 0 1,0 -7.04,0z" />
+  <!-- Nose: the play mark, a right-pointing triangle x 50.48..58.4, y 52.24..61.04. -->
   <path
       android:fillColor="@color/ic_launcher_accent"
-      android:pathData="M46,39l17,9l-17,9z" />
+      android:pathData="M50.48,52.24l7.92,4.4l-7.92,4.4z" />
 </vector>

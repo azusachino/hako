@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <!--
-    Launcher icon palette, Kazumi green family: a deep green ground, a near-white mark, and the
-    Kazumi green itself for the play accent. Flat colours only; the layers are drawn in
+    Launcher icon palette, Kazumi green family: a deep green ground, a near-white cat-bookmark
+    mascot, the Kazumi green itself for the play-mark nose, and one pink for the inner ears and
+    blush. Flat colours only; the layers are drawn in
     drawable/ic_launcher_foreground.xml and drawable/ic_launcher_monochrome.xml.
   -->
   <color name="ic_launcher_background">#1B5E20</color>
   <color name="ic_launcher_foreground">#E8F5E9</color>
   <color name="ic_launcher_accent">#4CAF50</color>
+  <color name="ic_launcher_pink">#F48FB1</color>
 </resources>
