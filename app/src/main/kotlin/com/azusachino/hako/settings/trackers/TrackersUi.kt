@@ -139,9 +139,10 @@ class TrackersUi : Ui<TrackersScreen.State> {
 
 /**
  * AC-49 in Mihon's tracker-row shape: the `48dp` logo, the tracker's name in `titleLarge` Medium,
- * the account name — or *Sign in* while signed out — under it in `bodyMedium`, and the green
- * `#4CAF50` check on the trailing side once signed in. The whole row taps, so a signed-out row
- * starts that sign-in and a signed-in row opens its sheet.
+ * the account name under it in `bodyMedium` only once signed in (Mihon's TrackingPreferenceWidget
+ * renders the line inside `if (isLoggedIn && displayName.isNotBlank())`), and the green `#4CAF50`
+ * check on the trailing side once signed in. The whole row taps, so a signed-out row starts that
+ * sign-in and a signed-in row opens its sheet.
  */
 @Composable
 private fun TrackerRowItem(row: TrackersScreen.Row, onClick: () -> Unit) {
@@ -161,12 +162,14 @@ private fun TrackerRowItem(row: TrackersScreen.Row, onClick: () -> Unit) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      Text(
-        text = row.supporting,
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      if (row.signedIn) {
+        Text(
+          text = row.supporting,
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
     if (row.signedIn) {
       Icon(
