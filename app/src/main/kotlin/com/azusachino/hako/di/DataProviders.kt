@@ -99,15 +99,18 @@ object DataProviders {
   fun provideBangumi(engine: HttpClientEngine): BangumiTracker = BangumiTracker(engine)
 
   /**
-   * design.md §5.1: the Explore tab's trending read is a trackers-only operation (it is not on
-   * `:core`'s [Tracker] interface), so it reaches the screen through this one adapter — the same
-   * door [provideImportSource] opens for Bangumi's collection read — and the journey's debug graph
-   * prunes this binding to answer from the fake network (AC-24).
+   * design.md §5.1, §14 slices 1–2: the Explore tab's reads are trackers-only operations (they are
+   * not on `:core`'s [Tracker] interface), so they reach the screen through this one adapter — the
+   * same door [provideImportSource] opens for Bangumi's collection read — and the journey's debug
+   * graph prunes this binding to answer from the fake network (AC-24).
    */
   @Provides
   fun provideTrendingSource(bangumi: BangumiTracker): TrendingSource =
-    TrendingSource { limit, offset ->
-      bangumi.trending(limit, offset)
+    object : TrendingSource {
+      override suspend fun trending(limit: Int, offset: Int) = bangumi.trending(limit, offset)
+
+      override suspend fun tagged(tag: String, limit: Int, offset: Int) =
+        bangumi.tagged(tag, limit, offset)
     }
 
   @SingleIn(AppScope::class)

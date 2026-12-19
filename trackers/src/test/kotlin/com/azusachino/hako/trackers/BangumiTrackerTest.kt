@@ -1032,6 +1032,83 @@ class BangumiTrackerTest {
     }
   }
 
+  /**
+   * design.md §5.1, §14 slice 2: a tag browse is `searchSubjects` with a tag filter and a rank
+   * floor, asked on the v0 host unauthenticated (`OptionalHTTPBearer`, so no `Authorization`
+   * header), POSTed with the exact body the OpenAPI document describes and Kazumi's popular page
+   * pairs with the same sort — empty keyword, `rank` order, anime subjects, one tag, the unranked
+   * excluded, NSFW off — and paged by `limit`/`offset`. The answer is the `Page<Subject>` search
+   * maps, so a tagged card maps like a search result: both names, the widest cover, and an anime's
+   * episode count, which the p1 trending subject carries none of.
+   */
+  @Test
+  fun taggedAsksTheSearchEndpointUnauthenticatedAndMapsLikeSearch() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("tagged-anime.json")))
+    val result = runBlocking { fake.tracker.tagged(tag = "日常", limit = 24, offset = 24) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate(
+            "1001",
+            "中文标题一",
+            "オリジナルタイトル一",
+            total = 12,
+            coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+            titles = Titles("オリジナルタイトル一", "中文标题一"),
+          ),
+          // A blank `name_cn`, no `images` and no episode count read as absent, exactly as a search
+          // result with neither would map: the native name is the title and there is no cover.
+          Candidate("1002", "Original Title Two", null, titles = Titles("Original Title Two")),
+        ),
+      ),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals("POST", request.method)
+    assertEquals("https://api.bgm.tv/v0/search/subjects?limit=24&offset=24", request.url)
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertTrue(request.isJson)
+    assertEquals(
+      json(
+        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "tag": ["日常"], "rank": [">0"], "nsfw": false}}""",
+      ),
+      json(request.body),
+    )
+  }
+
+  /** An offset past the end is an empty page, which is how paging stops; the ask is carried. */
+  @Test
+  fun taggedOfAnEmptyPageIsEmpty() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, """{"data": [], "total": 400}"""))
+
+    assertEquals(
+      TrackerResult.Ok(emptyList<Candidate>()),
+      runBlocking { fake.tracker.tagged(tag = "日常", limit = 24, offset = 24) },
+    )
+    assertEquals(
+      "https://api.bgm.tv/v0/search/subjects?limit=24&offset=24",
+      fake.requests.single().url,
+    )
+  }
+
+  /** Tagged's failures are the client's other reads': rule 10, one reply per case. */
+  @Test
+  fun taggedMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.tagged(tag = "日常", limit = 24, offset = 0) },
+      )
+      assertEquals(
+        "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+        fake.requests.single().url,
+      )
+    }
+  }
+
   private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
   /** A result the test expects to have succeeded, failing the test rather than casting. */

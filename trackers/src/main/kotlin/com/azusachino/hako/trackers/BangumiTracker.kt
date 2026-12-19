@@ -100,19 +100,7 @@ class BangumiTracker(
       }
         .toString(),
     ) { body ->
-      val page = json.decodeFromString<BangumiPage<BangumiSubject>>(body)
-      page.data.map { subject ->
-        val title = subject.nameCn.ifBlank { subject.name }
-        if (title.isBlank()) malformed("Bangumi returned a subject with no name")
-        Candidate(
-          remoteId = subject.id.toString(),
-          title = title,
-          alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
-          total = subject.totalOf(kind),
-          coverUrl = subject.images?.cover,
-          titles = titlesOf(subject.name, subject.nameCn),
-        )
-      }
+      subjectResults(body, kind)
     }
 
   /**
@@ -146,6 +134,44 @@ class BangumiTracker(
         }
     }
   }
+
+  /**
+   * `searchSubjects` with a tag filter (design.md §5.1, §14 slice 2): the OpenAPI document's 条目搜索
+   * body — required `keyword`, `sort` one of match/heat/rank/score, `filter.tag` an AND'd string
+   * array, `filter.type` a `SubjectType` array, `filter.rank` an AND'd list of comparisons, `nsfw:
+   * false` leaving NSFW excluded (<https://bangumi.github.io/api/>) — asked for anime subjects
+   * ranked by wiki rank with the unranked excluded: `rank: [">0"]`, because `sort: rank` alone
+   * leads with the rank-0 subjects, the comparison Kazumi pairs with the same sort
+   * (`vendor/kazumi/lib/request/apis/bangumi_api.dart:155-162`). Paged with `limit`/`offset`, and
+   * unauthenticated — the endpoint is `OptionalHTTPBearer`, so a blank token sends no header at
+   * all, exactly as a signed-out public search reads it (AC-59). The answer is the same
+   * `Page<Subject>` search maps, so a tagged card carries both names, the widest cover and the
+   * episode count, and opens the flow a search result opens.
+   */
+  suspend fun tagged(tag: String, limit: Int, offset: Int): TrackerResult<List<Candidate>> =
+    call(
+      "",
+      HttpMethod.Post,
+      "/v0/search/subjects?limit=$limit&offset=$offset",
+      buildJsonObject {
+        put("keyword", "")
+        put("sort", "rank")
+        put(
+          "filter",
+          buildJsonObject {
+            put("type", buildJsonArray { add(JsonPrimitive(SUBJECT_ANIME)) })
+            put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
+            // An unranked subject reads as rank 0, and sort:rank would lead with it; this
+            // comparison keeps the grid on ranked subjects only.
+            put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
+            put("nsfw", false)
+          },
+        )
+      }
+        .toString(),
+    ) { body ->
+      subjectResults(body, Kind.ANIME)
+    }
 
   /**
    * `getSubjectById`, which AC-7 reads for a picked book's ISBN and page count. Both live in the
@@ -433,6 +459,26 @@ class BangumiTracker(
   private fun collectionPath(remoteId: String): String =
     "/v0/users/-/collections/${remoteId.encodeURLPathPart()}"
 
+  /**
+   * The `Page<Subject>` both subject-list reads answer — `searchSubjects` and the tag-filtered
+   * [tagged] — mapped exactly alike: the Chinese name as the candidate's title, the original one as
+   * its alternate, the widest cover and both names AC-26 asks for, and the count in the kind's own
+   * unit. A nameless subject is retried, never drawn as a nameless card.
+   */
+  private fun subjectResults(body: String, kind: Kind): List<Candidate> =
+    json.decodeFromString<BangumiPage<BangumiSubject>>(body).data.map { subject ->
+      val title = subject.nameCn.ifBlank { subject.name }
+      if (title.isBlank()) malformed("Bangumi returned a subject with no name")
+      Candidate(
+        remoteId = subject.id.toString(),
+        title = title,
+        alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
+        total = subject.totalOf(kind),
+        coverUrl = subject.images?.cover,
+        titles = titlesOf(subject.name, subject.nameCn),
+      )
+    }
+
   private fun offsetDate(text: String): Instant =
     try {
       OffsetDateTime.parse(text).toInstant()
@@ -527,6 +573,9 @@ class BangumiTracker(
 
     /** `limit` on `searchSubjects`; the endpoint documents one but no maximum. */
     private const val SEARCH_LIMIT = 20
+
+    /** The rank comparison a tag browse sends, excluding the unranked (rank 0) subjects. */
+    private const val RANKED_ONLY = ">0"
 
     /** `default_query_limit`'s maximum, so a collection page is as large as it can be. */
     private const val COLLECTION_PAGE = 50

@@ -1,0 +1,53 @@
+{
+  "data": [
+    {
+      "id": 1001,
+      "type": 2,
+      "name": "オリジナルタイトル一",
+      "name_cn": "中文标题一",
+      "date": "2026-10-03",
+      "platform": "TV",
+      "images": {
+        "large": "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+        "common": "https://lain.bgm.tv/r/400/pic/cover/l/aa/bb/1001.jpg",
+        "medium": "https://lain.bgm.tv/r/200/pic/cover/l/aa/bb/1001.jpg",
+        "small": "https://lain.bgm.tv/r/100/pic/cover/l/aa/bb/1001.jpg",
+        "grid": "https://lain.bgm.tv/r/100x100/pic/cover/l/aa/bb/1001.jpg"
+      },
+      "summary": "A hand-shaped subject summary with nothing identifying in it.",
+      "total_episodes": 12,
+      "eps": 12,
+      "volumes": 0,
+      "rating": {
+        "rank": 367,
+        "count": [8, 8, 7, 27, 62, 238, 979, 2186, 585, 320],
+        "score": 7.85,
+        "total": 4420
+      },
+      "tags": [
+        {"name": "日常", "count": 42},
+        {"name": "治愈", "count": 11}
+      ],
+      "locked": false,
+      "nsfw": false
+    },
+    {
+      "id": 1002,
+      "type": 2,
+      "name": "Original Title Two",
+      "name_cn": "",
+      "date": "",
+      "platform": "",
+      "summary": "",
+      "total_episodes": 0,
+      "eps": 0,
+      "volumes": 0,
+      "tags": [],
+      "locked": false,
+      "nsfw": false
+    }
+  ],
+  "total": 400,
+  "limit": 2,
+  "offset": 0
+}

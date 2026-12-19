@@ -36,11 +36,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * design.md §14 slice 1 from the screen's side: the first page loads behind the section header's
+ * design.md §14 slices 1–2 from the screen's side: the first page loads behind the section header's
  * bar and fills the grid with live-shaped trending data (`MockEngine`, the fixture shaped from the
  * real response), a load-more asks the next offset and appends, a failed first page is §12's error
  * state whose Retry reloads it, and a tapped card opens exactly the flow a Global Search result
- * opens — the item when the collection links it, the prefilled Add & Track sheet otherwise.
+ * opens — the item when the collection links it, the prefilled Add & Track sheet otherwise. Slice 2
+ * adds Kazumi's tag menu: choosing a tag swaps the grid to the tagged `/v0/search/subjects` source
+ * and titles the section with the tag, *Popular* returns to trending, and a failed tagged page
+ * retries on the tagged source.
  */
 @RunWith(RobolectricTestRunner::class)
 class ExplorePresenterTest {
@@ -196,6 +199,95 @@ class ExplorePresenterTest {
     }
   }
 
+  /**
+   * Slice 2: choosing a tag swaps the grid to the tagged source — the v0 search endpoint, paged
+   * from offset 0 — and titles the section with the tag; the ask is unauthenticated and carries the
+   * tag as the OpenAPI body's `filter` does.
+   */
+  @Test
+  fun selectingATagSwapsToTheTaggedSourceAndTitlesTheSection() = runTest {
+    val fake = FakeTrending(OK to page(SUBJECT_ONE), OK to subjects(TAGGED_SUBJECT_ONE))
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      assertNull(loaded.selectedTag)
+
+      loaded.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      val tagged = awaitState { it.selectedTag == "日常" && !it.loading && it.cards.size == 1 }
+      assertEquals("1001", tagged.cards[0].remoteId)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** Slice 2: *Popular* returns the grid to the trending source, and the title with it. */
+  @Test
+  fun returningToPopularSwapsBackToTheTrendingSource() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+        OK to page(SUBJECT_TWO),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      awaitState { it.selectedTag == "日常" && !it.loading }
+
+      loaded.eventSink(ExploreScreen.Event.SelectTag(null))
+      val popular = awaitState {
+        it.selectedTag == null && !it.loading && it.cards[0].remoteId == "1002"
+      }
+      assertEquals(1, popular.cards.size)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Slice 2, §12: a failed tagged page is the error state, and Retry reloads the source on screen —
+   * the tagged one, not trending.
+   */
+  @Test
+  fun aFailedTaggedPageShowsTheRetryStateAndRetryReloadsTheTag() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        HttpStatusCode.InternalServerError to "",
+        OK to subjects(TAGGED_SUBJECT_ONE),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      val failed = awaitState { it.failed && it.selectedTag == "日常" && it.cards.isEmpty() }
+
+      failed.eventSink(ExploreScreen.Event.Retry)
+      val retried = awaitState { !it.failed && it.selectedTag == "日常" && it.cards.size == 1 }
+      assertEquals("1001", retried.cards[0].remoteId)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private suspend fun CircuitReceiveTurbine<ExploreScreen.State>.awaitState(
     predicate: (ExploreScreen.State) -> Boolean,
   ): ExploreScreen.State {
@@ -223,6 +315,15 @@ class ExplorePresenterTest {
 
     fun entries(vararg subjects: String): String =
       subjects.joinToString(",") { subject -> """{"subject": $subject, "count": 1}""" }
+
+    /** The v0 subjects a tagged page answers: `name_cn`, where the p1 page writes `nameCN`. */
+    fun subjects(vararg subjects: String): String =
+      """{"data": [${subjects.joinToString(",")}], "total": ${subjects.size}}"""
+
+    /** One tagged subject of the live v0 shape, with everything: names, cover, episode count. */
+    val TAGGED_SUBJECT_ONE =
+      """{"id": 1001, "name": "オリジナルタイトル一", "name_cn": "中文标题一", "type": 2,""" +
+        """ "eps": 12, "images": {"large": "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg"}}"""
   }
 }
 
@@ -244,7 +345,15 @@ private class FakeTrending(vararg replies: Pair<HttpStatusCode, String>) {
     respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
   }
 
-  val source = TrendingSource { limit, offset -> BangumiTracker(engine).trending(limit, offset) }
+  private val client = BangumiTracker(engine)
+
+  val source =
+    object : TrendingSource {
+      override suspend fun trending(limit: Int, offset: Int) = client.trending(limit, offset)
+
+      override suspend fun tagged(tag: String, limit: Int, offset: Int) =
+        client.tagged(tag, limit, offset)
+    }
 
   /** Holds every answer until [release], so the loading state is observable. */
   fun hold() {

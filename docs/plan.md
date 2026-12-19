@@ -133,7 +133,7 @@ The Kazumi-study implementation slices of [design.md](design.md) §14, Explore f
 | # | Slice | Done when |
 | --- | --- | --- |
 | 1 | **Explore: Bangumi trending.** `explore/` (new ExploreScreen/Presenter/Ui behind `Destination.EXPLORE`), `:trackers` `BangumiTracker.trending` (`next.bgm.tv/p1/trending/subjects`) through the `TrendingSource` port, the shell's Explore top-bar search glyph, journey opens search from the glyph | `make validate` exits 0, with the named tests in [verification](verification.md#v04-criterion-to-evidence) |
-| 2 | **Explore: tag selector.** The 15-tag menu over `/v0/search/subjects` (`BangumiClient.tagged`) | choosing a tag swaps the grid's source and title |
+| 2 | **Explore: tag selector.** The 15-tag menu over `/v0/search/subjects` (`BangumiTracker.tagged`) | choosing a tag swaps the grid's source and title |
 | 3 | **Explore: weekly calendar.** `BangumiClient.calendar` (`/p1/calendar`), day `TabRow` defaulting to today | each weekday shows that day's airing titles |
 | 4 | **Explore: AniList trending.** AniList trending query, second section with source chips | both sections render and a tap routes to the right tracker flow |
 | 5 | **Shared-element covers.** `SharedTransitionLayout` in the shell | tapping any card flies its cover into the detail hero, both directions |
