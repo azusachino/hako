@@ -296,8 +296,9 @@ private fun TriageBanner(count: Int, onReview: () -> Unit) {
 }
 
 /**
- * US-1: an empty desk still says where to go — *Search to Add* and *Browse Collection* — and, with
- * the whole app, carries no import control: a collection is brought in from Settings → Trackers.
+ * US-1: an empty desk still says where to go — *Search to Add* and *Browse Collection*, which
+ * switch to the Explore and Collection tabs — and, with the whole app, carries no import control: a
+ * collection is brought in from the Settings tab → Trackers.
  */
 @Composable
 private fun EmptyDesk(state: HomeScreen.State) {

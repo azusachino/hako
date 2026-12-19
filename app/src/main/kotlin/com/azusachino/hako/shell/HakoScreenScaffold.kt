@@ -9,11 +9,14 @@ import androidx.compose.ui.Modifier
 import com.azusachino.hako.ui.components.SysAppBar
 
 /**
- * AC-28 and AC-35: every screen draws one app bar and its content below it, with the scaffold's own
- * padding applied, so nothing sits under the status bar. The window insets are zeroed here because
- * the app bar above pads for the status bar itself and the shell below pads for the navigation bar
- * — asking the scaffold for the system bars as well would pad them twice. The bar itself is the
- * shared [SysAppBar], so every screen carries AC-57's flat, left-aligned top bar (AC-76).
+ * AC-28 and AC-35: every screen pushed above a tab's root draws one app bar — its own title and
+ * back arrow — and its content below it, with the scaffold's own padding applied, so nothing sits
+ * under the status bar and nothing under another title (the shell hides its own bar while such a
+ * screen shows). A tab's root draws no bar here: the shell's bar above carries the tab's title. The
+ * window insets are zeroed because the app bar above pads for the status bar itself and the shell
+ * below pads for the navigation bar — asking the scaffold for the system bars as well would pad
+ * them twice. The bar itself is the shared [SysAppBar], so every screen carries AC-57's flat,
+ * left-aligned top bar (AC-76).
  */
 @Composable
 internal fun HakoScreenScaffold(

@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
  * AC-62's active desk: one tonal card per `CURRENT` item, newest edit first, with the ways to log —
  * `+1`, the keypad sheet for an exact page, `Finish` — and AC-69's triage banner above the cards
  * while pulled entries wait in the inbox. The shell's own flat top bar titles the tab, so this
- * screen draws no bar of its own.
+ * screen draws no bar of its own; the empty desk's two ways out switch to the Explore and
+ * Collection tabs rather than pushing their screens above Home.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -71,10 +72,13 @@ data object HomeScreen : Screen {
     /** AC-63: a card opens the item's own screen. */
     data class OpenItem(val itemId: String) : Event
 
-    /** US-1: the empty desk's *Search to Add* — the same Global Search the top bar opens. */
+    /**
+     * US-1 and AC-57: the empty desk's *Search to Add* switches to the Explore tab, whose root is
+     * Global Search.
+     */
     data object OpenSearch : Event
 
-    /** US-1: the empty desk's *Browse Collection*. */
+    /** US-1 and AC-57: the empty desk's *Browse Collection* switches to the Collection tab. */
     data object OpenCollection : Event
 
     /** AC-14 and AC-38: pull-to-refresh asks for a one-shot pull. */

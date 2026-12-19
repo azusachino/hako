@@ -19,7 +19,9 @@ import kotlinx.serialization.Serializable
  * not asked and is named in [signedOut]. A result the collection already links is badged `In
  * Collection` and opens [com.azusachino.hako.item.ItemScreen]; an untracked one opens
  * [com.azusachino.hako.add.AddScreen] — the Add & Track sheet — already filled with that pick.
- * Pre-search, the screen shows [recents] and *Create local item*, which writes a 0-link item.
+ * Pre-search, the screen shows [recents] and *Create local item*, which writes a 0-link item and
+ * stays here. This screen is the root of the shell's Explore tab (AC-57), so the shell's top bar
+ * titles it and it draws no bar of its own.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -83,7 +85,10 @@ data object SearchScreen : Screen {
 
     data object ClearRecents : Event
 
-    /** AC-59: a manual title for an offline or unlisted work — one 0-link item, written at once. */
+    /**
+     * AC-59: a manual title for an offline or unlisted work — one 0-link item, written at once. The
+     * search stays where it is: it is the Explore tab's root, and a pop there is the system back.
+     */
     data class CreateLocalItem(val title: String, val total: Int?, val status: Status) : Event
   }
 }

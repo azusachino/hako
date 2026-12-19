@@ -20,6 +20,7 @@ import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.shell.CollectionScreen
+import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
@@ -304,26 +305,35 @@ class HomePresenterTest {
     }
   }
 
-  /** US-1: the empty desk's *Search to Add* opens Global Search, the top bar's own screen. */
+  /**
+   * US-1 and AC-57: the empty desk's *Search to Add* switches to the Explore tab — Global Search is
+   * its root, switched the way the bar does, and nothing is pushed above Home.
+   */
   @Test
-  fun openSearchNavigatesToTheSearchScreen() = runTest {
+  fun openSearchSwitchesToTheExploreTab() = runTest {
     val navigator = FakeNavigator(HomeScreen)
     HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
       awaitItem().eventSink(HomeScreen.Event.OpenSearch)
 
-      assertEquals(SearchScreen, navigator.awaitNextScreen())
+      val switch = navigator.awaitResetRoot()
+      assertEquals(SearchScreen, switch.newRoot)
+      assertEquals(Navigator.StateOptions.SaveAndRestore, switch.options)
+      navigator.assertGoToIsEmpty()
       cancelAndIgnoreRemainingEvents()
     }
   }
 
-  /** US-1: the empty desk's *Browse Collection* opens the shelf. */
+  /** US-1 and AC-57: the empty desk's *Browse Collection* switches to the Collection tab. */
   @Test
-  fun openCollectionNavigatesToTheCollectionScreen() = runTest {
+  fun openCollectionSwitchesToTheCollectionTab() = runTest {
     val navigator = FakeNavigator(HomeScreen)
     HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
       awaitItem().eventSink(HomeScreen.Event.OpenCollection)
 
-      assertEquals(CollectionScreen, navigator.awaitNextScreen())
+      val switch = navigator.awaitResetRoot()
+      assertEquals(CollectionScreen, switch.newRoot)
+      assertEquals(Navigator.StateOptions.SaveAndRestore, switch.options)
+      navigator.assertGoToIsEmpty()
       cancelAndIgnoreRemainingEvents()
     }
   }

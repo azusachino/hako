@@ -39,8 +39,10 @@ import kotlinx.coroutines.launch
  * the Add & Track sheet makes, on the same tokens — so this screen adds no second way to ask a
  * tracker, and nothing is written here except [Event.CreateLocalItem]'s 0-link item.
  *
- * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen.
- * Source: <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection>.
+ * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen; on
+ * this screen it only opens a result — the item, or the Add & Track sheet — because the search
+ * itself is the Explore tab's root and is never pushed above another tab. Source:
+ * <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection>.
  */
 @AssistedInject
 class SearchPresenter(
@@ -195,7 +197,6 @@ class SearchPresenter(
               status = event.status,
               total = event.total,
             )
-            navigator.pop()
           }
       }
     }
