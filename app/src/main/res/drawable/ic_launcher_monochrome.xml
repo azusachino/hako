@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Launcher icon monochrome layer for themed icons (API 33+): the same box silhouette as
-  drawable/ic_launcher_foreground.xml in a single colour, which the launcher tints from the
-  user's wallpaper. Same geometry, so the mask, the lid and the check keep their shape. Source:
+  Launcher icon monochrome layer for themed icons (API 33+): the same bookmark-with-play mark as
+  drawable/ic_launcher_foreground.xml in a single colour, which the launcher tints from the user's
+  wallpaper. One even-odd path, so the play mark is a hole in the ribbon silhouette and keeps its
+  shape under the tint. Source:
   https://developer.android.com/develop/ui/views/launch/icon_design_adaptive#design-adaptive-icons
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -12,17 +13,6 @@
     android:viewportHeight="108">
   <path
       android:fillColor="#FFFFFFFF"
-      android:pathData="M26,26h56v12h-56z" />
-  <path
-      android:fillColor="#00000000"
-      android:pathData="M33,38h42v40h-42z"
-      android:strokeColor="#FFFFFFFF"
-      android:strokeWidth="6" />
-  <path
-      android:fillColor="#00000000"
-      android:pathData="M45,59l5,5l13,-14"
-      android:strokeColor="#FFFFFFFF"
-      android:strokeLineCap="round"
-      android:strokeLineJoin="round"
-      android:strokeWidth="5.5" />
+      android:fillType="evenOdd"
+      android:pathData="M40,28h28v52l-14,-12l-14,12zM46,39l17,9l-17,9z" />
 </vector>

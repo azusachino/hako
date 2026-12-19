@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Launcher icon foreground: a box (箱, "hako") whose lid is wider than its body, so the box reads
-  as seen slightly from above, with one gold check recording a progress entry.
+  Launcher icon foreground: a bookmark ribbon with the classic bottom notch, holding one play
+  mark — one simple shape that says "anime and books" (a bookmark for reading, a play mark for
+  anime), in the Kazumi green palette.
 
   The 108dp canvas is the layer size; only the central 66dp safe zone (21dp..87dp) is guaranteed to
   survive an OEM mask, and every shape here stays inside it. Source:
@@ -12,22 +13,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Lid: a solid slab, x 26..82, y 26..38. -->
+  <!-- Bookmark ribbon, x 40..68, y 28..80, notch 12dp deep with its apex at (54,68). -->
   <path
       android:fillColor="@color/ic_launcher_foreground"
-      android:pathData="M26,26h56v12h-56z" />
-  <!-- Body: an open box the lid closes onto, x 30..78, y 35..81 including its stroke. -->
+      android:pathData="M40,28h28v52l-14,-12l-14,12z" />
+  <!-- Play mark: a right-pointing triangle centred in the ribbon, x 46..63, y 39..57. -->
   <path
-      android:fillColor="#00000000"
-      android:pathData="M33,38h42v40h-42z"
-      android:strokeColor="@color/ic_launcher_foreground"
-      android:strokeWidth="6" />
-  <!-- The recorded entry: a check inside the body, x 42.5..65.5, y 47.5..66.5 including caps. -->
-  <path
-      android:fillColor="#00000000"
-      android:pathData="M45,59l5,5l13,-14"
-      android:strokeColor="@color/ic_launcher_accent"
-      android:strokeLineCap="round"
-      android:strokeLineJoin="round"
-      android:strokeWidth="5.5" />
+      android:fillColor="@color/ic_launcher_accent"
+      android:pathData="M46,39l17,9l-17,9z" />
 </vector>
