@@ -138,6 +138,18 @@ internal data class BangumiTrendingSubject(
   val images: BangumiImages? = null,
 )
 
+/**
+ * One entry of `GET /p1/calendar`'s answer on the next-generation host (design.md §5.2, §14 slice
+ * 3): the subject airing that day — the same p1 subject shape trending wraps, camelCase names and
+ * all — and the watcher count that ranks it (which the client leaves). Shape checked against a live
+ * `GET https://next.bgm.tv/p1/calendar` (read-only, no auth).
+ */
+@Serializable
+internal data class BangumiCalendarEntry(
+  val subject: BangumiTrendingSubject? = null,
+  val watchers: Int = 0,
+)
+
 /** `WikiV0`: the typed key/value list a subject's wiki page carries, the book ISBN among it. */
 @Serializable
 internal data class BangumiInfoboxItem(

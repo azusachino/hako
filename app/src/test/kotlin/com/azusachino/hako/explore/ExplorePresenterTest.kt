@@ -21,6 +21,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -36,14 +39,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * design.md §14 slices 1–2 from the screen's side: the first page loads behind the section header's
+ * design.md §14 slices 1–3 from the screen's side: the first page loads behind the section header's
  * bar and fills the grid with live-shaped trending data (`MockEngine`, the fixture shaped from the
  * real response), a load-more asks the next offset and appends, a failed first page is §12's error
  * state whose Retry reloads it, and a tapped card opens exactly the flow a Global Search result
  * opens — the item when the collection links it, the prefilled Add & Track sheet otherwise. Slice 2
  * adds Kazumi's tag menu: choosing a tag swaps the grid to the tagged `/v0/search/subjects` source
  * and titles the section with the tag, *Popular* returns to trending, and a failed tagged page
- * retries on the tagged source.
+ * retries on the tagged source. Slice 3 adds the calendar: one read of `/p1/calendar` defaulting to
+ * today (a fixed clock), a day switch redrawing the row locally, and a failed calendar whose Retry
+ * alone — the trending grid stays up.
  */
 @RunWith(RobolectricTestRunner::class)
 class ExplorePresenterTest {
@@ -65,7 +70,8 @@ class ExplorePresenterTest {
     navigator: FakeNavigator = FakeNavigator(ExploreScreen),
     source: TrendingSource,
     repository: HakoRepository = repository(),
-  ): ExplorePresenter = ExplorePresenter(navigator, source, repository)
+    clock: Clock = CLOCK,
+  ): ExplorePresenter = ExplorePresenter(navigator, source, repository, clock)
 
   /**
    * Loading → content: the first page answers one page of 24 from offset 0 on the unauthenticated
@@ -298,6 +304,109 @@ class ExplorePresenterTest {
     throw AssertionError("No emitted state matched after 20 items")
   }
 
+  /**
+   * Slice 3: the calendar loads behind its own bar and opens on today — a fixed clock says
+   * 2026-01-14, a Wednesday, so the selector defaults to Bangumi day key 3 and the row under it is
+   * Wednesday's own subjects, the native title first (the owner's preference).
+   */
+  @Test
+  fun theCalendarLoadsAndDefaultsToToday() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        calendarReplies =
+          listOf(
+            OK to
+              calendar(
+                3 to calendarEntry(CAL_SUBJECT_WEDNESDAY),
+                1 to calendarEntry(CAL_SUBJECT_MONDAY),
+              ),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.calendar.loading && it.calendar.days.isNotEmpty() }
+      assertEquals(3, loaded.calendar.today)
+      assertEquals(3, loaded.calendar.selectedDay)
+      assertEquals("1003", loaded.calendar.days[3]?.single()?.remoteId)
+      assertEquals("オリジナルタイトル三", loaded.calendar.days[3]?.single()?.originalTitle)
+      // Monday was sent and is kept for its own day, never merged into today's row.
+      assertEquals("1001", loaded.calendar.days[1]?.single()?.remoteId)
+      assertEquals(listOf("https://next.bgm.tv/p1/calendar"), fake.calendarRequests)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Slice 3: a day switch redraws the row from the week already in memory — Friday's subjects
+   * replace today's — and a day the answer omitted entirely reads as the empty day.
+   */
+  @Test
+  fun switchingDaySwapsTheRow() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        calendarReplies =
+          listOf(
+            OK to
+              calendar(
+                3 to calendarEntry(CAL_SUBJECT_WEDNESDAY),
+                5 to calendarEntry(CAL_SUBJECT_FRIDAY),
+                // Day 7 airs nothing and the answer omits the key entirely.
+              ),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.calendar.loading && it.calendar.days.isNotEmpty() }
+
+      loaded.eventSink(ExploreScreen.Event.SelectDay(5))
+      val friday = awaitState { it.calendar.selectedDay == 5 && !it.calendar.loading }
+      assertEquals("1005", friday.calendar.days[5]?.single()?.remoteId)
+
+      loaded.eventSink(ExploreScreen.Event.SelectDay(7))
+      val sunday = awaitState { it.calendar.selectedDay == 7 && !it.calendar.loading }
+      assertTrue(sunday.calendar.days[7].isNullOrEmpty())
+
+      // Selecting a day is a local redraw: the one calendar read was asked once.
+      assertEquals(listOf("https://next.bgm.tv/p1/calendar"), fake.calendarRequests)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Slice 3, §12: a failed calendar is its own error state whose Retry reloads `/p1/calendar` alone
+   * — the trending grid, already on screen, stays untouched.
+   */
+  @Test
+  fun aFailedCalendarRetriesAloneAndLeavesTrendingUp() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE, SUBJECT_TWO),
+        calendarReplies =
+          listOf(
+            HttpStatusCode.InternalServerError to "",
+            OK to calendar(3 to calendarEntry(CAL_SUBJECT_WEDNESDAY)),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val failed = awaitState {
+        it.calendar.failed && !it.calendar.loading && !it.failed && it.cards.size == 2
+      }
+
+      failed.eventSink(ExploreScreen.Event.RetryCalendar)
+      val retried = awaitState { !it.calendar.failed && it.calendar.days.isNotEmpty() }
+      assertEquals("1003", retried.calendar.days[3]?.single()?.remoteId)
+      assertEquals(2, retried.cards.size)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/calendar",
+          "https://next.bgm.tv/p1/calendar",
+        ),
+        fake.calendarRequests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private companion object {
     val OK = HttpStatusCode.OK
 
@@ -324,24 +433,56 @@ class ExplorePresenterTest {
     val TAGGED_SUBJECT_ONE =
       """{"id": 1001, "name": "オリジナルタイトル一", "name_cn": "中文标题一", "type": 2,""" +
         """ "eps": 12, "images": {"large": "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg"}}"""
+
+    /** One p1 calendar entry list — the wrappers a `/p1/calendar` day key maps to. */
+    fun calendarEntry(vararg subjects: String): String =
+      """[${subjects.joinToString(",") { subject ->
+        """{"subject": $subject, "watchers": 1}"""
+      }}]"""
+
+    /** One `/p1/calendar` answer: day keys (`1` Monday .. `7` Sunday) to each day's entry list. */
+    fun calendar(vararg days: Pair<Int, String>): String =
+      days.joinToString(",", prefix = "{", postfix = "}") { (day, list) -> "\"$day\": $list" }
+
+    /** One p1 calendar subject of the live shape: camelCase `nameCN`, the widest cover. */
+    val CAL_SUBJECT_WEDNESDAY =
+      """{"id": 1003, "name": "オリジナルタイトル三", "nameCN": "中文标题三", "type": 2,""" +
+        """ "images": {"large": "https://lain.bgm.tv/pic/cover/l/cc/dd/1003.jpg"}}"""
+
+    val CAL_SUBJECT_MONDAY = """{"id": 1001, "name": "オリジナルタイトル一", "nameCN": ""}"""
+
+    val CAL_SUBJECT_FRIDAY = """{"id": 1005, "name": "オリジナルタイトル五", "nameCN": "中文标题五"}"""
+
+    /** A fixed clock: 2026-01-14 is a Wednesday, so today's Bangumi day key is 3. */
+    val CLOCK = Clock.fixed(Instant.parse("2026-01-14T12:00:00Z"), ZoneId.of("UTC"))
   }
 }
 
 /**
  * The trending host on a `MockEngine`: the queued replies go out in order, every request is
  * recorded, and the first answer can be held behind [hold] so a test can watch the loading state.
- * The answers are the real client's to read — this is the network, faked, not a stubbed port.
+ * The calendar endpoint pops its own queue, so the calendar's and the grid's answers never swap,
+ * however the two reads interleave. The answers are the real client's to read — this is the
+ * network, faked, not a stubbed port.
  */
-private class FakeTrending(vararg replies: Pair<HttpStatusCode, String>) {
+private class FakeTrending(
+  vararg replies: Pair<HttpStatusCode, String>,
+  calendarReplies: List<Pair<HttpStatusCode, String>> = listOf(HttpStatusCode.OK to "{}"),
+) {
   private val queue = ArrayDeque(replies.toList())
+  private val calendarQueue = ArrayDeque(calendarReplies.toList())
   private var gate: CompletableDeferred<Unit>? = null
   val requests = mutableListOf<String>()
+  val calendarRequests = mutableListOf<String>()
 
   private val engine = MockEngine { request ->
-    requests += request.url.toString()
+    val url = request.url.toString()
+    val isCalendar = url.contains("/p1/calendar")
+    (if (isCalendar) calendarRequests else requests) += url
     gate?.await()
     val (status, body) =
-      queue.removeFirstOrNull() ?: error("unexpected trending ask ${request.url}")
+      (if (isCalendar) calendarQueue else queue).removeFirstOrNull()
+        ?: error("unexpected explore ask $url")
     respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
   }
 
@@ -353,6 +494,8 @@ private class FakeTrending(vararg replies: Pair<HttpStatusCode, String>) {
 
       override suspend fun tagged(tag: String, limit: Int, offset: Int) =
         client.tagged(tag, limit, offset)
+
+      override suspend fun calendar() = client.calendar()
     }
 
   /** Holds every answer until [release], so the loading state is observable. */

@@ -282,9 +282,10 @@ body (`bangumi_api.dart:100-167`).
 the trending endpoint is unread and hako's Bangumi client has no trending
 operation (`trackers/`).
 
-**hako will.** Explore becomes a screen with three stacked sections —
-Bangumi trending, the weekly calendar (§5.2), AniList trending (§5.3) — and
-keeps search reachable from the top bar's search glyph. Trending: a
+**hako will.** Explore becomes a screen with three stacked sections — the weekly calendar
+(§5.2) above Bangumi trending (the lead's slice-3 call: the trending grid loads more forever, so
+anything beneath it is unreachable), then AniList trending (§5.3) — and keeps search reachable
+from the top bar's search glyph. Trending: a
 `LazyVerticalGrid` inside the scroll with Kazumi's 3/5/6 columns at
 600/840dp window width, 8/6dp gaps, 0.65 poster cards (§4's poster card with
 `bangumi_card.dart`'s footer: w500 two-line title). The tag selector is
@@ -330,6 +331,10 @@ defaulting to today. Each day is a 12dp-gap grid of timeline-card rows
 display model; hako shows only the current week (Kazumi's season sheet is
 *not* adopted for v0.4 — the owner's calendar interest is "what airs today",
 and the season archive is a documented non-goal until asked for).
+*(Slice 3 as landed: the section sits above the trending grid — the grid loads
+more forever, so anything beneath it is unreachable — and the selected day
+renders as one horizontal row of the same 0.65 poster cards at a fixed ~120dp
+width, not a grid of timeline cards.)*
 
 ### 5.3 AniList trending
 
