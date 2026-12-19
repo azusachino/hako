@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -302,9 +301,17 @@ private fun CalendarSection(state: ExploreScreen.State) {
 
 /**
  * Kazumi's week selector (`timeline_week_selector.dart:28-66`): a 28dp-radius `surfaceContainerLow`
- * box with 4dp padding holding a stock `ScrollableTabRow` — divider removed, a tab-filling
- * `primary` pill indicator — whose tabs read Today/Mon..Sun with the day's airing count beneath,
- * the selected label `onPrimary` bold, the others `onSurfaceVariant`. Selecting a day is a local
+ * box with 4dp padding holding a stock `ScrollableTabRow` — divider removed — whose tabs read
+ * Today/Mon..Sun with the day's airing count beneath, the selected label `onPrimary` bold, the
+ * others `onSurfaceVariant`. The tab-filling `primary` pill rides on the selected tab's own
+ * background rather than the `indicator` slot: material3 places that slot's content *above* the
+ * tabs (`ScrollableTabRowWithSubcomposeImpl` places tabs, then divider, then the indicator — its
+ * KDoc: the indicator is stacked on top of the entire TabRow), so a full pill there covered the
+ * selected label (the lead's fix round on 12ed820). A composable's background modifier draws before
+ * its own content, so the label renders over the pill; the trade is the pill snapping between days
+ * instead of `tabIndicatorOffset`'s slide, which only exists in that above-the-tabs layer. The row
+ * itself scrolls the selected day into view: `ScrollableTabData.onLaidOut` centers the selected tab
+ * on first layout and on every selection change, so it is never clipped. Selecting a day is a local
  * redraw: the week was read once.
  */
 @Composable
@@ -322,22 +329,17 @@ private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) 
       containerColor = Color.Transparent,
       edgePadding = 4.dp,
       divider = {},
-      indicator = { tabPositions ->
-        tabPositions.getOrNull(calendar.selectedDay - 1)?.let { position ->
-          Box(
-            Modifier.tabIndicatorOffset(position)
-              .fillMaxSize()
-              .clip(RoundedCornerShape(24.dp))
-              .background(MaterialTheme.colorScheme.primary),
-          )
-        }
-      },
+      indicator = {},
     ) {
       (1..DAYS_PER_WEEK).forEach { day ->
         val selected = day == calendar.selectedDay
         Tab(
           selected = selected,
           onClick = { onSelect(day) },
+          modifier =
+            Modifier.clip(RoundedCornerShape(24.dp))
+              .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+              .testTag("explore.dayTab." + dayLabel(day)),
           text = {
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
@@ -366,7 +368,6 @@ private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) 
               )
             }
           },
-          modifier = Modifier.testTag("explore.dayTab." + dayLabel(day)),
         )
       }
     }
