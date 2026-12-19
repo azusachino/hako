@@ -1,0 +1,684 @@
+# Hako design, from Kazumi's source
+
+What Kazumi's Flutter code actually does, what hako does today, and the Compose
+Material 3 design hako implements next. Written for the owner's approval before
+code changes; the slice list at the end is the build order, Explore first.
+Citations name `vendor/kazumi/lib/...` and `refs/media-tracking-apps/mihon/...`
+relative to the workstation root, and hako paths relative to this repository.
+Every Kazumi and Mihon claim carries a `path:line`; the numbers are read from
+that source. Owner-approved decisions this doc implements: five tabs
+Home · Collection · Explore · Stats · Settings, Kazumi green `#4CAF50` tonal
+spot, system font, Mihon tracker rows, native titles first.
+
+## 0. Shared geometry
+
+Kazumi's alignment grid, from `utils/constants.dart:6-11`: `cardSpace = 8`,
+`safeSpace = 12`, `mdRadius = 10`, `imgRadius = 12`, player aspect `16/10`.
+The grid the rest of this doc uses:
+
+| Token | Value | Kazumi source |
+| --- | --- | --- |
+| Page gutter (compact) | 16dp | `pages/timeline/timeline_page.dart:151`, `pages/collect/collect_library_view.dart:171-172` |
+| Page gutter (wide) | 24–32dp | `timeline_page.dart:151`, `collect_library_view.dart:171-172`, `pages/my/my_space_view.dart:35` |
+| Grid cross gap | 8dp | `pages/popular/popular_page.dart:141` |
+| Grid main gap (posters) | 6dp | `popular_page.dart:139` |
+| List/grid gap (cards, calendar, search) | 12dp | `timeline_page.dart:410-411`, `collect_library_view.dart:373`, `search_widgets.dart:110-111` |
+| Poster ratio | 0.65 | `bean/card/bangumi_card.dart:25`, `pages/collect/collect_library_card.dart:19` |
+| Search cover ratio | 0.7 | `pages/search/search_widgets.dart:136` |
+| Cover radius (default) | 12dp | `network_img_layer.dart:178-186` |
+| Poster card radius | 16dp compact, 20dp wide | `collect_library_card.dart:183` |
+| Tonal container radius | 16dp | `bean/widget/tonal_card.dart:3,18` |
+| Hero/calendar card radius | 28dp | `bean/card/bangumi_timeline_card.dart:28`, `my_space_view.dart:20` |
+| Related-work card radius | 14dp | `pages/info/info_tabview.dart:547-549` |
+| Tracking stats bar radius | 12dp | `pages/info/tracking_sheet.dart:481-482` |
+| Pill indicator radius / height | 24dp / 48dp | `collect_library_controls.dart:44,62` |
+| Connected button group | 40dp high, 2dp gap, corners 8 (pressed 4), selected = full pill | `bean/widget/connected_button_group.dart:8-11,123-128` |
+| Search bar | 64dp (search page), 48dp (inline) | `pages/search/search_page.dart:147`, `collect_library_view.dart:312-330` |
+| App bar | 56dp default, 72dp on tab pages | `bean/appbar/sys_app_bar.dart:95`, `timeline_page.dart:181` |
+| Content max width | 1280 (timeline), 1120 (my space), 1560 (collect) | `timeline_page.dart:153`, `my_space_view.dart:44`, `collect_library_view.dart:170` |
+| Breakpoints | compact 600×480, medium 840×900 | `utils/constants.dart:68-70` |
+
+hako adopts this table as-is; it is the answer to "the alignment is pretty
+bad": one grid, cited above, that every screen obeys.
+
+## 1. Navigation shell
+
+**Kazumi does.** The shell is `ScaffoldMenu` (`pages/menu/menu.dart`).
+Portrait draws a bottom `NavigationBar` with four destinations — 推荐 (home),
+时间表 (timeline), 追番 (collection), 我的 (my) — icons `home`/`timeline`/
+`favorite`/`settings`, selected filled and unselected outlined
+(`menu.dart:142-166`). Landscape draws a `NavigationRail` on a
+`surfaceContainer` background, `groupAlignment: 1`, with a zero-elevation
+`FloatingActionButton` leading that pushes `/search/`, and
+`labelType: NavigationRailLabelType.selected`
+(`menu.dart:181-190`); the content beside the rail sits in a `primaryContainer`
+container clipped to a 16dp top-start/bottom-start radius
+(`menu.dart:128-135,172-174`). The choice is made by `OrientationBuilder`
+(`menu.dart:110`), with the 600/840 width breakpoints available as
+`LayoutBreakpoint` (`constants.dart:68-70`). Tapping the selected tab again is
+a no-op — `_selectDestination` returns early
+(`menu.dart:64-71`). System back pops the tab's own stack, then falls back to
+tab 0, then requires a second press within 2s to exit
+(`menu.dart:75-97`).
+
+**hako today.** The shell is `ShellUi` (`shell/ShellUi.kt`): five stock
+`NavigationBar` items below 600dp and a stock `NavigationRail` at 600dp and
+above (`ShellUi.kt:67-89,96-141`), five destinations Home · Collection · Explore ·
+Stats · Settings (`ShellScreen.kt:30-44`), the rail on `surfaceContainer` and
+the content clipped to a 16dp start radius (`ShellUi.kt:103-123`), each tab
+owning its stack in one Circuit nav stack, reselect popping to the root
+(`ShellScreen.kt:82-88`). Divergence from Kazumi: the rail's destinations are
+top-aligned with no leading action; tab roots share one flat
+`SysAppBar` (`ShellUi.kt:91-141`), while Kazumi gives each tab page its own
+72dp bar (`timeline_page.dart:181`, `pages/my/my_page.dart:50-53`); and the
+rail shows at 600dp by width while Kazumi switches on orientation
+(`menu.dart:110`). hako's width-based switch is the better Android behavior
+and stays; the five tabs are the owner's decision and stay.
+
+**hako will.** Keep the stock `NavigationBar`/`NavigationRail` pair and the
+five destinations; nothing replaces them. Align the details to Kazumi: the
+rail keeps its `surfaceContainer` background (`ShellUi.kt:105`, already true)
+and gains `NavigationRailItem` labels on the selected item only
+(`NavigationRailLabelType.selected` ↔ Compose's always/selected label
+behavior via `NavigationRail`'s own item `label`); no leading FAB — Search
+lives in Explore, so Kazumi's rail search FAB (`menu.dart:184-188`) maps to
+the Explore tab itself. Each tab root renders the shell's 72dp-high flat top
+bar (`SysAppBar` gets an explicit 72dp height on tab roots, Kazumi
+`timeline_page.dart:181`), keeping the pushed screens' own 56dp bars.
+Tab reselect pops to the tab's root (already implemented, `ShellUi.kt`
+`Event.Select`); Kazumi's scroll-to-top is *not* adopted because Kazumi
+does not do it (`menu.dart:66-67`). System back already behaves as Kazumi's:
+pop, then root, then exit.
+
+## 2. Page transitions and the shared-element cover
+
+**Kazumi does.** `pageTransitionsTheme2024` gives Android, iOS and macOS the
+`CupertinoPageTransitionsBuilder` — the horizontal push/pop slide with
+interactive back — and desktop the `FadeUpwardsPageTransitionsBuilder`
+(`constants.dart:28-38`); the settings navigator swaps desktop to
+`FadeForwardsPageTransitionsBuilder` (`constants.dart:41-46`). Every poster
+card and list tile wraps its cover in a `Hero` tagged by the Bangumi subject
+id with `transitionOnUserGestures: true` and a shuttle builder that keeps the
+image rendering through the flight
+(`bean/card/bangumi_card.dart:27-34`, `network_img_layer.dart:41-77`,
+`collect_library_card.dart:348-364`); the detail page carries the matching
+Hero (`bean/card/bangumi_info_card.dart:140-159`). Covers fade in and out over
+120ms (`network_img_layer.dart:124-129`).
+
+**hako today.** `NavigableCircuitContent` animates nothing by default, so
+pushed screens appear without a transition; `CoverImage` uses Coil's
+`crossfade(true)` (`ui/CoverImage.kt`), and there is no shared-element: the
+detail page loads the same cover fresh (`item/ItemUi.kt:282-288`).
+
+**hako will.** Pushed screens (detail, settings sections, add) get the
+Cupertino-style horizontal slide Circuit already supports through its animated
+`NavDecorator`: the incoming screen slides from 100% right while the outgoing
+parallaxes to −25%, reversed on pop, honoring predictive back. Tab switches
+crossfade. The cover becomes a shared element: a `SharedTransitionLayout`
+wraps the shell's navigable content, every poster/list/home/search card's
+cover calls `Modifier.sharedElement(rememberSharedContentState(key =
+"cover:<tracker>:<remoteId>"), animatedVisibilityScope)` and the detail
+header's poster carries the same key — the Compose analog of Kazumi's id-tagged
+`Hero` pair (`bangumi_card.dart:27-34` ↔ `bangumi_info_card.dart:140-159`).
+Cover fades keep Coil's 120ms crossfade, matching `network_img_layer.dart:124-129`.
+
+## 3. Theme and typography
+
+**Kazumi does.** `MaterialApp` with `useMaterial3: true`, light and dark
+schemes both seeded from the chosen color with `colorSchemeSeed`, plus the
+"year 2024" progress-indicator and slider appearances
+(`app_widget.dart:134-155`). The seed default is Flutter `Colors.green`
+`#4CAF50`, stored as `'default'` (`app_widget.dart:123-128`), and the picker
+offers nine colors — green, teal, blue, indigo, `#6750A4`, pink, yellow,
+orange, deep orange (`bean/settings/color_type.dart:1-12`). Dynamic color
+comes from `DynamicColorBuilder` behind a toggle (`app_widget.dart:262-267`),
+dark mode is system/light/dark (`app_widget.dart:117-121`); the settings page
+holds the mode dropdown, the palette dialog, and dynamic-color, system-font
+and OLED toggles (`theme_settings_page.dart:120-260`), the palette laid out
+as nine `PaletteCard` swatches in an 8dp `Wrap`
+(`theme_settings_page.dart:156-176`). OLED enhancement flattens the dark
+theme's scaffold and surface to black with white
+on-surface (`utils/theme.dart:3-13`). The default font is bundled MI Sans
+(`constants.dart:13`); a *use system font* toggle falls back to the platform
+font (`theme_settings_page.dart:209-231`).
+
+**hako today.** The same structure in Compose: nine presets seeded green
+`#4CAF50` first in Kazumi's picker order (`ui/theme/ThemePresets.kt:38-67`,
+citing `lib/bean/settings/color_type.dart`), tonal-spot schemes pinned to the
+2021 spec that Flutter's generator produces (`ThemePresets.kt:77-82`),
+Dynamic on Android 12+, system/light/dark mode, and Pure black that empties
+`background`/`surface`/`surfaceDim`/`surfaceContainerLowest` while keeping
+`surfaceContainerLow` at tone 10 so tonal cards stay visible
+(`ui/theme/Theme.kt:35-53`, `ThemePresets.kt:92-105`). The owner has decided:
+system font, no bundled font — divergence from Kazumi's MI Sans default is
+intentional.
+
+**hako will.** No change to the scheme machinery; it already matches Kazumi's
+derivation. Keep hako's Pure black as the stricter of the two OLED variants —
+Kazumi blackens only scaffold/surface/onPrimary/onSecondary
+(`utils/theme.dart:3-13`) and would dissolve the zero-elevation cards, while
+hako preserves the container tier (AC-76). Typography stays the system font at
+M3 defaults; the weights Kazumi hardcodes per surface (w500 card titles,
+w600/w700 headers and stats) are named in each section below and carried as
+`FontWeight` on stock text styles, not a custom typeface.
+
+## 4. Cards
+
+**Poster card (Kazumi).** `_CollectPosterCard` is raw `Material` in
+`surfaceContainerLow`, radius 16 (cards narrower than 160dp) or 20,
+`Clip.antiAlias`, the 0.65 cover flush to the top corners, then a footer: title
+at 14px w600 height 1.35 (13px compact) clamped to two lines, one 12px detail
+line in `onSurfaceVariant` (rating · status), and a 48dp `more_horiz` status
+menu on the footer's end
+(`collect_library_card.dart:182-199,226-247,409-417`). The card height is
+computed text-scale-aware from `width / 0.65 + footerHeight`
+(`collect_library_card.dart:48-62`). Grid: three columns in portrait; on wide
+screens `floor((contentWidth + spacing) / (minWidth + spacing))` clamped 1–6
+with minWidth 136 (172 on large text), spacing 8 below 600dp, else 12 (16
+landscape), main gap 12 (`collect_library_view.dart:428-447`).
+
+**hako today.** `CollectionUi.PosterCard` is a `TonalCard` (16dp radius,
+`ui/components/TonalCard.kt:34-56`) with a 0.65 cover clipped to 16dp top
+corners, a 10/8-padded footer, `titleSmall` semibold two-line title, a
+kind·progress line and a status menu (`collection/CollectionUi.kt:279-320`) —
+structurally Kazumi's card. Divergences: the grid is
+`GridCells.Adaptive(108.dp)` with 8dp gaps and 12dp content padding
+(`CollectionUi.kt:234-241`) instead of Kazumi's three-column portrait rule and
+12dp main gap; the footer lacks Kazumi's rating/status single-line composition
+(hako's kind·progress line plays that role — acceptable); and the card radius
+never widens to 20dp.
+
+**hako will.** Keep the poster card's structure; tune the numbers to Kazumi's:
+three fixed columns in portrait (Kazumi `collect_library_view.dart:436-441`),
+`GridCells.Adaptive(136.dp)` beyond portrait with 12dp main gap, and 20dp
+radius on card widths ≥160dp. `TonalCard` remains the container (it is stock
+`Card` with `surfaceContainerLow` and pinned 0dp elevation, the Compose
+equivalent of Kazumi's raw `Material` + `tonal_card.dart:14-19`).
+
+**List tile (Kazumi).** `TonalCard` (16dp, `surfaceContainerLow`) with
+`LTRB(12,12,16,8)` padding, an 80×120 cover at radius 8, a 12dp gap, a
+two-line `titleMedium` w700 height-1.35 title, an `onSurfaceVariant`
+`bodySmall` metadata line, and a 40dp-high `FilledButton.tonal` status pill
+(`collect_library_card.dart:255-266,389-407`).
+
+**hako today.** Same 80×120 radius-8 cover and 12dp gap (`CollectionUi.kt:328-360`),
+status drawn as a small `secondaryContainer` pill instead of Kazumi's
+40dp filled-tonal button.
+
+**hako will.** Swap the status pill for a 40dp-high filled-tonal status button
+that opens the same status menu (Kazumi `collect_library_card.dart:389-407`) —
+one control, same gesture, taller touch target.
+
+**Timeline / desk card (Kazumi).** `BangumiTimelineCard`: `surfaceContainerLow`
+card at radius 28 with 12dp padding, cover 88dp wide (80 compact) at radius
+`28 − 12 = 16`, 16dp gap (12 compact), 16px w700 two-line title, 8dp gap, one
+12px `onSurfaceVariant` metadata line, and a footer row holding a stadium
+`secondaryContainer` rating pill (star 16 + score w700) and a `primary`
+bookmark icon for watched titles (`bangumi_timeline_card.dart:27-49,75-90,170-177,115-124,210-250`).
+Grid: 1–3 columns from a 340dp (440 on large text) minimum card width inside a
+1280dp content clamp, 12dp gaps (`timeline_page.dart:148-157,410-413`).
+
+**hako today.** `HomeUi.DeskCard` is a 16dp `TonalCard` row
+(`home/HomeUi.kt:191-266`) with a cover, two-line `titleMedium` bold title,
+unit/plugin subtitle, progress bar and 20dp-radius action pills
+(`HomeUi.kt:267`).
+
+**hako will.** Adopt the timeline card's geometry for Home's desk rows: 28dp
+card radius, 88dp cover at 16dp radius, 12dp card padding, title at
+`titleMedium` w700, metadata `bodySmall` `onSurfaceVariant`, action pills kept
+at 40dp with the 20dp radius they have. The 12dp row gap Kazumi uses
+(`timeline_page.dart:410`) matches hako's existing 12dp spacing
+(`HomeUi.kt:170`).
+
+**Info card (Kazumi).** `BangumiInfoCardV` is a 300dp-high, 950dp-max-width
+header block: `headlineSmall` two-line title, 16dp gap, the 0.65 Hero cover,
+16dp gap, then a metadata column — air date at 20px bold `primary`, vote
+count, score 16px bold `primary` beside five 20px stars, rank 20px bold
+`primary`, and a 120×40 collect button; a fl-chart vote histogram joins on
+widths ≥600dp (`bean/card/bangumi_info_card.dart:123-124,132-134,141-161,170-246,277-280`).
+
+**hako today.** `ItemUi.Header` is a 260dp-min hero with the blurred cover
+behind and a 120dp-wide 0.65 poster beside `headlineSmall` titles, kind/status
+chips and per-language titles (`item/ItemUi.kt:279-340,712-718`).
+
+**hako will.** Keep hako's hero arrangement (it is the Kazumi hero translated
+to a tracking app: local status replaces Kazumi's rank/air-date column) and
+adopt its fixed rhythm: title `headlineSmall` two lines max, 16dp gaps between
+poster, title and chips, poster 0.65 at `shapes.medium` (12dp — already the
+case). The per-item tracker summary moves from `ElevatedCard`
+(`ItemUi.kt:458-460`) — the one shadow-bearing card left in the app — to the
+Mihon stats box described in §9.
+
+## 5. Explore
+
+The owner found Explore empty; v0.3 parked Global Search there
+(`ShellScreen.kt:36`). This section is what fills it.
+
+### 5.1 Bangumi trending
+
+**Kazumi does.** The popular page is a `CustomScrollView`: a pinned, stretching
+`SliverAppBar` with `expandedHeight: 120`, elevation 0, on `surface`
+(`popular_page.dart:160-166`), whose title is the collapsing tag selector —
+`headlineMedium` text that lerps 28→20px and w700→w500 as it collapses
+(`popular_page.dart:180-186`) and opens a menu of 热门番组 plus the 15
+`defaultAnimeTags` (`popular_page.dart:198-201`, `constants.dart:206-222`).
+The grid is 3 columns, 5 above 600dp, 6 above 840
+(`popular_page.dart:127-132`), 8dp cross / 6dp main gaps, each cell's height
+`width / columns / 0.65 + textScale × 32`
+(`popular_page.dart:139-144`). Infinite scroll loads the next batch within
+200px of the end (`popular_page.dart:53-56`) behind a 300ms-fading
+`LinearProgressIndicator(minHeight: 4)` (`popular_page.dart:74-82`); a FAB
+scrolls back to top over 350ms (`popular_page.dart:118-121`). Fetch errors
+render a retry widget in a 400dp slot (`popular_page.dart:88-102`). Data: GET
+`https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=n`, reading
+`data[].subject`
+(`request/apis/bangumi_api.dart:169-190`,
+`request/config/api_endpoints.dart:83,91`); a tag selection switches to
+POST `https://api.bgm.tv/v0/search/subjects?limit=100&offset=0` with a
+`{keyword: '', sort: 'rank', filter: {type: [2], tag: [...], rank, nsfw: false}}`
+body (`bangumi_api.dart:100-167`).
+
+**hako today.** Explore renders `SearchScreen` only (`ShellScreen.kt:36`);
+the trending endpoint is unread and hako's Bangumi client has no trending
+operation (`trackers/`).
+
+**hako will.** Explore becomes a screen with three stacked sections —
+Bangumi trending, the weekly calendar (§5.2), AniList trending (§5.3) — and
+keeps search reachable from the top bar's search glyph. Trending: a
+`LazyVerticalGrid` inside the scroll with Kazumi's 3/5/6 columns at
+600/840dp window width, 8/6dp gaps, 0.65 poster cards (§4's poster card with
+`bangumi_card.dart`'s footer: w500 two-line title). The tag selector is
+Kazumi's app-bar dropdown rendered as a 48dp tonal outlined menu button beside
+the section header (Compose `ExposedDropdownMenu` or `DropdownMenu` anchored
+to a `TextButton` — Kazumi's `KazumiMenuButton`), listing the same 15 tags
+plus *Popular*. New read-only operations in `:trackers`:
+`BangumiClient.trending(limit, offset)` against
+`next.bgm.tv/p1/trending/subjects` and `BangumiClient.tagged(tag, limit,
+offset)` against `/v0/search/subjects`, each with MockEngine tests per the
+project's client rules; unauthenticated, like the existing public search
+(v0.3 slice 3's precedent). Load-more at 200px from the end drives a
+4dp-high `LinearProgressIndicator` under the section header.
+
+### 5.2 Weekly calendar
+
+**Kazumi does.** The timeline page opens a 7-tab controller on today's weekday
+(`timeline_page.dart:137-139`) under a 72dp app bar
+(`timeline_page.dart:181`). The week selector is a `surfaceContainerLow`
+container at radius 28 with 4dp padding holding a `TabBar`: divider height 0,
+tab-filling `primary` indicator at radius 24 with the elastic indicator
+animation, selected label `onPrimary` w700 `labelLarge`, unselected
+`onSurfaceVariant`; each tab reads 今天/周X above the day's airing count
+(`timeline_week_selector.dart:28-66,16-17`), 48–112dp per tab, scrollable
+when seven do not fit (`timeline_week_selector.dart:25-26`). Days are grids
+under §4's timeline card rules; empty days show a GeneralEmptyState with a
+clear-filter action (`timeline_page.dart:383-402`). A season picker — app-bar
+button in narrow portrait, headline header otherwise — opens an adaptive
+bottom sheet at maxHeightFactor .86 listing 20 years × four 48dp season
+buttons, the selected one on `secondaryContainer`
+(`timeline_page.dart:56-99,295-330`). Data: GET
+`https://next.bgm.tv/p1/calendar`, seven day keys `1..7`, each entry's
+`subject` (`bangumi_api.dart:14-36`); season switching falls back to the
+`/v0/search/subjects` air-date filter (`bangumi_api.dart:38-53`).
+
+**hako will.** One calendar section on Explore: the day selector is a stock
+`PrimaryScrollableTabRow`-style `TabRow` (Compose) with a custom full-pill
+`primary` indicator — the same pill-indicator component §7 introduces for
+Collection — inside a 28dp-radius `surfaceContainerLow` box with 4dp padding,
+defaulting to today. Each day is a 12dp-gap grid of timeline-card rows
+(§4's timeline card). The Bangumi calendar operation lands in `:trackers`
+(`next.bgm.tv/p1/calendar`, MockEngine-tested), mapped into hako's existing
+display model; hako shows only the current week (Kazumi's season sheet is
+*not* adopted for v0.4 — the owner's calendar interest is "what airs today",
+and the season archive is a documented non-goal until asked for).
+
+### 5.3 AniList trending
+
+**Kazumi does (no AniList trending).** Kazumi tracks AniList bindings but has
+no AniList discovery surface (`pages/info/anilist_search_page.dart` is search
+only). There is nothing to copy here; this is hako's own extension.
+
+**hako will.** A second trending section beneath Bangumi's, from AniList's
+GraphQL `Page(media(type: ANIME), sort: TRENDING_DESC)` — hako's AniList
+client already speaks the schema for search (`trackers/`), so this is one new
+read-only query operation with MockEngine tests. Rendered as the same poster
+grid with a small source chip per card (Bangumi/AniList), so a tap can route
+to the right tracker's detail/add flow. Order: Bangumi first (the owner's
+primary tracker), AniList second, search on top.
+
+### 5.4 Search
+
+**Kazumi does.** The search page's `SearchBar` is 64dp high, elevation 0, on
+`surfaceContainerHigh`, with a leading search icon and clear/image-search
+trailing icons (`search_page.dart:144-153`); the header sits 24dp from the top
+pre-search, 8dp after, 16dp below (`search_page.dart:155-159`) and pins above
+results once a query is submitted (`search_page.dart:383-400`). Pre-search
+shows a filter entry row (radius 20 `ListTile`) and up to 10 recent queries
+with a manage mode (`search_page.dart:180-233`). Results run under a
+`titleMedium` w600 header with a sort menu and a `tune` `IconButton` whose
+6dp `Badge` dot marks active filters, plus a `bodySmall` count line
+(`search_page.dart:260-285`); the grid is `max(2, width/180)` columns, 12dp
+cross / 20dp main gaps (`search_widgets.dart:104-114`), of transparent
+borderless cards: 0.7 cover at radius 16, 10dp gap, two-line `titleSmall` w600
+title, 4dp gap, star-14 score + year line (`search_widgets.dart:136-170`).
+Load-more triggers within 360px of the end (`search_page.dart:88-92`), the
+footer alternating a 32dp loading spinner, a *load more* button and an end
+note (`search_page.dart:302-325`, spinner `search_widgets.dart:203-220`).
+
+**hako today.** The search field is a hand-built 32dp-radius `Surface` around
+an `OutlinedTextField` at min 64dp on `surfaceContainerHigh`
+(`search/SearchUi.kt:105-130`) — not a stock `SearchBar`; results and recents
+exist (`SearchUi.kt:88-97,150-193`) and the bar already pins.
+
+**hako will.** Replace the hand-built field with the stock M3 `SearchBar`
+(64dp pill, `surfaceContainerHigh`, leading query icon, clear trailing icon)
+— this retires the last hand-built text-entry surface. Keep the recents and
+the pinned behavior; adopt Kazumi's 0.7 borderless result card and
+`max(2, width/180)` columns with 12/20dp gaps for the results grid (today's
+grid numbers come from the add flow, not this spec). The result count line
+moves under the bar as `bodySmall` `onSurfaceVariant`.
+
+## 6. Item detail
+
+**Kazumi does.** The info page is a `NestedScrollView` over a
+`SliverAppBar.medium` (`info_page.dart:337`) whose `expandedHeight` is
+`308 + tab bar + toolbar` (`info_page.dart:379-385`), scrolledUnderElevation 0,
+title collapsing to the subject name, back arrow, collect action appearing
+when scrolled, and an actions menu (`info_page.dart:337-410`). The flexible
+space holds the info card (§4) over a blurred cover backdrop: the image
+rastered at half size, blurred at sigma 15, modulated with 40% white, and
+feathered 48dp into the scaffold background at the bottom
+(`info_page.dart:479-483,555-568`). Below, a scrollable centered `TabBar`
+with no divider switches five lazy-loaded tabs — overview, comments,
+characters, relations, staff — each tab fetching on first visit
+(`info_page.dart:424-429,205-218`), with a skeleton minimum loading time of
+600ms (`info_page.dart:54-55,318-327`). Related works are 108dp-high cards:
+`surfaceContainerLow`, radius 14, 8dp padding, a 92dp-tall 0.65 cover up to
+42% of the card width, a two-line `titleSmall` w600 title and the relation
+label in `primary`
+(`info_tabview.dart:528-531,543-549,556-570,590-603`). 开始观看 is a
+`FloatingActionButton.extended` opening a source sheet at maxHeightFactor
+0.88 (`info_page.dart:576-582,306-315`).
+
+**hako today.** `ItemScreen` draws its own hero — blur 24dp, a
+transparent→surface gradient (0.45 at 55%, 0.8 at full) — with the 120dp
+poster, `headlineSmall` title, per-language titles and kind/status chips
+(`ItemUi.kt:279-340`); trackers render as `ElevatedCard`s (`ItemUi.kt:458-460`);
+related works are `RelatedWorks.kt` rows opened from Bangumi relations; no
+tabs; no skeleton; no collapsing bar.
+
+**hako will.** One column, Kazumi's rhythm: a `LargeTopAppBar`-style pinned
+header is *not* adopted (hako's hero carries the poster the shared element
+flies to); instead the existing hero gains Kazumi's exact treatment — blur
+reduced from 24dp toward Kazumi's effective strength (sigma 15 at half
+raster ≈ a soft 8–12dp full-res blur; hako will rasterize at 0.5 and blur 15dp
+on the half-size draw, matching `info_page.dart:479-535`), the 40% white
+modulate in light mode, and the 48dp bottom feather into `surface`
+(hako's gradient stops 0.45/0.8 already approximate
+`info_page.dart:557-568` and stay). Below the hero: title, native-first
+titles, kind/status chips (owner: native titles first), the 40dp tracking
+summary button, then a `PrimaryTabRow` — Overview (status, progress,
+correction and the activity slice) and Related — no-divider, scrollable,
+centered when they
+fit (`info_page.dart:424-429`). Related cards adopt the 108dp/14dp/radius-14
+geometry above. The tracker section becomes the Mihon stats box of §9,
+replacing the `ElevatedCard`s. Progress correction keeps Rule 4's dialog; a
+skeleton (minimum 600ms, Kazumi's anti-flicker floor
+`info_page.dart:54-55`) covers the first hydrating frame.
+
+## 7. Collection
+
+**Kazumi does.** The collect page titles itself in a 72dp app bar
+(`collect_page.dart:97-108`). The library header is two rows
+(`collect_library_view.dart:229-273`): the status `TabBar` — scrollable,
+start-aligned, divider 0, a `primary` pill indicator at radius 24 with elastic
+animation, 48dp tabs with 16dp horizontal padding and a 64dp minimum, labels
+`titleSmall` w500 that turn w700 when selected, selected text `onPrimary` on
+the pill, unselected `onSurfaceVariant`
+(`collect_library_controls.dart:22-77`) — then a controls row: an inline
+48dp `SearchBar` (elevation 0, `surfaceContainerLow`, 16dp horizontal
+padding, `collect_library_view.dart:312-330`), a sort menu
+(recently-changed/title/rating/air-date, `collect_library_query.dart:5-10`),
+and the M3 Expressive `ConnectedButtonGroup` grid/list switch
+(`collect_library_controls.dart:79-100`), 12dp between the rows
+(`collect_library_view.dart:229-273`). Counts ride
+each tab's semantics and a `labelLarge` `onSurfaceVariant` count label
+(`collect_library_view.dart:300-310`). Search narrows by every whitespace term
+across cn/romaji/alias names (`collect_library_query.dart:17-33`); expanding
+search resets scroll (`collect_library_view.dart:123-137`).
+
+**hako today.** `CollectionUi` has the pill `TabBar` hand-built from `Box`es —
+48dp, 24dp radius, selected `primary`/`onPrimary` bold, unselected drawn as
+`surfaceContainerLow` pills
+(`ui/components/TabBar.kt:29-76`) — and the count inside the label
+(`TabBar.kt:22`); the filter row is count + sort + inline search +
+`ConnectedButtonGroup` (`CollectionUi.kt:130-227`), the toggle hand-built at
+40dp/2dp gap/20-8dp corners on `surfaceContainer`/`secondaryContainer`
+(`ui/components/ConnectedButtonGroup.kt:28-70`), and pull-to-refresh is stock
+`PullToRefreshBox` (`CollectionUi.kt:106`).
+
+**hako will.** Two component replacements, both toward stock M3:
+
+- The status pills become a stock `PrimaryScrollableTabRow`/`TabRow` with a
+  custom full-pill `primary` indicator (Compose `TabRow(indicator = ...)`) in
+  a plain row — Kazumi draws unselected tabs *bare*, no `surfaceContainerLow`
+  background (`collect_library_controls.dart:44-56`), so the hand-built
+  unselected pill background goes away; selected label w700 `onPrimary`,
+  unselected `onSurfaceVariant`, 48dp tabs. `TabBar.kt`'s `PillTab`/count
+  contract stays (semantics + counts), only the drawing changes. The same
+  component serves the calendar day selector (§5.2) and Explore's section
+  tabs.
+- The grid/list toggle becomes the stock M3 Expressive
+  `ConnectedButtonGroup` (Compose material3 1.5, BOM 2026.09), which ships
+  the exact tokens Kazumi's Flutter widget replicates — 40dp height, 2dp gap,
+  8dp inner corners collapsing to a full pill when selected, pressed-corner
+  4dp (`bean/widget/connected_button_group.dart:8-11,123-128`) — deleting
+  `ConnectedButtonGroup.kt`'s hand-built surfaces.
+
+Grid columns and poster geometry per §4. Everything else (All + five status
+tabs with live counts, kind chips, sort, query matching all title languages,
+persisted view mode) is already the owner-approved contract and stays.
+
+## 8. Stats
+
+**Kazumi does.** The my page is a 72dp app bar over `MySpaceView`
+(`my_page.dart:46-67`). The stats panel is `primaryContainer` at radius 28
+(compact; `surfaceContainerHigh` at 48 on wide) with 24/16dp padding, a
+compact header row (sunny-shape badge + `titleSmall` w700), and the two
+counts — `displaySmall` w800 with tabular figures above `labelMedium` labels,
+divided by a 32dp `onPrimaryContainer`-at-16% vertical rule
+(`my_space_view.dart:245-247,318-345,295-305`). Every tile is an expressive
+action: press scales to .97 over 150ms and springs back over 300ms while the
+radius collapses to 16 (`my_space_view.dart:666-690`); tool tiles sit on
+`secondaryContainer`/`tertiaryContainer`/`surfaceContainer`
+(`my_space_view.dart:84-115`), and the preferences strip is a connected
+button group of 24/8dp-radius container buttons
+(`my_space_view.dart:499-595`). Compact layout stacks the panel, the tool
+pairs, then grouped settings tiles (`my_space_view.dart:137-204`).
+
+**hako today.** `StatsUi.Hero` is already `primaryContainer` at 28dp with
+`displaySmall` ExtraBold tabular numerals and weight-based cells
+(`stats/StatsUi.kt:86-146`) — the Kazumi panel, minus its divider color,
+badge and press motion. Sections are 16dp `TonalCard`s
+(`StatsUi.kt:149,242,277`).
+
+**hako will.** Keep the hero; add Kazumi's three refinements: the 32dp
+vertical dividers at `onPrimaryContainer` 16% (`my_space_view.dart:295-305`),
+the compact header row (badge optional; the `titleSmall` w700 label is what
+carries), and the press-scale .97 on hero and cards (Compose:
+`Modifier.pressScale()`-style interaction-driven `animateFloatAsState` —
+Kazumi's 150ms in / 300ms ease-out-back out, `my_space_view.dart:676-682`).
+Section cards stay 16dp `TonalCard`; the 14-day bars and heatmap stand as
+built.
+
+## 9. Trackers (Mihon)
+
+**Mihon does.** The per-item tracking sheet lists one row per tracker inside a
+16dp-padded, 24dp-spaced column
+(`presentation/track/TrackInfoDialogHome.kt:85-98`). A bound row: the tracker
+logo at 48dp clipped to `shapes.medium` (12dp), tap opens the tracker's site
+and long-press copies the link (`components/TrackLogoIcon.kt:17-34`); a
+48dp-high title block that tap-rebinds (search again) and long-press copies
+the title; a `VerticalDivider`; and an overflow menu — open in browser, copy
+link, remove (`TrackInfoDialogHome.kt:186-217,326-374`). Under it, the stats
+box: 12dp top gap, `surfaceContainerHighest`, 8dp padding, inner 6dp clip,
+cells equal-weight and 12dp-padded — status | chapters | score, each
+`bodyMedium`, centered, placeholders at 50% alpha
+(`TrackInfoDialogHome.kt:219-232,240-262,278-301`). An unbound row is logo +
+*Add tracking* `TextButton` (`TrackInfoDialogHome.kt:304-322`). The settings
+row (`more/settings/widget/TrackingPreferenceWidget.kt:35-115`): logo, tracker
+name at `titleLarge` medium, signed-in username at `bodyMedium` beneath,
+then a refresh icon button (24dp spinner while refreshing) and a green check
+`0xFF4CAF50` when logged in.
+
+**hako today.** `TrackingSheet` is a 28dp-corner sheet
+(`tracking/TrackingSheet.kt:170`) with per-plugin rows and a 2-cell
+`surfaceContainerHighest` bar at radius 12 (`TrackingSheet.kt:302`); the
+detail page's tracker summary is an `ElevatedCard` (`ItemUi.kt:458-460`);
+Settings → Trackers rows exist with enable/pin toggles (owner-approved spec).
+
+**hako will.** Adopt Mihon's row as the tracking-row contract, replacing
+hako's ad-hoc compositions:
+
+- `TrackingSheet` rows: 48dp logo (`TrackerLogo`, clipped 12dp), 48dp title
+  block (tap = re-match, already implemented), divider, overflow menu
+  (open URL, copy link, episode offset, unlink); the stats bar becomes
+  Mihon's geometry — 12dp above, `surfaceContainerHighest`, 8dp outer + 6dp
+  inner clip, equal-weight 12dp-padded cells, bodyMedium centered, missing
+  values at 50% alpha — with hako's two cells [status | progress/total]
+  (score stays out of scope per intent).
+- The detail summary card drops `ElevatedCard` for the same
+  `surfaceContainerHighest` box (zero-elevation rule restored app-wide).
+- Settings → Trackers rows keep hako's Enable/Pin toggles and add Mihon's
+  signed-in affordances: account name at `bodyMedium` under the tracker name,
+  a refresh action, and the `0xFF4CAF50` check when signed in
+  (`TrackingPreferenceWidget.kt:92-116`) — the same green as the theme seed,
+  already hako's default.
+
+## 10. Settings
+
+**Kazumi does.** Settings is grouped: four groups (播放, 资源, 应用, 其他) of
+icon + title + description tiles rendered as `ContentSection` groups — a
+`titleSmall` `primary` w600 header 8dp above a 16dp `TonalCard` holding the
+tiles (`settings_page.dart:32-116`, `bean/widget/content_section.dart:41-79`).
+Above 600dp it becomes a two-pane layout: a 280dp rail of 56dp-high,
+28dp-radius destinations — selected on `secondaryContainer`, 24dp icon,
+`labelLarge` — beside the section's pane
+(`settings_page.dart:241-262,356-410`); the pane's pushes use the fade-forwards
+transition on desktop (`constants.dart:41-46`). Theme settings: mode dropdown,
+palette dialog of nine `PaletteCard` swatches in an 8dp `Wrap`, dynamic-color
+and system-font and OLED toggles (`theme_settings_page.dart:120-260`).
+
+**hako today.** `SettingsScreen` is a flat index of six sections —
+Appearance, Collection, Sync, Trackers, Backup, About — each with title,
+summary line and Material glyph, pushed as its own screen on the tab's stack
+(`settings/SettingsScreen.kt:43-64`).
+
+**hako will.** Keep the six sections and the per-section screens (hako's
+sections are the owner's decision; Kazumi's group titles do not map). Adopt
+the presentation: the index renders the six rows as one or two
+`ContentSection`-style groups — `titleSmall` `primary` w600 header over a 16dp
+`TonalCard` of rows — and, at ≥600dp, the two-pane 280dp rail with 56dp/28dp
+selected-on-`secondaryContainer` destinations (`settings_page.dart:356-410`),
+so the Appearance section's picker (§3) and each section's rows sit in
+Kazumi's settings surface.
+
+## 11. Sync indicator
+
+**hako today.** The shell's top bar always draws the Sync pill at every tab
+root (`ShellUi.kt:132-141`), colored by overall state
+(`ShellScreen.kt:46-69`).
+
+**hako will (owner decision).** Hide it when nothing is signed in: the shell
+state gains the signed-in plugin count (the repository's `Library` already
+knows `signedOut` per tracker, `ShellScreen.kt:46-69`), and `ShellTopBar`
+draws the pill only when at least one plugin is signed in; a signed-out app
+shows just the tab title, like Kazumi's quiet bars. The pull-to-refresh and
+Settings → Sync paths remain the ways to sync before signing in anywhere.
+
+## 12. Empty, loading and error states
+
+**Kazumi does.** `GeneralEmptyState` centers a `secondaryContainer` icon badge
+(88dp, 36dp icon; 56/28 compact), a `titleLarge` w700 (compact:
+`titleMedium`) header, and optional tonal action buttons in an 8dp wrap,
+max width 440 (`bean/widget/empty_state_widget.dart:18-79`); pages specialize
+the copy per cause (`collect_library_view.dart:460-476`,
+`timeline_page.dart:383-402`). Errors render `BangumiMirrorErrorWidget` with a
+retry (`popular_page.dart:88-102`, `timeline_page.dart:237-252`); load-more
+runs behind the 4dp linear bar or a 32/40dp spinner
+(`popular_page.dart:74-82`, `search_widgets.dart:203-220`); detail hydrates
+behind a skeleton held ≥600ms (`info_page.dart:54-55`).
+
+**hako today.** Empty states are local `Text`/icon compositions per screen
+(`collection/CollectionUi.kt:425` `Empty`, `SearchUi.kt:88-97` "No results" plain text,
+`HomeUi.kt` `EmptyDesk`); pull-to-refresh is stock; there is no retry surface
+or skeleton.
+
+**hako will.** One shared `EmptyState` composable — `secondaryContainer` 56dp
+icon badge, `titleMedium`/`titleLarge` w700 line, optional tonal action —
+used by Home, Collection, Explore and Search with per-cause copy
+("Nothing tracked yet · Search to add", "No results", per-tab counts zero),
+plus one `ErrorState` (message + *Retry*) for failed trending/calendar/search
+loads, and a 4dp `LinearProgressIndicator` under section headers during
+load-more. Kazumi's 600ms skeleton floor is adopted on the detail page only
+(§6). Loading the trending/calendar sections shows the empty-state badge with
+a spinner until first data.
+
+## 13. What stays hako's
+
+Deliberate divergences, so they are not "fixed" later by mistake:
+system font (no MI Sans bundle); five tabs (Kazumi has four and a rail FAB);
+width-based rail switch (Kazumi uses orientation); hako's stricter Pure black;
+no season-archive sheet in v0.4; no comment/character/staff tabs (out of
+hako's scope); no AniList mirror fallbacks (Kazumi's `api.kazumi.fyi` is its
+own infrastructure).
+
+## 14. Slice list
+
+Ordered implementation slices; each is one behavior with its files and its
+done-when. Explore first, per the owner's complaint. Every slice runs
+`make check`, and a slice that adds a client operation updates the tracker's
+spec text in the same commit per the project rule.
+
+1. **Explore: Bangumi trending.** `explore/` (new ExploreUi/Presenter behind
+   `Destination.EXPLORE`), `trackers/` `BangumiClient.trending`
+   (`next.bgm.tv/p1/trending/subjects`), repository wiring. Done when: the
+   Explore tab renders the trending grid from live-shaped MockEngine data,
+   3 columns portrait, 0.65 poster cards, `make validate` green.
+2. **Explore: tag selector.** The 15-tag menu over `/v0/search/subjects`
+   (`BangumiClient.tagged`). Done when: choosing a tag swaps the grid's
+   source and title.
+3. **Explore: weekly calendar.** `BangumiClient.calendar` (`/p1/calendar`),
+   day `TabRow` defaulting to today, per-day timeline-card lists. Done when:
+   each weekday shows that day's airing titles.
+4. **Explore: AniList trending.** AniList trending query operation, second
+   section with source chips. Done when: both sections render and a tap
+   routes to the right tracker flow.
+5. **Shared-element covers.** `SharedTransitionLayout` in the shell, cover
+   keys on Collection/Home/Search/Explore cards ↔ detail poster. Done when:
+   tapping any card flies its cover into the detail hero, both directions.
+6. **Pill `TabRow` + stock `ConnectedButtonGroup`.** Replace
+   `ui/components/TabBar.kt`'s drawing with a stock `TabRow` pill indicator
+   (bare unselected labels) and delete `ConnectedButtonGroup.kt` for the
+   stock expressive group; Collection, then Calendar adopt them. Done when:
+   the components' tests read the same state off stock components, and
+   Kazumi's bare-unselected look matches `collect_library_controls.dart:44-56`.
+7. **Home desk cards to timeline-card geometry.** 28dp radius, 88/16dp cover,
+   w700 title, 12px metadata line, 40dp pills. Done when: Home rows match
+   `bangumi_timeline_card.dart`'s numbers and `HomeUiTest` still passes.
+8. **Detail page pass.** Blur at Kazumi's raster/sigma, white-modulate light
+   backdrop, 48dp feather, `PrimaryTabRow` (Overview/Related), related cards
+   108dp/14dp, tracker summary + sheet bars to Mihon's stats box, 600ms
+   skeleton, `ElevatedCard` removed. Done when: `ItemUiTest` +
+   `TrackingSheetPresenterTest` pass on the new geometry.
+9. **Settings groups + tracker rows.** `ContentSection`-style grouped index,
+   two-pane 280dp rail ≥600dp, Mihon tracker-row affordances (username,
+   refresh, green check), sync pill hidden when nothing is signed in.
+   Done when: `TrackersPresenterTest` and a shell test show the pill absent
+   with zero signed-in plugins.
+10. **Transitions.** Slide push/pop with predictive back on pushed screens,
+    crossfade on tab switch, Coil crossfade pinned at 120ms. Done when: a
+    pushed screen animates in/out and back-gesture cancellation restores the
+    previous screen.
+
+Each slice lands as its own PR; spec/plan/verification rows for Explore's
+client operations are written with slice 1.
