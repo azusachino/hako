@@ -3,8 +3,8 @@ package com.azusachino.hako.shell
 import androidx.annotation.DrawableRes
 import com.azusachino.hako.R
 import com.azusachino.hako.data.Library
+import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.home.HomeScreen
-import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsScreen
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -17,10 +17,11 @@ import kotlinx.serialization.Serializable
 /**
  * AC-57's five destinations, in the bar and rail's order (the owner's decision of 2026-12-19, after
  * Search and Settings kept rendering under another tab's title). Each is the root of its own back
- * stack: Home is the active desk, Collection the full shelf, Explore hosts Global Search until a
- * later slice adds the popular and calendar sections, Stats the activity read, and Settings the
- * index of its six sections — a section's own screen is pushed above it on the Settings tab's
- * stack, with its back arrow and title. [icon] is the app's own vector drawable, a Material glyph.
+ * stack: Home is the active desk, Collection the full shelf, Explore the Bangumi trending grid
+ * (design.md §5.1, §14 slice 1) with Global Search above it from the tab's top-bar glyph, Stats the
+ * activity read, and Settings the index of its six sections — a section's own screen is pushed
+ * above it on the Settings tab's stack, with its back arrow and title. [icon] is the app's own
+ * vector drawable, a Material glyph.
  */
 enum class Destination(
   val screen: Screen,
@@ -29,7 +30,7 @@ enum class Destination(
 ) {
   HOME(HomeScreen, "Home", R.drawable.ic_nav_home),
   COLLECTION(CollectionScreen, "Collection", R.drawable.ic_nav_library),
-  EXPLORE(SearchScreen, "Explore", R.drawable.ic_nav_explore),
+  EXPLORE(ExploreScreen, "Explore", R.drawable.ic_nav_explore),
   STATS(StatsScreen, "Stats", R.drawable.ic_nav_stats),
   SETTINGS(SettingsScreen, "Settings", R.drawable.ic_nav_settings);
 

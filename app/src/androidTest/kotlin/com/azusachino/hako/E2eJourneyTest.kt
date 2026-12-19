@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -63,9 +64,9 @@ import org.junit.runners.model.Statement
  * the steps build on each other the way the spec's story does:
  *
  * 1. The Settings tab → Trackers signs Hardcover in — the one paste the spec keeps (AC-40).
- * 2. The Explore tab hosts Global Search, which asks the pinned plugins at once; one answer is
- *    saved with *Mark Finished* (COMPLETED at the result's total) and another with *Add to
- *    Collection* (AC-59 to AC-61).
+ * 2. The Explore tab's top-bar glyph opens Global Search, which asks the pinned plugins at once;
+ *    one answer is saved with *Mark Finished* (COMPLETED at the result's total) and another with
+ *    *Add to Collection* (AC-59 to AC-61).
  * 3. Home, offline: `+1` logs at once and leaves the write owed; reconnecting drains it into the
  *    fake (rules 1 and 2).
  * 4. A pull silently auto-links one collection entry onto the owner's old shelf item (rule 14, zero
@@ -115,13 +116,14 @@ class E2eJourneyTest {
     awaitText(HARDCOVER_OWNER)
   }
 
-  // 2. AC-59 to AC-61: the Explore tab hosts Global Search (AC-57); the Book chip narrows the
-  // pinned
+  // 2. AC-59 to AC-61: the Explore tab's root is the trending grid (design.md §5.1); its top-bar
+  // glyph opens Global Search, pushed on the tab's own stack. The Book chip narrows the pinned
   // plugins to the two that carry books; one answer is Mark Finished at its total, the other is
   // Add to Collection. Each save pops the sheet back to a fresh search, so the second title is
   // asked for again — and the first one now carries the In Collection badge.
   private fun searchAndSaveTwoTitles() {
     tapTab("Explore")
+    openGlobalSearch()
     awaitText(SEARCH_PLACEHOLDER)
     searchUntilAnswered(QUERY, listOf(WIZARD_TITLE, DARKNESS_TITLE))
     compose.onNodeWithText(WIZARD_TITLE).performClick()
@@ -133,6 +135,12 @@ class E2eJourneyTest {
     compose.onNodeWithText(DARKNESS_TITLE).performClick()
     awaitText("Add to Collection")
     compose.onNodeWithText("Add to Collection").performClick()
+  }
+
+  /** design.md §5: the Explore tab keeps search reachable from its top-bar glyph. */
+  private fun openGlobalSearch() {
+    awaitContentDescription("Search")
+    compose.onNodeWithContentDescription("Search").performClick()
   }
 
   /** The kind chip, the query and the IME search action, the way the screen is driven. */

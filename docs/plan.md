@@ -126,6 +126,23 @@ Paths under `app/` are relative to `app/src/main/kotlin/com/azusachino/hako/` (w
 
 AC-78 is the owner's live check on a physical phone after Slice 12.
 
+## v0.4
+
+The Kazumi-study implementation slices of [design.md](design.md) §14, Explore first. Each lands as its own PR; a slice that adds a client operation writes its spec and verification rows in the same commit. The rows below are the queue; design §14 names each slice's files and done-when.
+
+| # | Slice | Done when |
+| --- | --- | --- |
+| 1 | **Explore: Bangumi trending.** `explore/` (new ExploreScreen/Presenter/Ui behind `Destination.EXPLORE`), `:trackers` `BangumiTracker.trending` (`next.bgm.tv/p1/trending/subjects`) through the `TrendingSource` port, the shell's Explore top-bar search glyph, journey opens search from the glyph | `make validate` exits 0, with the named tests in [verification](verification.md#v04-criterion-to-evidence) |
+| 2 | **Explore: tag selector.** The 15-tag menu over `/v0/search/subjects` (`BangumiClient.tagged`) | choosing a tag swaps the grid's source and title |
+| 3 | **Explore: weekly calendar.** `BangumiClient.calendar` (`/p1/calendar`), day `TabRow` defaulting to today | each weekday shows that day's airing titles |
+| 4 | **Explore: AniList trending.** AniList trending query, second section with source chips | both sections render and a tap routes to the right tracker flow |
+| 5 | **Shared-element covers.** `SharedTransitionLayout` in the shell | tapping any card flies its cover into the detail hero, both directions |
+| 6 | **Pill `TabRow` + stock `ConnectedButtonGroup`.** Stock pill indicator, stock expressive group | the components' tests read the same state off stock components |
+| 7 | **Home desk cards to timeline-card geometry.** Kazumi timeline card numbers | Home rows match `bangumi_timeline_card.dart` and `HomeUiTest` still passes |
+| 8 | **Detail page pass.** Blur, `PrimaryTabRow`, stats box, 600ms skeleton | `ItemUiTest` + `TrackingSheetPresenterTest` pass on the new geometry |
+| 9 | **Settings groups + tracker rows.** Grouped index, two-pane rail, Mihon rows | `TrackersPresenterTest` and a shell test show the pill absent with zero signed-in plugins |
+| 10 | **Transitions.** Slide push/pop, crossfade on tab switch, 120ms Coil crossfade | a pushed screen animates in/out and back-gesture cancellation restores the previous screen |
+
 - Slices 1 -> 2 -> 3 -> 4 -> 5 form the serial spine; once Slice 5 lands, Slices 6, 7, 8, and 10 can run in parallel lanes with disjoint `Owns` directories.
 - Slice 9 depends on Slice 8's `Add & Track` sheet entry point for related works; Slice 11 removes legacy `inbox/` once Slice 6 replaces it with Home triage.
 

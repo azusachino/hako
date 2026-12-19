@@ -101,6 +101,14 @@ The gates stay `make check`, `make validate`, and `make e2e`. Each v0.3 criterio
 | AC-77 | Slice 12's `make e2e` with `ANDROID_SERIAL` naming an API 35 emulator, where `E2eJourneyTest.theWholeV03JourneyFromSignInToStats` drives the whole 3-tab journey on the debug fakes: Settings → Trackers token sign-in, Global Search `Mark Finished` (the In Collection badge proves the save) and `Add to Collection` (Home shows the item, then `1 / 300` after the `+1`), Home offline `+1` and the reconnect drain the fake receives, a pull whose Rule 14 entry links silently (no echo, no `REMOTE_PULL` row; `5 / 12` read in the TrackingSheet) while the stray one raises the banner and `TriageSheet`, and the Stats hero, in-progress line and Recent log reading the journey back |
 | AC-78 | The owner's live check below, extended by step 8 |
 
+## v0.4 criterion to evidence
+
+The gates stay `make check`, `make validate`, and `make e2e`. Each v0.4 slice is proved by the done-when of the [design.md](design.md) §14 slice that builds it.
+
+| Slice | Evidence |
+| --- | --- |
+| §14.1 Explore: Bangumi trending | `:trackers` `MockEngine` tests on the live-shaped fixture (shaped from a read-only `GET https://next.bgm.tv/p1/trending/subjects?type=2&limit=2`): `BangumiTrackerTest.trendingAsksTheNextHostUnauthenticatedAndMapsLikeSearch` (the exact URL, no `Authorization` header, both names and the widest cover mapped like a search result), `trendingOfAnEmptyPageIsEmpty`, `trendingSkipsAnEntryWithoutASubject`, `trendingTreatsANamelessSubjectAsRetryable`, and `trendingMapsEveryFailure` (rule 10's cases) — and `:app` `ExplorePresenterTest`: the first page loading behind the section header's bar and filling the grid (`theFirstPageLoadsBehindTheBarThenFillsTheGrid`, native title first per the owner's preference), load-more asking the reached offset and appending (`loadMoreAsksTheNextOffsetAndAppendsThePage`), §12's error state with Retry (`aFailedFirstPageShowsTheRetryStateAndRetryLoadsIt`), and a tapped card opening the flow a search result opens — the linked item, or the prefilled sheet (`aTappedCardOpensTheFlowASearchResultOpens`). `ShellPresenterTest` and `HomePresenterTest` read `ExploreScreen` as the tab's root, and `E2eJourneyTest` opens Global Search from the Explore top-bar glyph (the lead runs `make e2e` on the emulator) |
+
 ## Owner live check
 
 Run by the owner on a real device with real accounts, after `make validate` and `make e2e` pass; agents cannot do this because it needs the owner's tokens.

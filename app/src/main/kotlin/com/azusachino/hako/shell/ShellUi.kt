@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -24,6 +25,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.azusachino.hako.R
+import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.ui.components.SysAppBar
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.foundation.NavigableCircuitContent
@@ -38,11 +41,12 @@ import dev.zacsweers.metro.Inject
  * AC-57's adaptive shell over the selected tab's content, drawn edge-to-edge. Below `600dp` a
  * five-tab [NavigationBar]; at `600dp` and wider a [NavigationRail] with the same five destinations
  * beside a `16dp` left-rounded content surface. While a tab shows its own root, both widths draw
- * the flat top bar — the tab's title and the AC-37 tonal Sync pill, nothing else; while a screen
- * sits above the root, the shell draws no bar, because that screen carries its own title and back
- * arrow and nothing renders under another title (the owner's decision of 2026-12-19). The content
- * is Circuit's own [NavigableCircuitContent] over the stack the presenter owns, so back presses,
- * pop results and each tab's saved stack are Circuit's, not a copy of them.
+ * the flat top bar — the tab's title, the tab's own action (Explore's search glyph, design.md §5)
+ * and the AC-37 tonal Sync pill; while a screen sits above the root, the shell draws no bar,
+ * because that screen carries its own title and back arrow and nothing renders under another title
+ * (the owner's decision of 2026-12-19). The content is Circuit's own [NavigableCircuitContent] over
+ * the stack the presenter owns, so back presses, pop results and each tab's saved stack are
+ * Circuit's, not a copy of them.
  */
 @CircuitInject(ShellScreen::class, AppScope::class)
 @Inject
@@ -71,7 +75,7 @@ private fun CompactShell(state: ShellScreen.State, navigator: Navigator) {
     // root, the pushed screen's own above it — pads for the status bar, so the scaffold adds
     // neither a second time (AC-35).
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    topBar = { ShellTopBarAtRoot(state) },
+    topBar = { ShellTopBarAtRoot(state, navigator) },
     bottomBar = { ShellNavigationBar(state) },
   ) { innerPadding ->
     NavigableCircuitContent(
@@ -88,8 +92,8 @@ private fun CompactShell(state: ShellScreen.State, navigator: Navigator) {
  * here would stack a tab's title over that screen's — the defect the owner saw.
  */
 @Composable
-private fun ShellTopBarAtRoot(state: ShellScreen.State) {
-  if (state.navStack.isAtRoot) ShellTopBar(state)
+private fun ShellTopBarAtRoot(state: ShellScreen.State, navigator: Navigator) {
+  if (state.navStack.isAtRoot) ShellTopBar(state, navigator)
 }
 
 @Composable
@@ -97,7 +101,7 @@ private fun WideShell(state: ShellScreen.State, navigator: Navigator) {
   Scaffold(
     modifier = Modifier.fillMaxSize(),
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    topBar = { ShellTopBarAtRoot(state) },
+    topBar = { ShellTopBarAtRoot(state, navigator) },
   ) { innerPadding ->
     Row(Modifier.fillMaxSize().padding(innerPadding)) {
       NavigationRail(
@@ -127,10 +131,21 @@ private fun WideShell(state: ShellScreen.State, navigator: Navigator) {
   }
 }
 
-/** The flat top bar over a tab's root: its title, and AC-37's Sync pill as the only action. */
+/** The flat top bar over a tab's root: its title, the tab's own action, and AC-37's Sync pill. */
 @Composable
-private fun ShellTopBar(state: ShellScreen.State) {
+private fun ShellTopBar(state: ShellScreen.State, navigator: Navigator) {
   SysAppBar(title = state.selected.label, modifier = Modifier.testTag("shell.topBar")) {
+    // design.md §5: Explore keeps search reachable from the tab's top-bar glyph. It pushes the
+    // existing Global Search onto the Explore tab's own stack — nothing above another tab — so the
+    // bar steps aside (this screen is no longer at the root) and the system back returns here.
+    if (state.selected == Destination.EXPLORE) {
+      IconButton(
+        onClick = { navigator.goTo(SearchScreen) },
+        modifier = Modifier.testTag("shell.search"),
+      ) {
+        Icon(painterResource(R.drawable.ic_nav_search), contentDescription = "Search")
+      }
+    }
     SyncPill(
       sync = state.sync,
       onClick = { state.eventSink(ShellScreen.Event.Sync) },
