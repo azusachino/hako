@@ -170,7 +170,7 @@ class TrackingSheetPresenter(
       displayName = displayName,
       bound = link != null,
       remoteId = link?.remoteId,
-      remoteTitle = confirmed?.titles?.display(preferLocalized = true, fallback = confirmed.title),
+      remoteTitle = confirmed?.titles?.display(fallback = confirmed.title),
       status = confirmed?.status ?: owed?.status,
       progress = confirmed?.progress ?: owed?.progress,
       total = confirmed?.total,
@@ -198,7 +198,7 @@ class TrackingSheetPresenter(
             remoteId = it.link(plugin)?.remoteId ?: "",
             // The pick is the item as the counterpart side should know it: the app's title (or
             // the item's own display name, which a renamed row would carry).
-            title = it.titles.display(preferLocalized = true) ?: displayTitle,
+            title = it.titles.display() ?: displayTitle,
             alternateTitle = it.titles.original,
             isbn = it.isbn,
           )
@@ -226,7 +226,7 @@ class TrackingSheetPresenter(
     AddScreen.Row(
       tracker = plugin,
       remoteId = remoteId,
-      title = titles.display(preferLocalized = true) ?: title,
+      title = titles.display() ?: title,
       alternateTitle = alternateTitle,
       total = total,
       coverUrl = coverUrl,

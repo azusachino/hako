@@ -477,8 +477,9 @@ private val NEAR_END = 200.dp
 
 /**
  * §4's poster card: the art flush to the card's top corners at 0.65, then a footer whose title is
- * Kazumi `bangumi_card.dart`'s — w500, two lines (design §5.1). The headline is the native name,
- * the owner's title preference; the localized one stays on the row for the flow the tap opens.
+ * Kazumi `bangumi_card.dart`'s — w500, two lines (design §5.1). The headline is the row's own
+ * native-first title, the owner's title preference; the localized one stays on the row for the flow
+ * the tap opens.
  */
 @Composable
 private fun PosterCard(
@@ -499,7 +500,7 @@ private fun PosterCard(
         Cover(row)
       }
       Text(
-        text = row.originalTitle ?: row.title,
+        text = row.title,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Medium,
         minLines = 2,
@@ -517,7 +518,7 @@ private const val POSTER_RATIO = 0.65f
 /** The cover art, or the title's first letter where the tracker sent none (AC-29). */
 @Composable
 private fun Cover(row: SearchScreen.Row) {
-  val headline = row.originalTitle ?: row.title
+  val headline = row.title
   val context = LocalContext.current
   if (row.coverUrl.isNullOrBlank()) {
     Placeholder(headline)

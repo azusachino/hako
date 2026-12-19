@@ -45,11 +45,12 @@ data object SearchScreen : Screen {
   ) : CircuitUiState
 
   /**
-   * One result as a row. [title] is the headline — the name in the owner's language when the
-   * tracker sent one (AC-26) — and [originalTitle] the original one under it, when it differs.
-   * [pickTitle] is the name the Add & Track sheet records for the item (AC-9), and [titles] the
-   * names per language the item stores as its own (AC-58). [inCollection] badges a result the
-   * collection already links, with [itemId] naming the item it opens.
+   * One result as a row. [title] is the headline — the native name first, the owner's title
+   * preference, falling back through the tracker's other names (AC-26) — and [originalTitle] the
+   * localized one under it, when it differs. [pickTitle] is the name the Add & Track sheet records
+   * for the item (AC-9), and [titles] the names per language the item stores as its own (AC-58).
+   * [inCollection] badges a result the collection already links, with [itemId] naming the item it
+   * opens.
    */
   data class Row(
     val tracker: TrackerId,

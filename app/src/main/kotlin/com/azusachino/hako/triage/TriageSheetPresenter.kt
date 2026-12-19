@@ -74,10 +74,13 @@ private fun InboxEntry.row(library: Library): TriageSheet.Entry {
       .sortedWith(
         compareByDescending<TriageSheet.Target> { it.suggested }.thenBy { it.title.lowercase() },
       )
+  // The entry's own names native-first — the owner's title preference; the pulled title answers
+  // when the pull carried no names at all. Matching still reads the pulled name (bestMatch above).
+  val display = titles?.display(fallback = label) ?: label
   return TriageSheet.Entry(
     tracker = tracker,
     remoteId = remoteId,
-    title = label,
+    title = display,
     // AC-69: the cover and names the pull stored with the row, read back through the read model.
     coverUrl = coverUrl,
     titles = titles ?: Titles(),

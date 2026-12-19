@@ -170,7 +170,9 @@ class SearchPresenter(
                     remoteId = row.remoteId,
                     kind = row.kind,
                     title = row.pickTitle,
-                    original = row.originalTitle,
+                    // The original-language name itself, the one queryFor prefers for a Bangumi
+                    // pick — not the row's secondary line, which now names the owner's language.
+                    original = row.titles.original?.takeIf { it.isNotBlank() } ?: row.originalTitle,
                     coverUrl = row.coverUrl,
                     total = row.total,
                     names =
@@ -226,20 +228,20 @@ class SearchPresenter(
 }
 
 /**
- * AC-59's row: the headline prefers the owner's language and the line under it is the original name
- * (AC-26); [Candidate.titles] carries both, and a candidate that carries none falls back to its
- * `title` and `alternateTitle`. [SearchScreen.Row.pickTitle] stays the pick's own name, which is
- * what the sheet records (AC-9).
+ * AC-59's row: the headline is the native name first — the owner's title preference — and the line
+ * under it is the localized one when it differs (AC-26); [Candidate.titles] carries both, and a
+ * candidate that carries none falls back to its `title` and `alternateTitle`.
+ * [SearchScreen.Row.pickTitle] stays the pick's own name, which is what the sheet records (AC-9).
  */
 internal fun Candidate.row(kind: Kind, tracker: TrackerId): SearchScreen.Row {
-  val headline = titles.display(preferLocalized = true, fallback = title) ?: title
-  val original = titles.display(preferLocalized = false, fallback = alternateTitle)
+  val headline = titles.display(fallback = title) ?: title
+  val localized = titles.display(preferLocalized = true, fallback = alternateTitle)
   return SearchScreen.Row(
     tracker = tracker,
     remoteId = remoteId,
     kind = kind,
     title = headline,
-    originalTitle = original?.takeIf { it.isNotBlank() && it != headline },
+    originalTitle = localized?.takeIf { it.isNotBlank() && it != headline },
     pickTitle = title,
     coverUrl = coverUrl,
     total = total,

@@ -113,7 +113,7 @@ class StatsPresenter(
       itemId = itemId,
       // The row's own snapshot names the work, so a renamed or removed item still reads (AC-67);
       // the app's display title answers only when the row carries no names at all.
-      title = itemTitles.display(preferLocalized = true) ?: library.title(itemId),
+      title = itemTitles.display() ?: library.title(itemId),
       coverUrl = library.cover(itemId),
       kind = kind,
       summary = summary(),

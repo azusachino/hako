@@ -5,6 +5,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
@@ -104,6 +105,32 @@ class HomePresenterTest {
       assertFalse(state.cards.any { it.id == "c1" || it.id == "d1" })
       // AC-69: an open inbox count of zero is no banner.
       assertEquals(0, state.inboxCount)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The owner's title preference: a desk card reads `titles` native-first, the stored title falling
+   * back.
+   */
+  @Test
+  fun theDeskShowsTheNativeNameFirstWithTheStoredTitleFallingBack() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = "s1",
+      // The stored title an older add picked localized-first, the item's own names beside it.
+      title = "中文标题",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = emptyList(),
+      titles = Titles(original = "原作タイトル", localized = "中文标题"),
+      now = NOW,
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.cards.size == 1 }
+      assertEquals("原作タイトル", state.cards.single().title)
       cancelAndIgnoreRemainingEvents()
     }
   }

@@ -22,14 +22,17 @@ data class Titles(
   /**
    * The first non-blank title, in this order:
    *
-   * - [preferLocalized] `true`: [localized], [original], [romaji], [english].
-   * - [preferLocalized] `false`: [original], [romaji], [english], [localized].
+   * - the default: [original], [romaji], [english], [localized] — the native name first, the
+   *   owner's title preference for every screen.
+   * - [preferLocalized] `true`: [localized], [original], [romaji], [english] — kept for the one
+   *   secondary line that names the owner's language beside the native headline (AC-59's search
+   *   row).
    *
    * A blank title — empty or whitespace only — is skipped as if the tracker had sent nothing.
    * [fallback] is the caller's existing title field and answers only when every title here is
    * blank, so a candidate that carries no titles displays exactly as it did before.
    */
-  fun display(preferLocalized: Boolean, fallback: String? = null): String? {
+  fun display(preferLocalized: Boolean = false, fallback: String? = null): String? {
     val order =
       if (preferLocalized) listOf(localized, original, romaji, english)
       else listOf(original, romaji, english, localized)

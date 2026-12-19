@@ -393,7 +393,8 @@ class ItemPresenterTest {
         listOf(
           ItemScreen.TrackerRow(
             tracker = TrackerId.BANGUMI,
-            title = "葬送的芙莉莲",
+            // The native name first — the owner's title preference.
+            title = "葬送のフリーレン",
             status = Status.CURRENT,
             progress = 4,
             state = LinkSync.Synced,
@@ -467,7 +468,7 @@ class ItemPresenterTest {
             tracker = TrackerId.BANGUMI,
             remoteId = SEQUEL.remoteId,
             kind = Kind.ANIME,
-            title = "续集标题",
+            title = "Sequel",
             relation = "续集",
             coverUrl = SEQUEL.coverUrl,
             inLibrary = false,
@@ -476,7 +477,7 @@ class ItemPresenterTest {
             tracker = TrackerId.BANGUMI,
             remoteId = PREQUEL.remoteId,
             kind = Kind.MANGA,
-            title = "前传标题",
+            title = "Prequel",
             relation = "前传",
             coverUrl = null,
             inLibrary = false,
@@ -614,13 +615,40 @@ class ItemPresenterTest {
               tracker = TrackerId.BANGUMI,
               remoteId = SEQUEL.remoteId,
               kind = Kind.ANIME,
-              title = "续集标题",
+              // The native name first — the owner's title preference — stored as the original.
+              title = "Sequel",
               coverUrl = SEQUEL.coverUrl,
-              names = AddScreen.Prefill.Names(localized = "续集标题"),
+              names = AddScreen.Prefill.Names(original = "Sequel"),
             ),
         ),
         navigator.awaitNextScreen(),
       )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The owner's title preference: the header reads `titles` native-first, the stored title a
+   * fallback.
+   */
+  @Test
+  fun theHeaderReadsTheTitlesNativeFirstWithTheStoredTitleFallingBack() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = ITEM_ID,
+      // The stored title an older add picked localized-first, the item's own names beside it.
+      title = TITLE,
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+      titles = Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+      now = NOW,
+    )
+
+    presenter(repository).test {
+      val state = awaitState { !it.gone }
+      assertEquals("葬送のフリーレン", state.title)
       cancelAndIgnoreRemainingEvents()
     }
   }

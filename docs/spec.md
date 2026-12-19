@@ -6,7 +6,7 @@ Acceptance criteria are numbered `AC-n` and mirrored in a tracking issue: AC-1 t
 
 ## Terms
 
-- **Item**: one title the owner tracks in the local collection, with a kind (`anime`, `manga`, `book`), a local status, a local progress, app-owned `coverUrl`, multi-language `titles`, and `updatedAt` (updated on every status or progress edit).
+- **Item**: one title the owner tracks in the local collection, with a kind (`anime`, `manga`, `book`), a local status, a local progress, app-owned `coverUrl`, multi-language `titles`, and `updatedAt` (updated on every status or progress edit). Every screen displays the native title first — original → romaji → english → localized, the owner's title preference — reading the item's own `titles` and falling back to the stored display title an older add wrote; stored rows are never rewritten.
 - **Tracker / TrackerPlugin**: a registered sync and catalog backend (Bangumi, AniList, Hardcover, or future plugins) described in `:core` by `TrackerPlugin` (id, display name, supported kinds, whether search requires auth, import capability) and wired in `:app` via `TrackerPluginRegistry` with per-plugin `Enable` and `Pin in Global Search` preferences.
 - **Link**: an item's confirmed counterpart on one tracker plugin: the remote id, an episode offset (default 0) and the last state that tracker confirmed (`confirmed`).
 - **Outbox**: at most one owed write per (item, tracker), holding the target status and progress.
@@ -210,7 +210,7 @@ Design choices are recorded in [ADR 0005](decisions/0005-local-first-collection-
 
 ### Global Search and 1-step add
 
-- **AC-59** Global Search queries all enabled, pinned `TrackerPlugin`s for the selected `Kind` concurrently, executes unauthenticated public search on Bangumi and AniList when signed out (omitting `Authorization` when `token.isBlank()`), shows recent queries, badges already-tracked results as `In Collection`, and offers *Create local item*.
+- **AC-59** Global Search queries all enabled, pinned `TrackerPlugin`s for the selected `Kind` concurrently, executes unauthenticated public search on Bangumi and AniList when signed out (omitting `Authorization` when `token.isBlank()`), shows recent queries, badges already-tracked results as `In Collection`, and offers *Create local item*. Each result rows the native title first and the localized one beneath it when it differs (the owner's title preference), while the pick the sheet records stays the tracker's own name.
 - **AC-60** Tapping an untracked search result or related work opens the `Add & Track` modal sheet, which suggests counterparts across all other enabled, signed-in plugins for `Kind` via `bestMatch` with 1-tap `Confirm`, `Change`, or `Skip`, working across `0`, `1`, or `N` plugins.
 - **AC-61** `Add to Collection` and `Mark Finished` save the item in 1 step, immediately queue initial `OwedWrite`s + drain for every confirmed link whose remote entry differs (rule 2), append 1 `LOCAL` activity event (rule 13), and update idempotently in place if triggered on an already-tracked item.
 

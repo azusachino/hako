@@ -96,10 +96,11 @@ class ExplorePresenterTest {
 
       fake.release()
       val loaded = awaitState { !it.loading && it.cards.size == 2 }
-      // The owner reads native titles first (design.md §5.1): the original name is the headline.
-      assertEquals("オリジナルタイトル一", loaded.cards[0].originalTitle)
-      assertEquals("中文标题一", loaded.cards[0].title)
-      assertEquals("Original Title Two", loaded.cards[1].originalTitle ?: loaded.cards[1].title)
+      // The owner reads native titles first (design.md §5.1): the native name headlines the card
+      // and the localized one stays on the row for the flow the tap opens.
+      assertEquals("オリジナルタイトル一", loaded.cards[0].title)
+      assertEquals("中文标题一", loaded.cards[0].originalTitle)
+      assertEquals("Original Title Two", loaded.cards[1].title)
       assertEquals(
         listOf("https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0"),
         fake.requests,
@@ -197,9 +198,10 @@ class ExplorePresenterTest {
       assertEquals(TrackerId.BANGUMI, sheet.prefill?.tracker)
       assertEquals("1002", sheet.prefill?.remoteId)
       assertEquals(Kind.ANIME, sheet.prefill?.kind)
-      // The pick title is the one search records (AC-9); the native name rides along as `original`.
+      // The pick title is the one search records (AC-9); the original-language name itself rides
+      // along as `original`, the key queryFor asks a Bangumi pick's counterparts by.
       assertEquals("Original Title Two", sheet.prefill?.title)
-      assertNull(sheet.prefill?.original)
+      assertEquals("Original Title Two", sheet.prefill?.original)
       // AC-58: the subject's own names ride along even when only the native one was sent.
       assertEquals(
         AddScreen.Prefill.Names(original = "Original Title Two"),
@@ -505,7 +507,8 @@ class ExplorePresenterTest {
       assertEquals(3, loaded.calendar.today)
       assertEquals(3, loaded.calendar.selectedDay)
       assertEquals("1003", loaded.calendar.days[3]?.single()?.remoteId)
-      assertEquals("オリジナルタイトル三", loaded.calendar.days[3]?.single()?.originalTitle)
+      assertEquals("オリジナルタイトル三", loaded.calendar.days[3]?.single()?.title)
+      assertEquals("中文标题三", loaded.calendar.days[3]?.single()?.originalTitle)
       // Monday was sent and is kept for its own day, never merged into today's row.
       assertEquals("1001", loaded.calendar.days[1]?.single()?.remoteId)
       assertEquals(listOf("https://next.bgm.tv/p1/calendar"), fake.calendarRequests)

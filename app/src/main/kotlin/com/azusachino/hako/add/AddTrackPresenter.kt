@@ -139,7 +139,9 @@ class AddTrackPresenter(
         AddScreen.Row(
           tracker = prefill.tracker,
           remoteId = prefill.remoteId,
-          title = prefill.title,
+          // The header shows the pick's names native-first, the owner's title preference; the
+          // candidate above keeps the raw name, which is what queryFor and matching read.
+          title = prefill.names?.toTitles()?.display(fallback = prefill.title) ?: prefill.title,
           alternateTitle = prefill.original,
           coverUrl = prefill.coverUrl,
         )
@@ -271,21 +273,24 @@ class AddTrackPresenter(
 }
 
 /**
- * AC-36's row: the name a tracker answered with and the names beside it, [selected] marking the
- * pre-selected best match. `tracker` is which plugin the candidate came from, which is also the
- * plugin a Confirm links.
+ * AC-36's row: the name a tracker answered with — native first, the owner's title preference — and
+ * the localized one beside it when it differs, [selected] marking the pre-selected best match.
+ * `tracker` is which plugin the candidate came from, which is also the plugin a Confirm links.
  */
-internal fun Candidate.row(tracker: TrackerId, selected: Boolean = false): AddScreen.Row =
-  AddScreen.Row(
+internal fun Candidate.row(tracker: TrackerId, selected: Boolean = false): AddScreen.Row {
+  val headline = titles.display(fallback = title) ?: title
+  val localized = titles.display(preferLocalized = true, fallback = alternateTitle)
+  return AddScreen.Row(
     tracker = tracker,
     remoteId = remoteId,
-    title = title,
-    alternateTitle = alternateTitle,
+    title = headline,
+    alternateTitle = localized?.takeIf { it.isNotBlank() && it != headline },
     total = total,
     coverUrl = coverUrl,
     titles = titles.names(),
     selected = selected,
   )
+}
 
 /** AC-26's names, each once, in the order the trackers' fields are read. */
 private fun com.azusachino.hako.core.model.Titles.names(): List<String> =
