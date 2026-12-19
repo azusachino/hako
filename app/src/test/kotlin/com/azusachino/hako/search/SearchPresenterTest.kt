@@ -437,9 +437,13 @@ class SearchPresenterTest {
     }
   }
 
-  /** AC-59: *Create local item* writes one 0-link item and closes the search. */
+  /**
+   * AC-59: *Create local item* writes one 0-link item and leaves the search where it is — the
+   * Explore tab's root (AC-57), where a pop would be the system back rather than a way back to a
+   * screen.
+   */
   @Test
-  fun createLocalItemWritesAZeroLinkItemAndPops() = runTest {
+  fun createLocalItemWritesAZeroLinkItemAndStaysOnTheSearch() = runTest {
     val navigator = FakeNavigator(SearchScreen)
     presenter(navigator).test {
       val events = awaitItem().eventSink
@@ -451,8 +455,9 @@ class SearchPresenterTest {
         ),
       )
 
-      navigator.awaitPop()
-
+      // The write is awaited by the shelf: the search stays, so the item appearing is the only
+      // signal the screen gives.
+      repository.library().first { it.items.isNotEmpty() }
       val item = repository.state().items.single()
       assertEquals("Local Only", repository.library().first().title(item.id))
       assertEquals(Kind.ANIME, item.kind)
@@ -462,6 +467,8 @@ class SearchPresenterTest {
       // owner chose for a work no tracker names.
       assertEquals(Titles(localized = "Local Only"), item.titles)
       assertTrue(item.links.isEmpty())
+      navigator.assertPopIsEmpty()
+      navigator.assertGoToIsEmpty()
       cancelAndIgnoreRemainingEvents()
     }
   }

@@ -23,6 +23,7 @@ import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsScreen
 import com.azusachino.hako.settings.SettingsSection
+import com.slack.circuit.foundation.Navigator as screenNavigator
 import com.slack.circuit.runtime.screen.CircuitSaver
 import com.slack.circuit.runtime.screen.LocalCircuitSaver
 import com.slack.circuit.test.CircuitReceiveTurbine
@@ -41,9 +42,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-57 from the presenter's side: the three tabs and their screens, that each tab's back stack
- * survives a tab switch, that Search and Settings open above the current tab, and AC-37's overall
- * sync state, which the top-bar pill reads out of the repository's owed writes and failures.
+ * AC-57 from the presenter's side, as the owner's decision of 2026-12-19 reshaped it: the five tabs
+ * — Home, Collection, Explore, Stats and Settings — and their screens, that each tab's back stack
+ * survives a tab switch, that Search and Settings are tabs a screen inside another tab switches to
+ * rather than screens pushed above it, and AC-37's overall sync state, which the top-bar pill reads
+ * out of the repository's owed writes and failures.
  */
 @RunWith(RobolectricTestRunner::class)
 class ShellPresenterTest {
@@ -87,20 +90,25 @@ class ShellPresenterTest {
     throw AssertionError("No emitted state matched after 20 items")
   }
 
-  /** AC-57: the bar has three tabs — Home, Collection, Stats — and the old fourth tab is gone. */
+  /**
+   * AC-57: the bar has five tabs — Home, Collection, Explore, Stats, Settings — and the old ones
+   * are gone.
+   */
   @Test
-  fun theBarHasThreeTabsAndTheOldOnesAreGone() {
-    assertEquals(listOf("Home", "Collection", "Stats"), Destination.entries.map { it.label })
+  fun theBarHasFiveTabsAndTheOldOnesAreGone() {
+    assertEquals(
+      listOf("Home", "Collection", "Explore", "Stats", "Settings"),
+      Destination.entries.map { it.label },
+    )
     assertTrue(Destination.entries.none { it.label == "Library" })
     assertTrue(Destination.entries.none { it.label == "Inbox" })
-    assertTrue(Destination.entries.none { it.label == "Settings" })
   }
 
   /** AC-57: each tab roots its own screen, so a tab switch can save and restore its stack. */
   @Test
-  fun theThreeTabsRootTheirOwnScreens() {
+  fun theFiveTabsRootTheirOwnScreens() {
     assertEquals(
-      listOf(HomeScreen, CollectionScreen, StatsScreen),
+      listOf(HomeScreen, CollectionScreen, SearchScreen, StatsScreen, SettingsScreen),
       Destination.entries.map { it.screen },
     )
   }
@@ -124,9 +132,15 @@ class ShellPresenterTest {
 
     val switched = awaitState { it.selected == Destination.COLLECTION }
     assertEquals(CollectionScreen, switched.navStack.rootRecord?.screen)
+    state.eventSink(ShellScreen.Event.Select(Destination.EXPLORE))
+    val onExplore = awaitState { it.selected == Destination.EXPLORE }
+    assertEquals(SearchScreen, onExplore.navStack.rootRecord?.screen)
     state.eventSink(ShellScreen.Event.Select(Destination.STATS))
     val onStats = awaitState { it.selected == Destination.STATS }
     assertEquals(StatsScreen, onStats.navStack.rootRecord?.screen)
+    state.eventSink(ShellScreen.Event.Select(Destination.SETTINGS))
+    val onSettings = awaitState { it.selected == Destination.SETTINGS }
+    assertEquals(SettingsScreen, onSettings.navStack.rootRecord?.screen)
     cancelAndIgnoreRemainingEvents()
   }
 
@@ -174,35 +188,39 @@ class ShellPresenterTest {
     cancelAndIgnoreRemainingEvents()
   }
 
-  /** AC-57: Search opens above the current tab and pops back to it. */
+  /**
+   * AC-57 as decided on 2026-12-19: Search and Settings are tabs. A screen inside another tab —
+   * Home's empty desk, say — reaches them through `switchTab`, which lands the tab's root on the
+   * one stack the shell reads and saves the stack it left; `goTo` would push a second root above
+   * the current tab, under its title, which is the defect the five tabs replace.
+   */
   @Test
-  fun searchOpensAboveTheCurrentTab() = presenterTest {
+  fun aScreenInsideATabReachesSearchAndSettingsBySwitchingTabs() = presenterTest {
     val state = awaitItem()
+    state.navStack.push(ItemScreen("a1"))
+    // The screen's own navigator is the shell's: one navigator over the one stack.
+    val navigator = screenNavigator(state.navStack) {}
 
-    state.eventSink(ShellScreen.Event.OpenSearch)
+    navigator.switchTab(Destination.EXPLORE)
 
-    assertEquals(SearchScreen, state.navStack.topRecord?.screen)
-    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
-    state.navStack.pop()
-    assertEquals(HomeScreen, state.navStack.topRecord?.screen)
-    cancelAndIgnoreRemainingEvents()
-  }
+    val onExplore = awaitState { it.selected == Destination.EXPLORE }
+    assertEquals(SearchScreen, onExplore.navStack.rootRecord?.screen)
+    assertEquals(SearchScreen, onExplore.navStack.topRecord?.screen)
+    navigator.switchTab(Destination.SETTINGS)
+    val onSettings = awaitState { it.selected == Destination.SETTINGS }
+    assertEquals(SettingsScreen, onSettings.navStack.rootRecord?.screen)
 
-  /** AC-57: Settings is reachable from the top bar, above the current tab. */
-  @Test
-  fun settingsOpensAboveTheCurrentTab() = presenterTest {
-    val state = awaitItem()
-
-    state.eventSink(ShellScreen.Event.OpenSettings)
-
-    assertEquals(SettingsScreen, state.navStack.topRecord?.screen)
-    assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
+    // Home's stack, the item still on it, is what coming back restores.
+    navigator.switchTab(Destination.HOME)
+    val backHome = awaitState { it.selected == Destination.HOME }
+    assertEquals(HomeScreen, backHome.navStack.rootRecord?.screen)
+    assertEquals(ItemScreen("a1"), backHome.navStack.topRecord?.screen)
     cancelAndIgnoreRemainingEvents()
   }
 
   /**
    * AC-46 as amended by AC-57 and AC-73: Settings keeps its six sections — the titles its index
-   * names — wherever the shell holds them. Slice 11 renames "Library" to "Collection".
+   * names — as the Settings tab's root. Slice 11 renames "Library" to "Collection".
    */
   @Test
   fun settingsNamesItsSixSections() {

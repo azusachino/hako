@@ -8,9 +8,11 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-46: the fourth tab, and the index of the six sections the settings slices fill in. Each row is
- * a route of its own, so a section is one screen a slice owns rather than a scrolling page every
- * slice edits; every section now has its own screen, so nothing here is a placeholder.
+ * AC-46: the root of AC-57's Settings tab, and the index of the six sections the settings slices
+ * fill in. Each row is a route of its own, so a section is one screen a slice owns rather than a
+ * scrolling page every slice edits; every section now has its own screen, so nothing here is a
+ * placeholder. A section opens on this tab's own stack, with its title and back arrow (the shell's
+ * top bar titles this root, so the index draws no bar of its own).
  */
 @CircuitSerializable(AppScope::class)
 @Serializable

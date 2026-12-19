@@ -7,8 +7,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
-import com.azusachino.hako.search.SearchScreen
-import com.azusachino.hako.settings.SettingsScreen
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.foundation.Navigator as newNavigator
 import com.slack.circuit.foundation.navstack.rememberSaveableNavStack
@@ -28,8 +26,8 @@ import kotlinx.coroutines.launch
  * The stack is created here rather than in the activity because the shell's Ui draws the tabs' own
  * content: the presenter hands the same stack to that Ui, which wraps it in Circuit's interactive
  * navigator (the one that pops on the system back press). This presenter's own navigator only
- * resets the root and pushes the top bar's Search and Settings, so the two never disagree about a
- * screen.
+ * resets the root on a tab tap; a screen inside a tab reaches another tab through [switchTab], on
+ * the same stack, so no screen is ever pushed above a tab it does not belong to.
  */
 @AssistedInject
 class ShellPresenter(private val repository: HakoRepository) : Presenter<ShellScreen.State> {
@@ -54,9 +52,6 @@ class ShellPresenter(private val repository: HakoRepository) : Presenter<ShellSc
             val current = Destination.of(navStack.rootRecord?.screen) ?: Destination.HOME
             navigator.resetRoot(event.destination.screen, optionsFor(current, event.destination))
           }
-          ShellScreen.Event.OpenSearch -> navigator.goTo(SearchScreen)
-          ShellScreen.Event.OpenSettings -> navigator.goTo(SettingsScreen)
-          // AC-37's Sync surface: the tap runs pull + outbox drain now, best effort offline.
           ShellScreen.Event.Sync -> scope.launch { repository.pull() }
         }
       },
@@ -79,4 +74,16 @@ class ShellPresenter(private val repository: HakoRepository) : Presenter<ShellSc
   fun interface Factory {
     fun create(): ShellPresenter
   }
+}
+
+/**
+ * AC-57: switches to [destination] from a screen inside another tab — Home's empty desk opening
+ * Global Search, say — the way the bar's own tap does: the stack being left is saved and the
+ * destination's own stack restored, so each tab keeps what it had. A screen's navigator is the
+ * shell's own, over the one stack, so this lands the tab's root where the shell reads it; `goTo` on
+ * a tab's root screen instead pushes a second root above the current tab, under its title — the
+ * defect the five tabs replace.
+ */
+fun Navigator.switchTab(destination: Destination) {
+  resetRoot(destination.screen, Navigator.StateOptions.SaveAndRestore)
 }

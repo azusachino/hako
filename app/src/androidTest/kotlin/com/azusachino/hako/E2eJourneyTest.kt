@@ -58,12 +58,14 @@ import org.junit.runners.model.Statement
 
 /**
  * AC-77's journey, driven the way the owner drives it: the real screens, the real Room database and
- * the real WorkManager, against the debug-only fake trackers, through the v0.3 three-tab shell. One
- * ordered test, because the steps build on each other the way the spec's story does:
+ * the real WorkManager, against the debug-only fake trackers, through the v0.3 five-tab shell —
+ * Home, Collection, Explore, Stats and Settings, each its own back stack. One ordered test, because
+ * the steps build on each other the way the spec's story does:
  *
- * 1. Settings → Trackers signs Hardcover in — the one paste the spec keeps (AC-40).
- * 2. Global Search asks the pinned plugins at once; one answer is saved with *Mark Finished*
- *    (COMPLETED at the result's total) and another with *Add to Collection* (AC-59 to AC-61).
+ * 1. The Settings tab → Trackers signs Hardcover in — the one paste the spec keeps (AC-40).
+ * 2. The Explore tab hosts Global Search, which asks the pinned plugins at once; one answer is
+ *    saved with *Mark Finished* (COMPLETED at the result's total) and another with *Add to
+ *    Collection* (AC-59 to AC-61).
  * 3. Home, offline: `+1` logs at once and leaves the write owed; reconnecting drains it into the
  *    fake (rules 1 and 2).
  * 4. A pull silently auto-links one collection entry onto the owner's old shelf item (rule 14, zero
@@ -96,11 +98,14 @@ class E2eJourneyTest {
     readTheStatsTheJourneyEarned()
   }
 
-  // 1. AC-40's one paste: Settings → Trackers → Hardcover → token → Sign in, and the row names the
-  // account the fake's viewer answers with.
+  // 1. AC-40's one paste: the Settings tab → Trackers → Hardcover → token → Sign in, and the row
+  // names the account the fake's viewer answers with. Settings is a tab, so the Trackers screen
+  // opens
+  // on the Settings tab's own stack, under its own title and back arrow.
   private fun signInToHardcover() {
-    compose.onNodeWithTag("shell.settings").performClick()
+    tapTab("Settings")
     awaitText("Trackers")
+    awaitContentDescription("Sync: Synced")
     compose.onNodeWithText("Trackers").performClick()
     awaitText("Hardcover")
     compose.onNodeWithText("Hardcover").performClick()
@@ -110,12 +115,13 @@ class E2eJourneyTest {
     awaitText(HARDCOVER_OWNER)
   }
 
-  // 2. AC-59 to AC-61: the top bar's Search opens Global Search; the Book chip narrows the pinned
+  // 2. AC-59 to AC-61: the Explore tab hosts Global Search (AC-57); the Book chip narrows the
+  // pinned
   // plugins to the two that carry books; one answer is Mark Finished at its total, the other is
   // Add to Collection. Each save pops the sheet back to a fresh search, so the second title is
   // asked for again — and the first one now carries the In Collection badge.
   private fun searchAndSaveTwoTitles() {
-    compose.onNodeWithTag("shell.search").performClick()
+    tapTab("Explore")
     awaitText(SEARCH_PLACEHOLDER)
     searchUntilAnswered(QUERY, listOf(WIZARD_TITLE, DARKNESS_TITLE))
     compose.onNodeWithText(WIZARD_TITLE).performClick()

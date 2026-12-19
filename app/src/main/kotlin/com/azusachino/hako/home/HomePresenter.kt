@@ -15,9 +15,9 @@ import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.progressLabel
 import com.azusachino.hako.item.ItemScreen
-import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsStore
-import com.azusachino.hako.shell.CollectionScreen
+import com.azusachino.hako.shell.Destination
+import com.azusachino.hako.shell.switchTab
 import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.triage.TriageSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -100,8 +100,10 @@ class HomePresenter(
             }
           is HomeScreen.Event.Undo -> scope.launch { repository.undoLastLog(event.itemId) }
           is HomeScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
-          HomeScreen.Event.OpenSearch -> navigator.goTo(SearchScreen)
-          HomeScreen.Event.OpenCollection -> navigator.goTo(CollectionScreen)
+          // US-1: the empty desk's two ways out are tabs, not screens pushed above Home — Global
+          // Search is the Explore tab's root and the shelf the Collection tab's (AC-57).
+          HomeScreen.Event.OpenSearch -> navigator.switchTab(Destination.EXPLORE)
+          HomeScreen.Event.OpenCollection -> navigator.switchTab(Destination.COLLECTION)
           HomeScreen.Event.Refresh -> {
             refreshing = true
             scheduler.enqueuePullNow()

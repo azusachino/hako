@@ -32,8 +32,8 @@ import org.robolectric.annotation.Config
 
 /**
  * AC-57 from the shell Ui's side, at a tablet width (800dp, at and above the 600dp rail break): a
- * `NavigationRail` with the three tabs and the leading flat Search FAB, no bottom bar, and the same
- * flat top bar with Search, the Sync pill and Settings. Source:
+ * `NavigationRail` with the five tabs and no leading Search FAB — Explore is one of them — no
+ * bottom bar, and the same flat top bar with the tab's title and the Sync pill. Source:
  * <https://developer.android.com/develop/ui/compose/testing>.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -94,30 +94,39 @@ class ShellUiWideTest {
     }
   }
 
-  /** AC-57: from 600dp up, the shell is a rail with a leading Search FAB and no bottom bar. */
+  /** AC-57: from 600dp up, the shell is a rail with the five tabs and no bottom bar. */
   @Test
-  fun theRailHasTheTabsAndTheSearchFabAndNoBottomBar() {
+  fun theRailHasTheFiveTabsAndNoBottomBar() {
     show()
 
     compose.onNodeWithTag("shell.navigationRail").assertIsDisplayed()
-    compose.onNodeWithTag("shell.searchFab").assertIsDisplayed()
+    compose.onNodeWithTag("shell.searchFab").assertDoesNotExist()
     // The top bar titles the selected tab, so "Home" is both the title and the tab label.
     compose.onAllNodesWithText("Home")[0].assertIsDisplayed()
-    compose.onNodeWithText("Collection").assertIsDisplayed()
-    compose.onNodeWithText("Stats").assertIsDisplayed()
+    for (label in listOf("Collection", "Explore", "Stats", "Settings")) {
+      compose.onNodeWithText(label).assertIsDisplayed()
+    }
     compose.onNodeWithTag("shell.navigationBar").assertDoesNotExist()
+    compose.onNodeWithTag("shell.search").assertDoesNotExist()
+    compose.onNodeWithTag("shell.settings").assertDoesNotExist()
+    compose.onNodeWithTag("shell.syncPill").assertIsDisplayed()
   }
 
-  /** AC-57: the top bar stays, the FAB opens Search, and the rail selects tabs. */
+  /** AC-57: the rail selects tabs, the pill syncs, and the bar opens nothing. */
   @Test
-  fun theFabAndTheRailSendTheirEvents() {
+  fun theRailAndThePillSendTheirEvents() {
     show()
 
-    compose.onNodeWithTag("shell.searchFab").performClick()
     compose.onNodeWithText("Stats").performClick()
+    compose.onNodeWithText("Explore").performClick()
+    compose.onNodeWithTag("shell.syncPill").performClick()
 
     assertEquals(
-      listOf(ShellScreen.Event.OpenSearch, ShellScreen.Event.Select(Destination.STATS)),
+      listOf(
+        ShellScreen.Event.Select(Destination.STATS),
+        ShellScreen.Event.Select(Destination.EXPLORE),
+        ShellScreen.Event.Sync,
+      ),
       events,
     )
   }

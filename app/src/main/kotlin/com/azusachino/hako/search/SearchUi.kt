@@ -42,7 +42,6 @@ import com.azusachino.hako.R
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
-import com.azusachino.hako.shell.HakoScreenScaffold
 import com.azusachino.hako.ui.CoverImage
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
@@ -50,50 +49,50 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-59's screen: a pinned `64dp` `surfaceContainerHigh` pill SearchBar (Kazumi token), the kind
- * chips, and — pre-search — the recent queries and *Create local item*. A query's answers stream in
- * per pinned plugin: each result row carries its plugin, its total when the tracker sent one and,
- * when the collection already links it, the `In Collection` badge that opens the item instead of
- * the Add & Track sheet.
+ * AC-59's screen, the root of AC-57's Explore tab: the shell's top bar titles the tab, so the
+ * screen draws no bar of its own. Below it a pinned `64dp` `surfaceContainerHigh` pill SearchBar
+ * (Kazumi token), the kind chips, and — pre-search — the recent queries and *Create local item*. A
+ * query's answers stream in per pinned plugin: each result row carries its plugin, its total when
+ * the tracker sent one and, when the collection already links it, the `In Collection` badge that
+ * opens the item instead of the Add & Track sheet. A later slice adds the popular and calendar
+ * sections around the bar.
  */
 @CircuitInject(SearchScreen::class, AppScope::class)
 @Inject
 class SearchUi : Ui<SearchScreen.State> {
   @Composable
   override fun Content(state: SearchScreen.State, modifier: Modifier) {
-    HakoScreenScaffold(title = "Search", modifier = modifier) { innerPadding ->
-      Column(modifier = Modifier.fillMaxSize().padding(innerPadding).imePadding()) {
-        SearchField(state)
-        KindChips(state)
-        if (state.searching) {
-          LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        }
-        state.failures.forEach { (tracker, message) ->
+    Column(modifier = modifier.fillMaxSize().imePadding()) {
+      SearchField(state)
+      KindChips(state)
+      if (state.searching) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+      }
+      state.failures.forEach { (tracker, message) ->
+        Text(
+          text = message,
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodySmall,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+      }
+      state.signedOut.forEach { tracker ->
+        Text(
+          text = "${tracker.label()} needs a sign-in before it can search.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+      }
+      when {
+        state.results.isNotEmpty() -> Results(state)
+        state.searched && !state.searching ->
           Text(
-            text = message,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            text = "No results",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
           )
-        }
-        state.signedOut.forEach { tracker ->
-          Text(
-            text = "${tracker.label()} needs a sign-in before it can search.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-          )
-        }
-        when {
-          state.results.isNotEmpty() -> Results(state)
-          state.searched && !state.searching ->
-            Text(
-              text = "No results",
-              style = MaterialTheme.typography.bodyLarge,
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
-            )
-          else -> PreSearch(state)
-        }
+        else -> PreSearch(state)
       }
     }
   }

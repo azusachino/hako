@@ -4,6 +4,8 @@ import androidx.annotation.DrawableRes
 import com.azusachino.hako.R
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.home.HomeScreen
+import com.azusachino.hako.search.SearchScreen
+import com.azusachino.hako.settings.SettingsScreen
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.navigation.NavStack
@@ -13,11 +15,14 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-57's three destinations, in the bar and rail's order. Each is the root of its own back stack —
- * Home is the active desk until slice 6 builds it, Collection the library until slice 7 does, Stats
- * the shell's placeholder until slice 10 does. Search and Settings are no longer tabs: the top bar
- * holds them (and the wide layout's rail adds the Search FAB). [icon] is the app's own vector
- * drawable.
+ * AC-57's five destinations, in the bar and rail's order (the owner's decision of 2026-12-19, after
+ * Search and Settings kept rendering under another tab's title). Each is the root of its own back
+ * stack: Home is the active desk, Collection the full shelf, Explore hosts Global Search until a
+ * later slice adds the popular and calendar sections, Stats the activity read, and Settings the
+ * index of its six sections — a section's own screen is pushed above it on the Settings tab's
+ * stack, with its back arrow and title. [icon] is the app's own vector drawable; Explore and
+ * Settings still carry the glyphs the top bar used for them until their compass and gear drawables
+ * land.
  */
 enum class Destination(
   val screen: Screen,
@@ -26,7 +31,9 @@ enum class Destination(
 ) {
   HOME(HomeScreen, "Home", R.drawable.ic_nav_home),
   COLLECTION(CollectionScreen, "Collection", R.drawable.ic_nav_library),
-  STATS(StatsScreen, "Stats", R.drawable.ic_nav_stats);
+  EXPLORE(SearchScreen, "Explore", R.drawable.ic_nav_search),
+  STATS(StatsScreen, "Stats", R.drawable.ic_nav_stats),
+  SETTINGS(SettingsScreen, "Settings", R.drawable.ic_nav_me);
 
   companion object {
     /** The destination a root screen belongs to, or `null` for a screen pushed above one. */
@@ -64,9 +71,10 @@ enum class SyncPill(val label: String) {
 
 /**
  * AC-57's shell: the adaptive bar or rail, the flat top bar, and the content between them. The
- * presenter owns the [navStack] the three destinations share, so a tab switch, a reselect and the
+ * presenter owns the [navStack] the five destinations share, so a tab switch, a reselect and the
  * overall sync state are things a test can read; the Ui wraps the same stack in Circuit's
- * interactive navigator.
+ * interactive navigator. Search and Settings are reached by selecting their tabs, from the bar or
+ * through [switchTab] — never pushed above another tab, which is what put them under its title.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -84,12 +92,6 @@ data object ShellScreen : Screen {
   sealed interface Event : CircuitUiEvent {
     /** AC-57: a tab was tapped; the same tab again pops it back to its root. */
     data class Select(val destination: Destination) : Event
-
-    /** AC-57: the top bar's Search (or the rail's FAB) opened Global Search above this tab. */
-    data object OpenSearch : Event
-
-    /** AC-57: the top bar's Settings opened above this tab. */
-    data object OpenSettings : Event
 
     /** AC-37: the Sync pill was tapped; a pull and an outbox drain run now. */
     data object Sync : Event
