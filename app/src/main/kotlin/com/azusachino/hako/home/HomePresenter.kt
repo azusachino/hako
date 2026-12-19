@@ -15,6 +15,7 @@ import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.progressLabel
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.shell.Destination
 import com.azusachino.hako.shell.switchTab
@@ -100,9 +101,13 @@ class HomePresenter(
             }
           is HomeScreen.Event.Undo -> scope.launch { repository.undoLastLog(event.itemId) }
           is HomeScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
-          // US-1: the empty desk's two ways out are tabs, not screens pushed above Home — Global
-          // Search is the Explore tab's root and the shelf the Collection tab's (AC-57).
-          HomeScreen.Event.OpenSearch -> navigator.switchTab(Destination.EXPLORE)
+          // US-1: the empty desk's two ways out are tabs, not screens pushed above Home. *Search to
+          // Add* lands on the Explore tab with Global Search opened on it — the same push the tab's
+          // top-bar search glyph makes (design.md §5.1) — and the shelf is the Collection tab.
+          HomeScreen.Event.OpenSearch -> {
+            navigator.switchTab(Destination.EXPLORE)
+            navigator.goTo(SearchScreen)
+          }
           HomeScreen.Event.OpenCollection -> navigator.switchTab(Destination.COLLECTION)
           HomeScreen.Event.Refresh -> {
             refreshing = true

@@ -104,6 +104,40 @@ internal data class BangumiSubjectRelation(
   val images: BangumiImages? = null,
 )
 
+/**
+ * `GET /p1/trending/subjects`'s envelope on Bangumi's next-generation host (`next.bgm.tv`): a
+ * ranked page whose every entry wraps the subject that earned it. The p1 payloads name their fields
+ * in camelCase (`nameCN`, unlike the v0 schema's `name_cn`) — each host's own document is the
+ * source for its own names, so nothing here is shared with the v0 wire. The client parses with
+ * `ignoreUnknownKeys`, so the fields it does not read (`info`, `metaTags`, `rating`, `platform`)
+ * are not declared. Shape checked against a live `GET
+ * https://next.bgm.tv/p1/trending/subjects?type=2&limit=2` (read-only, no auth).
+ */
+@Serializable
+internal data class BangumiTrendingPage(
+  val data: List<BangumiTrendingEntry> = emptyList(),
+  val total: Int = 0,
+)
+
+/**
+ * One trending entry: the subject, and the activity count that ranked it (which the client leaves).
+ */
+@Serializable
+internal data class BangumiTrendingEntry(
+  val subject: BangumiTrendingSubject? = null,
+  val count: Int = 0,
+)
+
+/** The trending subject's fields the client reads: the id, both names, and the covers. */
+@Serializable
+internal data class BangumiTrendingSubject(
+  val id: Int,
+  val type: Int = 0,
+  val name: String = "",
+  @SerialName("nameCN") val nameCn: String = "",
+  val images: BangumiImages? = null,
+)
+
 /** `WikiV0`: the typed key/value list a subject's wiki page carries, the book ISBN among it. */
 @Serializable
 internal data class BangumiInfoboxItem(

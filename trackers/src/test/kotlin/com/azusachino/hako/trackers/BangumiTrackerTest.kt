@@ -936,6 +936,102 @@ class BangumiTrackerTest {
     }
   }
 
+  /**
+   * design.md §5.1: trending is asked on the next-generation host, anime subjects only, paged by
+   * `limit`/`offset`, with no `Authorization` header at all — the endpoint is unauthenticated. A
+   * page maps like a search page: the widest cover, both names, and no episode count (the p1
+   * subject carries none), which is what lets a trending card open search's own flow.
+   */
+  @Test
+  fun trendingAsksTheNextHostUnauthenticatedAndMapsLikeSearch() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("trending-anime.json")))
+    val result = runBlocking { fake.tracker.trending(limit = 24, offset = 0) }
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate(
+            "1001",
+            "中文标题一",
+            "オリジナルタイトル一",
+            coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
+            titles = Titles("オリジナルタイトル一", "中文标题一"),
+          ),
+          // A blank `nameCN` and no `images` read as absent: the native name is the title and there
+          // is no cover, exactly as a search result with neither would map.
+          Candidate(
+            "1002",
+            "Original Title Two",
+            null,
+            titles = Titles("Original Title Two"),
+          ),
+        ),
+      ),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals("GET", request.method)
+    assertEquals("https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0", request.url)
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertEquals("", request.body)
+  }
+
+  /** An offset past the end is an empty page, which is how paging stops; the offset is carried. */
+  @Test
+  fun trendingOfAnEmptyPageIsEmpty() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, """{"data": [], "total": 1000}"""))
+
+    assertEquals(
+      TrackerResult.Ok(emptyList<Candidate>()),
+      runBlocking { fake.tracker.trending(limit = 24, offset = 24) },
+    )
+    assertEquals(
+      "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=24",
+      fake.requests.single().url,
+    )
+  }
+
+  /** An entry whose subject is missing reads as absent, not as a failed page. */
+  @Test
+  fun trendingSkipsAnEntryWithoutASubject() {
+    val body = """{"data": [{"count": 12}], "total": 1}"""
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Ok(emptyList<Candidate>()),
+      runBlocking { fake.tracker.trending(limit = 24, offset = 0) },
+    )
+  }
+
+  /** A subject with no name at all is retried, never drawn as a nameless card. */
+  @Test
+  fun trendingTreatsANamelessSubjectAsRetryable() {
+    val body = """{"data": [{"subject": {"id": 1003, "name": "", "nameCN": ""}}]}"""
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Transient),
+      runBlocking { fake.tracker.trending(limit = 24, offset = 0) },
+    )
+  }
+
+  /** Trending's failures are the client's other reads': rule 10, one reply per case. */
+  @Test
+  fun trendingMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.trending(limit = 24, offset = 0) },
+      )
+      assertEquals(
+        "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+        fake.requests.single().url,
+      )
+    }
+  }
+
   private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
   /** A result the test expects to have succeeded, failing the test rather than casting. */

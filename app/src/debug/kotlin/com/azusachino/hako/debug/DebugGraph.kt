@@ -3,7 +3,9 @@ package com.azusachino.hako.debug
 import android.app.Application
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.di.AppGraph
+import com.azusachino.hako.explore.TrendingSource
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.createDynamicGraphFactory
@@ -21,6 +23,15 @@ import dev.zacsweers.metro.createDynamicGraphFactory
 @BindingContainer
 class FakeTrackerBindings(private val trackers: Map<TrackerId, Tracker>) {
   @Provides fun provideTrackers(): Map<TrackerId, Tracker> = trackers
+
+  /**
+   * design.md §5.1: the journey's trending answers an empty page, so the Explore tab opens on its
+   * §12 empty state — deterministic, and no real request reaches `next.bgm.tv` from an emulator.
+   */
+  @Provides
+  fun provideTrendingSource(): TrendingSource = TrendingSource { _, _ ->
+    TrackerResult.Ok(emptyList())
+  }
 }
 
 /** The app's graph with [fakes] in place of the three real clients. */

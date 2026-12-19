@@ -18,6 +18,7 @@ import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoMigrations
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.explore.TrendingSource
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportSource
 import com.azusachino.hako.plugin.TrackerPluginRegistry
@@ -96,6 +97,18 @@ object DataProviders {
   @SingleIn(AppScope::class)
   @Provides
   fun provideBangumi(engine: HttpClientEngine): BangumiTracker = BangumiTracker(engine)
+
+  /**
+   * design.md §5.1: the Explore tab's trending read is a trackers-only operation (it is not on
+   * `:core`'s [Tracker] interface), so it reaches the screen through this one adapter — the same
+   * door [provideImportSource] opens for Bangumi's collection read — and the journey's debug graph
+   * prunes this binding to answer from the fake network (AC-24).
+   */
+  @Provides
+  fun provideTrendingSource(bangumi: BangumiTracker): TrendingSource =
+    TrendingSource { limit, offset ->
+      bangumi.trending(limit, offset)
+    }
 
   @SingleIn(AppScope::class)
   @Provides

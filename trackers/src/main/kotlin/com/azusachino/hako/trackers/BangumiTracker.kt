@@ -116,6 +116,38 @@ class BangumiTracker(
     }
 
   /**
+   * `GET /p1/trending/subjects` on Bangumi's next-generation host, the endpoint Kazumi's popular
+   * page reads (`vendor/kazumi/lib/request/apis/bangumi_api.dart:169-190`, design.md §5.1): anime
+   * subjects (`type=2`) ranked by activity, one [Candidate] per entry, paged with `limit`/`offset`.
+   * It is unauthenticated — the host answers signed out, so no `Authorization` header goes out at
+   * all, the same way a signed-out public search reads `api.bgm.tv` (AC-59). A trending subject is
+   * mapped exactly as a search result is: both names, the widest cover, no episode count (the p1
+   * subject carries none) — which is what lets a trending card open the same flow a search result
+   * opens, while the app decides which name to *display* (the owner reads native titles first).
+   */
+  suspend fun trending(limit: Int, offset: Int): TrackerResult<List<Candidate>> {
+    val path = "/p1/trending/subjects?type=$SUBJECT_ANIME&limit=$limit&offset=$offset"
+    // The blank token: the trending host is unauthenticated, so the exchange sends no header.
+    return call("", HttpMethod.Get, path, base = NEXT_BASE_URL) { body ->
+      json
+        .decodeFromString<BangumiTrendingPage>(body)
+        .data
+        .mapNotNull { it.subject }
+        .map { subject ->
+          val title = subject.nameCn.ifBlank { subject.name }
+          if (title.isBlank()) malformed("Bangumi returned a trending subject with no name")
+          Candidate(
+            remoteId = subject.id.toString(),
+            title = title,
+            alternateTitle = subject.name.takeIf { it.isNotBlank() && it != title },
+            coverUrl = subject.images?.cover,
+            titles = titlesOf(subject.name, subject.nameCn),
+          )
+        }
+    }
+  }
+
+  /**
    * `getSubjectById`, which AC-7 reads for a picked book's ISBN and page count. Both live in the
    * subject's infobox (`WikiV0`): its `ISBN` key and its `页数` key. A subject with neither is not an
    * error, it is a book whose second side can only be searched by title.
@@ -414,10 +446,11 @@ class BangumiTracker(
     method: HttpMethod,
     path: String,
     body: String?,
+    base: String = BASE_URL,
   ): TrackerResult<Exchange> =
     try {
       val response =
-        http.request("$BASE_URL$path") {
+        http.request("$base$path") {
           this.method = method
           // A signed-out account sends no `Authorization` header at all: the OpenAPI document marks
           // the public reads `OptionalHTTPBearer` — authentication is not required, it only decides
@@ -445,9 +478,10 @@ class BangumiTracker(
     method: HttpMethod,
     path: String,
     body: String? = null,
+    base: String = BASE_URL,
     decode: (String) -> T,
   ): TrackerResult<T> =
-    when (val exchange = exchange(token, method, path, body)) {
+    when (val exchange = exchange(token, method, path, body, base)) {
       is TrackerResult.Failed -> exchange
       is TrackerResult.Ok ->
         if (exchange.value.status.isSuccess()) readable(exchange.value.body, decode)
@@ -476,6 +510,11 @@ class BangumiTracker(
 
   companion object {
     const val BASE_URL: String = "https://api.bgm.tv"
+
+    /**
+     * The next-generation host the trending read asks (design.md §5.1); it documents no v0 path.
+     */
+    const val NEXT_BASE_URL: String = "https://next.bgm.tv"
 
     /** The infobox keys AC-7 needs: a book's ISBN and its page count. */
     private const val ISBN = "ISBN"

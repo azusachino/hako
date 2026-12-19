@@ -77,8 +77,8 @@ class ShellPresenter(private val repository: HakoRepository) : Presenter<ShellSc
 }
 
 /**
- * AC-57: switches to [destination] from a screen inside another tab — Home's empty desk opening
- * Global Search, say — the way the bar's own tap does: the stack being left is saved and the
+ * AC-57: switches to [destination] from a screen inside another tab — Home's empty desk opening the
+ * Explore tab, say — the way the bar's own tap does: the stack being left is saved and the
  * destination's own stack restored, so each tab keeps what it had. A screen's navigator is the
  * shell's own, over the one stack, so this lands the tab's root where the shell reads it; `goTo` on
  * a tab's root screen instead pushes a second root above the current tab, under its title — the

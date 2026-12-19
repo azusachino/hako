@@ -15,6 +15,7 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
+import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.Settings
@@ -306,19 +307,20 @@ class HomePresenterTest {
   }
 
   /**
-   * US-1 and AC-57: the empty desk's *Search to Add* switches to the Explore tab — Global Search is
-   * its root, switched the way the bar does, and nothing is pushed above Home.
+   * US-1 and AC-57: the empty desk's *Search to Add* switches to the Explore tab and opens Global
+   * Search on it — the same push the tab's top-bar search glyph makes — and nothing is pushed above
+   * Home itself.
    */
   @Test
-  fun openSearchSwitchesToTheExploreTab() = runTest {
+  fun openSearchSwitchesToTheExploreTabAndOpensSearchOnIt() = runTest {
     val navigator = FakeNavigator(HomeScreen)
     HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
       awaitItem().eventSink(HomeScreen.Event.OpenSearch)
 
       val switch = navigator.awaitResetRoot()
-      assertEquals(SearchScreen, switch.newRoot)
+      assertEquals(ExploreScreen, switch.newRoot)
       assertEquals(Navigator.StateOptions.SaveAndRestore, switch.options)
-      navigator.assertGoToIsEmpty()
+      assertEquals(SearchScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }

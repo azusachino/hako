@@ -18,9 +18,9 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
+import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.item.ItemScreen
-import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsScreen
 import com.azusachino.hako.settings.SettingsSection
 import com.slack.circuit.foundation.Navigator as screenNavigator
@@ -108,7 +108,7 @@ class ShellPresenterTest {
   @Test
   fun theFiveTabsRootTheirOwnScreens() {
     assertEquals(
-      listOf(HomeScreen, CollectionScreen, SearchScreen, StatsScreen, SettingsScreen),
+      listOf(HomeScreen, CollectionScreen, ExploreScreen, StatsScreen, SettingsScreen),
       Destination.entries.map { it.screen },
     )
   }
@@ -134,7 +134,7 @@ class ShellPresenterTest {
     assertEquals(CollectionScreen, switched.navStack.rootRecord?.screen)
     state.eventSink(ShellScreen.Event.Select(Destination.EXPLORE))
     val onExplore = awaitState { it.selected == Destination.EXPLORE }
-    assertEquals(SearchScreen, onExplore.navStack.rootRecord?.screen)
+    assertEquals(ExploreScreen, onExplore.navStack.rootRecord?.screen)
     state.eventSink(ShellScreen.Event.Select(Destination.STATS))
     val onStats = awaitState { it.selected == Destination.STATS }
     assertEquals(StatsScreen, onStats.navStack.rootRecord?.screen)
@@ -189,7 +189,7 @@ class ShellPresenterTest {
   }
 
   /**
-   * AC-57 as decided on 2026-12-19: Search and Settings are tabs. A screen inside another tab —
+   * AC-57 as decided on 2026-12-19: Explore and Settings are tabs. A screen inside another tab —
    * Home's empty desk, say — reaches them through `switchTab`, which lands the tab's root on the
    * one stack the shell reads and saves the stack it left; `goTo` would push a second root above
    * the current tab, under its title, which is the defect the five tabs replace.
@@ -204,8 +204,8 @@ class ShellPresenterTest {
     navigator.switchTab(Destination.EXPLORE)
 
     val onExplore = awaitState { it.selected == Destination.EXPLORE }
-    assertEquals(SearchScreen, onExplore.navStack.rootRecord?.screen)
-    assertEquals(SearchScreen, onExplore.navStack.topRecord?.screen)
+    assertEquals(ExploreScreen, onExplore.navStack.rootRecord?.screen)
+    assertEquals(ExploreScreen, onExplore.navStack.topRecord?.screen)
     navigator.switchTab(Destination.SETTINGS)
     val onSettings = awaitState { it.selected == Destination.SETTINGS }
     assertEquals(SettingsScreen, onSettings.navStack.rootRecord?.screen)
