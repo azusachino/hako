@@ -33,6 +33,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
@@ -98,7 +99,9 @@ private fun Hero(state: StatsScreen.State) {
         Text(
           state.completedByKind.entries.joinToString(" · ") { "${it.key.label()} ${it.value}" },
           style = MaterialTheme.typography.labelSmall,
+          textAlign = TextAlign.Center,
           color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         )
       }
       Divider()
@@ -145,12 +148,11 @@ private fun ActivityOverTime(state: StatsScreen.State) {
   var chart by rememberSaveable { mutableStateOf(Chart.BARS) }
   TonalCard {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
           "Activity over time",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.weight(1f),
         )
         ConnectedButtonGroup(
           options =
@@ -160,6 +162,7 @@ private fun ActivityOverTime(state: StatsScreen.State) {
             ),
           selected = chart,
           onSelect = { chart = it },
+          modifier = Modifier.fillMaxWidth(),
         )
       }
       when (chart) {
