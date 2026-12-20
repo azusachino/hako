@@ -4,9 +4,14 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!--
+      The opt-in the system needs to deliver back-gesture *progress* on API 33+, so the shell's
+      pushed screens can drive their pop slide from the gesture (design.md §2, predictive back).
+    -->
     <application
         android:name=".HakoApplication"
         android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
