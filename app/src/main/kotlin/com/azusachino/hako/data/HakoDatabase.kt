@@ -1,5 +1,6 @@
 package com.azusachino.hako.data
 
+import androidx.room3.ColumnInfo
 import androidx.room3.ColumnTypeConverter
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.Dao
@@ -11,9 +12,9 @@ import androidx.room3.Index
 import androidx.room3.Insert
 import androidx.room3.PrimaryKey
 import androidx.room3.Query
-import androidx.room3.Relation
 import androidx.room3.RoomDatabase
 import androidx.room3.Transaction
+import androidx.room3.Upsert
 import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
@@ -272,14 +273,41 @@ interface HakoDao {
 
   /**
    * AC-74's atomic library snapshot (#1): every item with its links and their owed writes, read in
-   * **one** `@Transaction` query, so a multi-table write cannot be observed half-applied — a
-   * `combine` of three table flows emits one frame per changed table, and the frame between them
-   * shows a pending write beside the stale progress. Room re-emits this flow when any table the
-   * relations touch changes, and the emission is the post-commit state whole.
+   * **one** SQL statement — statement-level atomicity gives every observer the post-commit state
+   * whole, exactly as the `@Transaction` relation query this replaces once did, without opening
+   * one: Room wraps a `@Transaction` flow query in a write-mode transaction (begin immediate),
+   * which waits behind the writer connection a pull holds (the pullstall report of 2026-12-20:
+   * `unable to grant a connection … flags 0x2 for 60.003 seconds`), starving Home and Collection
+   * into drawing zero. A plain read needs no writer, so the screens' first emission is granted
+   * while a pull runs; Room re-emits it when any table the statement joins changes, and the
+   * emission is the post-commit state whole.
    */
-  @Transaction
-  @Query("SELECT * FROM items")
-  fun observeItemsWithRelations(): Flow<List<ItemWithRelations>>
+  @Query(
+    "SELECT items.*, " +
+      "links.itemId AS link_itemId, links.tracker AS link_tracker, " +
+      "links.remoteId AS link_remoteId, links.`offset` AS link_offset, " +
+      "links.missing AS link_missing, " +
+      "links.confirmed_remoteId AS link_confirmed_remoteId, " +
+      "links.confirmed_status AS link_confirmed_status, " +
+      "links.confirmed_progress AS link_confirmed_progress, " +
+      "links.confirmed_updatedAt AS link_confirmed_updatedAt, " +
+      "links.confirmed_title AS link_confirmed_title, " +
+      "links.confirmed_coverUrl AS link_confirmed_coverUrl, " +
+      "links.confirmed_titles AS link_confirmed_titles, " +
+      "links.confirmed_isbn AS link_confirmed_isbn, " +
+      "links.confirmed_total AS link_confirmed_total, " +
+      "owed.itemId AS owed_itemId, owed.tracker AS owed_tracker, " +
+      "owed.status AS owed_status, owed.progress AS owed_progress, " +
+      "owed.exact AS owed_exact, owed.attempts AS owed_attempts, " +
+      "owed.dueAt AS owed_dueAt, owed.failure AS owed_failure " +
+      "FROM items " +
+      "LEFT JOIN links ON links.itemId = items.id " +
+      "LEFT JOIN owed_writes AS owed ON owed.itemId = items.id AND owed.tracker = links.tracker " +
+      // The plain table reads answered in insertion order, and the model's links keep the order
+      // they were confirmed in — the rowid keeps that order under the join.
+      "ORDER BY items.rowid, links.rowid",
+  )
+  fun observeItemsWithRelations(): Flow<List<ItemRelationRow>>
 
   @Insert suspend fun insertInbox(entries: List<InboxEntity>)
 
@@ -306,6 +334,29 @@ interface HakoDao {
   @Insert suspend fun insertOwedWrites(owedWrites: List<OwedWriteEntity>)
 
   @Insert suspend fun insertSignInState(signInState: List<SignInEntity>)
+
+  /**
+   * The pullstall report of 2026-12-20: a pull's write must be proportional to what changed, so
+   * [save] upserts only new and changed rows through these, never the whole tables.
+   */
+  @Upsert suspend fun upsertItems(items: List<ItemEntity>)
+
+  @Upsert suspend fun upsertLinks(links: List<LinkEntity>)
+
+  @Upsert suspend fun upsertOwedWrites(owedWrites: List<OwedWriteEntity>)
+
+  @Upsert suspend fun upsertSignInState(signInState: List<SignInEntity>)
+
+  @Query("DELETE FROM items WHERE id = :id") suspend fun deleteItem(id: String)
+
+  @Query("DELETE FROM links WHERE itemId = :itemId AND tracker = :tracker")
+  suspend fun deleteLink(itemId: String, tracker: TrackerId)
+
+  @Query("DELETE FROM owed_writes WHERE itemId = :itemId AND tracker = :tracker")
+  suspend fun deleteOwedWrite(itemId: String, tracker: TrackerId)
+
+  @Query("DELETE FROM sign_in_state WHERE tracker = :tracker")
+  suspend fun deleteSignInState(tracker: TrackerId)
 
   /** Rule 13: activity rows are appended, never updated. */
   @Insert suspend fun insertActivityLog(events: List<ActivityEventEntity>)
@@ -359,51 +410,54 @@ interface HakoDao {
   suspend fun setItemDisplayData(itemId: String, coverUrl: String?, titles: Titles?)
 
   /**
-   * Saves one whole [SyncState]. Rule 2 keeps at most one owed write per link, so replacing every
-   * table keeps the write and the items consistent; the caller owns the surrounding transaction.
+   * Saves one whole [SyncState], writing only what changed. The caller owns the surrounding
+   * transaction.
    *
-   * The app-owned columns — [ItemEntity.title], [ItemEntity.coverUrl], [ItemEntity.titles],
-   * [ItemEntity.isbn] and [ItemEntity.updatedAt] — are read back from the stored rows and
-   * rewritten: the engine's state cannot carry a display name, a cover or the names per language,
-   * so preserving them here is what keeps a sync write from blanking what is on screen (AC-74).
-   * `updatedAt` is the one app-owned column an edit *changes*: when the saved state's status or
-   * progress differs from the stored row's, the state's value (which `SyncEngine` stamped on the
-   * change, AC-58) wins, never below what was stored; when nothing changed, the stored value
-   * stands.
+   * The write is proportional to the change (the pullstall report of 2026-12-20: a pull that
+   * changed nothing once cleared and rewrote every table — ~1200 rows on the owner's phone — inside
+   * the transaction the screens read behind): new and changed rows are upserted, rows the state
+   * dropped are deleted, and nothing else is touched. [ItemEntity.title], [ItemEntity.coverUrl],
+   * [ItemEntity.titles], [ItemEntity.isbn] and [ItemEntity.updatedAt] are app-owned columns the
+   * engine's state cannot carry: they are read back from the stored rows and kept — `updatedAt` is
+   * the one an edit *changes*: when the saved state's status or progress differs from the stored
+   * row's, the state's value (which `SyncEngine` stamped on the change, AC-58) wins, never below
+   * what was stored; when nothing changed, the stored value stands.
    */
   @Transaction
   suspend fun save(state: SyncState) {
-    val stored = items().associateBy { it.id }
-    clearOwedWrites()
-    clearLinks()
-    clearItems()
-    clearSignInState()
-    insertItems(
-      state.items.map {
-        val before = stored[it.id]
+    val storedItems = items().associateBy { it.id }
+    val storedLinks = links().associateBy { it.itemId to it.tracker }
+    val storedOwed = owedWrites().associateBy { it.itemId to it.tracker }
+    val storedSignIn = signInState().associateBy { it.tracker }
+    val itemIds = mutableSetOf<String>()
+    val nextItems =
+      state.items.map { item ->
+        itemIds += item.id
+        val before = storedItems[item.id]
         val changed =
-          before != null && (before.status != it.status || before.progress != it.progress)
+          before != null && (before.status != item.status || before.progress != item.progress)
         ItemEntity(
-          id = it.id,
+          id = item.id,
           title = before?.title,
-          kind = it.kind,
-          status = it.status,
-          progress = it.progress,
-          total = it.total,
-          statusChangedAt = it.statusChangedAt,
+          kind = item.kind,
+          status = item.status,
+          progress = item.progress,
+          total = item.total,
+          statusChangedAt = item.statusChangedAt,
           coverUrl = before?.coverUrl,
           titles = before?.titles,
-          isbn = it.isbn ?: before?.isbn,
+          isbn = item.isbn ?: before?.isbn,
           updatedAt =
             when {
-              before == null -> it.updatedAt
-              changed -> maxOf(it.updatedAt, before.updatedAt)
+              before == null -> item.updatedAt
+              changed -> maxOf(item.updatedAt, before.updatedAt)
               else -> before.updatedAt
             },
         )
-      },
-    )
-    insertLinks(
+      }
+    // A removed item's links and owed writes go with it (the foreign keys cascade), so the item
+    // deletes run first and the link diffs below see only parents the state still holds.
+    val nextLinks =
       state.items.flatMap { item ->
         item.links.map { link ->
           LinkEntity(
@@ -415,9 +469,8 @@ interface HakoDao {
             link.confirmed,
           )
         }
-      },
-    )
-    insertOwedWrites(
+      }
+    val nextOwed =
       state.items.flatMap { item ->
         item.links.mapNotNull { link ->
           link.owed?.let { owed ->
@@ -433,9 +486,22 @@ interface HakoDao {
             )
           }
         }
-      },
-    )
-    insertSignInState(state.signedOut.map { SignInEntity(it, signedOut = true) })
+      }
+    val nextSignIn = state.signedOut.map { SignInEntity(it, signedOut = true) }
+
+    upsertItems(nextItems.filter { it != storedItems[it.id] })
+    upsertLinks(nextLinks.filter { it != storedLinks[it.itemId to it.tracker] })
+    upsertOwedWrites(nextOwed.filter { it != storedOwed[it.itemId to it.tracker] })
+    upsertSignInState(nextSignIn.filter { it != storedSignIn[it.tracker] })
+
+    for (id in storedItems.keys - itemIds) deleteItem(id)
+    for (key in storedLinks.keys - nextLinks.map { it.itemId to it.tracker }.toSet()) {
+      deleteLink(key.first, key.second)
+    }
+    for (key in storedOwed.keys - nextOwed.map { it.itemId to it.tracker }.toSet()) {
+      deleteOwedWrite(key.first, key.second)
+    }
+    for (tracker in storedSignIn.keys - state.signedOut.toSet()) deleteSignInState(tracker)
   }
 }
 
@@ -616,21 +682,77 @@ abstract class HakoDatabase : RoomDatabase() {
 }
 
 /**
- * AC-74's #1: one item row with its links and their owed writes, read inside one `@Transaction`, so
- * an observer never sees a pending write beside the stale progress.
+ * AC-74's #1: one row of the joined statement the screens read — the item, one link, that link's
+ * owed write. An item with N links is N rows; one with none is a single row whose link and owed
+ * write are null, and grouping by the item's id rebuilds the model whole.
+ *
+ * The link part is a plain [LinkRow] rather than an embedded [LinkEntity]: a LEFT JOIN makes Room
+ * read every joined column as nullable, and [LinkEntity]'s embedded [RemoteEntry] carries non-null
+ * status and time fields the query cannot promise — so the row carries the columns at their stored
+ * nullability and [LinkRow.toLink] rebuilds the model, the same round-trip [rowsToSyncState] runs
+ * on the plain table reads.
  */
-data class ItemWithRelations(
+data class ItemRelationRow(
   @Embedded val item: ItemEntity,
-  @Relation(parentColumns = ["id"], entityColumns = ["itemId"]) val links: List<LinkEntity>,
-  @Relation(parentColumns = ["id"], entityColumns = ["itemId"])
-  val owedWrites: List<OwedWriteEntity>,
+  @Embedded(prefix = "link_") val link: LinkRow?,
+  @Embedded(prefix = "owed_") val owed: OwedWriteEntity?,
 )
 
-/** One [ItemWithRelations] back to the model, with its owed writes and app-owned metadata. */
-fun ItemWithRelations.toItem(): Item {
-  val owedByLink = owedWrites.associateBy { it.tracker }
-  return item.toModel(links.map { it.toModel(owedByLink[it.tracker]?.toModel()) })
+/** One joined link's columns at their stored nullability, back to a [Link] with its owed write. */
+data class LinkRow(
+  @ColumnInfo(name = "itemId") val itemId: String,
+  @ColumnInfo(name = "tracker") val tracker: TrackerId,
+  @ColumnInfo(name = "remoteId") val remoteId: String?,
+  @ColumnInfo(name = "offset") val offset: Int?,
+  @ColumnInfo(name = "missing") val missing: Boolean?,
+  @ColumnInfo(name = "confirmed_remoteId") val confirmedRemoteId: String?,
+  @ColumnInfo(name = "confirmed_status") val confirmedStatus: Status?,
+  @ColumnInfo(name = "confirmed_progress") val confirmedProgress: Int?,
+  @ColumnInfo(name = "confirmed_updatedAt") val confirmedUpdatedAt: Instant?,
+  @ColumnInfo(name = "confirmed_title") val confirmedTitle: String?,
+  @ColumnInfo(name = "confirmed_coverUrl") val confirmedCoverUrl: String?,
+  @ColumnInfo(name = "confirmed_titles") val confirmedTitles: Titles?,
+  @ColumnInfo(name = "confirmed_isbn") val confirmedIsbn: String?,
+  @ColumnInfo(name = "confirmed_total") val confirmedTotal: Int?,
+) {
+  /** The link as the model holds it, owed write beside it; the confirmation whole or absent. */
+  fun toLink(owed: OwedWrite?): Link? {
+    val remoteId = remoteId ?: return null
+    val offset = offset ?: return null
+    val missing = missing ?: return null
+    return Link(
+      tracker = tracker,
+      remoteId = remoteId,
+      offset = offset,
+      missing = missing,
+      owed = owed,
+      confirmed =
+        confirmedRemoteId?.let { id ->
+          RemoteEntry(
+            remoteId = id,
+            status =
+              requireNotNull(confirmedStatus) { "link $itemId/$tracker confirmed no status" },
+            progress = confirmedProgress,
+            updatedAt =
+              requireNotNull(confirmedUpdatedAt) { "link $itemId/$tracker confirmed no time" },
+            title = confirmedTitle,
+            coverUrl = confirmedCoverUrl,
+            titles = confirmedTitles ?: Titles(),
+            isbn = confirmedIsbn,
+            total = confirmedTotal,
+          )
+        },
+    )
+  }
 }
+
+/** The joined rows back to the model: one [Item] per id, each link carrying its owed write. */
+fun List<ItemRelationRow>.toItems(): List<Item> = groupBy {
+  it.item.id
+}
+  .map { (_, rows) ->
+    rows.first().item.toModel(rows.mapNotNull { row -> row.link?.toLink(row.owed?.toModel()) })
+  }
 
 private fun ItemEntity.toModel(links: List<Link>): Item =
   Item(

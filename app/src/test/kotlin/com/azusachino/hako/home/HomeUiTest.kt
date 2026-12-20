@@ -193,6 +193,20 @@ class HomeUiTest {
     assertTrue(compose.onAllNodesWithText("Import").fetchSemanticsNodes().isEmpty())
   }
 
+  /**
+   * The pullstall report of 2026-12-20: before the library's first emission the desk draws nothing
+   * — never "Nothing in progress" over a load in flight, the way Collection's ghost gate holds its
+   * own empty state back.
+   */
+  @Test
+  fun theEmptyDeskIsNotDrawnBeforeItsFirstLoad() {
+    show(state(cards = emptyList(), emptyLibrary = true, loaded = false))
+
+    compose.onNodeWithText("Nothing in progress").assertDoesNotExist()
+    compose.onNodeWithText("Titles you are reading or watching sit here").assertDoesNotExist()
+    compose.onNodeWithText("Search to Add").assertDoesNotExist()
+  }
+
   private fun show(state: HomeScreen.State) {
     compose.setContent { HomeUi().Content(state, Modifier) }
   }
@@ -245,6 +259,7 @@ class HomeUiTest {
     inboxCount: Int = 0,
     triage: TriageSheet.State? = null,
     emptyLibrary: Boolean = false,
+    loaded: Boolean = true,
     onEvent: (HomeScreen.Event) -> Unit = {},
   ): HomeScreen.State =
     HomeScreen.State(
@@ -252,6 +267,7 @@ class HomeUiTest {
       inboxCount = inboxCount,
       triage = triage,
       refreshing = false,
+      loaded = loaded,
       eventSink = onEvent,
     )
 }

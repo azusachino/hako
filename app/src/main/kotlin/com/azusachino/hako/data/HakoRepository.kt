@@ -76,19 +76,20 @@ class HakoRepository(
   private val dao = database.hakoDao()
 
   /** Rule 1's list source: every write lands in Room and the new list arrives as an emission. */
-  fun items(): Flow<List<Item>> =
-    dao.observeItemsWithRelations().map { rows -> rows.map { it.toItem() } }
+  fun items(): Flow<List<Item>> = dao.observeItemsWithRelations().map { rows -> rows.toItems() }
 
   /**
    * AC-74 (#1): the list the screens read — the engine's items, the app-owned display title and
    * rule 10's signed-out trackers. The items, their links and their owed writes arrive from one
-   * `@Transaction` query, so a multi-table write is one emission, never a half-applied frame; the
-   * sign-in state is the one other table, and a sign-in flips no item.
+   * joined SQL statement, a plain read that needs no writer connection; statement-level atomicity
+   * gives the observer the post-commit state whole — a multi-table write is one emission, never a
+   * half-applied frame. The sign-in state is the one other table, and a sign-in flips no item.
    */
   fun library(): Flow<Library> =
     combine(dao.observeItemsWithRelations(), dao.observeSignInState()) { rows, signIn ->
+      val items = rows.toItems()
       Library(
-        items = rows.map { it.toItem() },
+        items = items,
         // The owner's title preference (design.md §5.1): the display title reads the item's own
         // `titles` native-first and falls back to the stored title an older add picked
         // localized-first — no stored row is rewritten. The stored titles stay beside them as
@@ -327,7 +328,9 @@ class HakoRepository(
       // An entry this pull placed — linked or founded — is no longer unmatched, so its open triage
       // row goes; an entry the owner linked while the reads ran matches a link now and takes none.
       dao.forgetLinked(hydrated + founded.map { Link(it.second, it.third.remoteId) })
-      dao.insertInbox((triage + resolved).filter { (it.tracker to it.remoteId) !in linked })
+      // An empty insert still prepares its statement, which a no-change pull must not do.
+      val rows = (triage + resolved).filter { (it.tracker to it.remoteId) !in linked }
+      if (rows.isNotEmpty()) dao.insertInbox(rows)
     }
     return next
   }
@@ -544,6 +547,12 @@ class HakoRepository(
     progress: Int? = null,
     now: Instant = clock(),
   ): Item {
+    // Rule 2's reads take the network, so they run before the transaction opens — an add's reads
+    // are best-effort and bounded (one per confirmed link), but inside the write transaction
+    // each one still held the one writer for its duration (the pullstall report of 2026-12-20).
+    val readEntries = links.associate { link ->
+      link.tracker to (readRemote(link) ?: link.confirmed)
+    }
     val (item, owed) =
       database.withWriteTransaction {
         val before = dao.readState()
@@ -588,12 +597,13 @@ class HakoRepository(
           next = next.withItem(next.item(itemId)!!.copy(total = total))
         }
         for (link in links) {
-          // Rule 2 (AC-61): the link's remote entry is read first (best-effort; `null` when offline
-          // or unreadable), and the add owes the initial write only where what the tracker holds
-          // differs from the target. Rule 9 keeps an agreeing tracker from an echo; a link nothing
-          // is known for owes the write outright, whose drain's read (rule 3) decides.
+          // Rule 2 (AC-61): the link's remote entry was read first (best-effort; `null` when
+          // offline or unreadable, as the link's own confirmation stands in), and the add owes
+          // the initial write only where what the tracker holds differs from the target. Rule 9
+          // keeps an agreeing tracker from an echo; a link nothing is known for owes the write
+          // outright, whose drain's read (rule 3) decides.
           val state = next.item(itemId)!!
-          val known = readRemote(link) ?: link.confirmed
+          val known = readEntries[link.tracker]
           val target = ProgressMapping.toRemote(link.tracker, kind, state.progress, link.offset)
           val agrees =
             known != null &&
@@ -712,16 +722,24 @@ class HakoRepository(
     }
 
   /** Rules 3, 4 and 10: drain every owed write that is due, with the stored tokens. */
-  suspend fun drain(now: Instant = clock()): SyncState = database.withWriteTransaction {
+  suspend fun drain(now: Instant = clock()): SyncState {
+    // The reads and writes the drain owes take the network — a read and at most one write per
+    // owed link — so they run before any transaction opens: inside one, the drain held the one
+    // writer for the whole exchange, and the screens' read starved behind it (the pullstall
+    // report of 2026-12-20). What the run decided is applied onto the state as it stands at
+    // commit time, so anything the owner changed while it ran keeps the database's own rows.
     val stored = dao.readState()
     // AC-72: a disabled plugin's token is held back, so the driver skips its links and its owed
     // writes stay queued untouched; re-enabling resumes them exactly as they were.
     val tokens = tokenStore.all().filterKeys { it in enabledPlugins() }
-    // AC-26: a drained write stores the entry it re-read whole, so what that read did not carry is
-    // put back before the result is saved, exactly as a pull puts it back.
-    val next = driver.drain(stored, tokens, now).keepingDisplayDataOf(stored)
-    dao.save(next)
-    next
+    // AC-26: a drained write stores the entry it re-read whole, so what that read did not carry
+    // is put back before the result is saved, exactly as a pull puts it back.
+    val drained = driver.drain(stored, tokens, now).keepingDisplayDataOf(stored)
+    return database.withWriteTransaction {
+      val next = dao.readState().applyingDrain(drained, from = stored)
+      dao.save(next)
+      next
+    }
   }
 
   /**
@@ -734,30 +752,56 @@ class HakoRepository(
     // AC-72: one read of the enabled set for the whole pull — the merge, the drain and Rule 14 all
     // skip a disabled plugin, and re-enabling it resumes its reads and writes on the next one.
     val tokens = tokenStore.all().filterKeys { it in enabledPlugins() }
+    // The pull's reads take the network — one read per link, minutes under the phone's 429s — so
+    // they run before any transaction opens (the pullstall report of 2026-12-20: held inside one,
+    // they kept the write lock for `operation elapsed time: 65551 ms` and the screens' read never
+    // got a connection). What they decide is only *decided* here; the transaction below applies
+    // the decisions onto the state as it stands at commit time, the way rule14's transaction
+    // applies its own planned decisions (MidPullChangeTest).
+    val stored = dao.readState()
+    val (readFrom, readings) = driver.readAll(stored, tokens)
+    // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
+    // read did not carry is put back from what was stored before anything is decided or drained.
+    val pulled = SyncEngine.mergePull(readFrom, readings, now).keepingDisplayDataOf(stored)
+    // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the merged
+    // one, so the step runs again on what the merge produced, from the state it saw.
+    val drained = driver.drain(pulled, tokens, now).keepingDisplayDataOf(pulled)
     val merged = database.withWriteTransaction {
-      val stored = dao.readState()
-      // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
-      // read did not carry is put back before anything is saved or the drain sees it.
-      val pulled = driver.pull(stored, tokens, now).keepingDisplayDataOf(stored)
-      // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the
-      // merged one, so the same step runs again on what the drain produced, from the state it saw.
-      val drained = driver.drain(pulled, tokens, now).keepingDisplayDataOf(pulled)
-      dao.save(drained)
-      dao.insertActivityLog(activityRows(Action.RemotePull, stored, drained, now))
-      drained
+      val current = dao.readState()
+      // Rules 6 to 9's merge is pure, so it re-runs on the commit-time state: an edit the owner
+      // logged while the reads ran keeps rule 6's max against what the pull adopted, never the
+      // snapshot the reads planned against.
+      val withPull = SyncEngine.mergePull(current, readings, now).keepingDisplayDataOf(current)
+      // The drain ran against `pulled`: its per-link outcomes land on the merged state, keeping
+      // a link the gap replaced to the database's own write.
+      val next =
+        withPull
+          .applyingDrain(drained, from = pulled)
+          // The 401s the pull's reads and the drain marked, onto whatever the database holds now:
+          // a sign-in that cleared a flag in the gap stands (a flag in both `drained` and
+          // `stored` contributes nothing), a flag this pull earned arrives whole.
+          .let { it.copy(signedOut = it.signedOut + (drained.signedOut - stored.signedOut)) }
+      dao.save(next)
+      // Rule 13 (AC-67): the rows read the commit-time state, so an advance the owner's own log
+      // action already claimed is not claimed twice — `ActivityLog` answers only where local
+      // progress or status actually advanced against what the database held. An empty insert
+      // still prepares its statement, which a no-change pull must not do.
+      val rows = activityRows(Action.RemotePull, current, next, now)
+      if (rows.isNotEmpty()) dao.insertActivityLog(rows)
+      next
     }
     // Rule 14 (AC-68): the collections the pull reads auto-link what passes the six guards and
-    // triage the rest. The step's reads take the network, so they run after the transaction above.
+    // triage the rest. The step's reads take the network, so they run outside any transaction.
     val autoMerged = rule14(tokens, merged, now)
     // Rule 8: the fan-out a hydration owes drains like the pull's own merges, and rule 13 keeps
-    // the drain silent — a drain that only writes appends nothing. The drain runs on the state
-    // rule14 committed, but anything committed between the two transactions is in the database
+    // the drain silent — a drain that only writes appends nothing. The drain's reads and writes
+    // take the network, so they run before the transaction applies their outcomes onto the state
+    // rule14 committed — anything committed between the two transactions is in the database
     // only, so its per-link outcomes are applied onto the state as it stands at commit time,
     // never saved over it (MidPullChangeTest).
+    val finalDrained = driver.drain(autoMerged, tokens, now).keepingDisplayDataOf(autoMerged)
     return database.withWriteTransaction {
-      val current = dao.readState()
-      val drained = driver.drain(autoMerged, tokens, now).keepingDisplayDataOf(autoMerged)
-      val next = current.applyingDrain(drained, from = autoMerged)
+      val next = dao.readState().applyingDrain(finalDrained, from = autoMerged)
       dao.save(next)
       next
     }

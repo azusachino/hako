@@ -86,6 +86,29 @@ class HomePresenterTest {
   private fun repository(): HakoRepository = newRepository(database, scheduler)
 
   /**
+   * The pullstall report of 2026-12-20: the screens' read waited behind the pull's write lock, and
+   * Home drew zero — "Nothing in progress" over a load that had not landed. Before the library's
+   * first emission the desk is unknown, never the empty state, exactly the gate Collection's
+   * `loaded` holds.
+   */
+  @Test
+  fun theDeskIsNotAnEmptyLibraryBeforeItsFirstLoad() = runTest {
+    val repository = repository()
+    seed(repository, "a1", "Alpha", Status.CURRENT)
+
+    HomePresenter(FakeNavigator(HomeScreen), repository, scheduler, FakeStore()).test {
+      val first = awaitItem()
+
+      assertTrue(
+        "a pre-load frame must not read as the empty desk",
+        !first.loaded || first.cards.isNotEmpty(),
+      )
+      awaitState { it.loaded && it.cards.isNotEmpty() }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-62: the desk holds the `CURRENT` items only, ordered by `updatedAt` descending, and an empty
    * inbox — the banner's zero.
    */

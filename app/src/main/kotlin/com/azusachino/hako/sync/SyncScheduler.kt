@@ -159,7 +159,14 @@ class WorkManagerSyncScheduler(workManager: Lazy<WorkManager>) : SyncScheduler {
   override fun enqueuePullNow() {
     workManager.enqueueUniqueWork(
       SyncScheduler.PULL_NOW_WORK,
-      ExistingWorkPolicy.REPLACE,
+      // KEEP, not REPLACE: a second pull request (app open after pull-to-refresh, the periodic
+      // pull, a re-enqueue) must never cancel the pull that is running. REPLACE interrupted the
+      // worker mid-read — `WM-Processor: WorkerWrapper interrupted for … PullWorker` on the
+      // owner's phone (the pullstall report of 2026-12-20) — rolled its write back, and started
+      // a new pull on the same long read: a loop that kept the write lock held and the screens
+      // at zero. The running pull reads everything a new one would, so nothing is lost by
+      // keeping it; a pull that already finished is started afresh either way.
+      ExistingWorkPolicy.KEEP,
       OneTimeWorkRequestBuilder<PullWorker>()
         .setConstraints(
           Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
