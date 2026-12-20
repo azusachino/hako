@@ -18,6 +18,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -42,10 +46,11 @@ import dev.zacsweers.metro.Inject
  * five-tab [NavigationBar]; at `600dp` and wider a [NavigationRail] with the same five destinations
  * beside a `16dp` left-rounded content surface. While a tab shows its own root, both widths draw
  * the flat top bar — the tab's title, the tab's own action (Explore's search glyph, design.md §5)
- * and the AC-37 tonal Sync pill; while a screen sits above the root, the shell draws no bar,
- * because that screen carries its own title and back arrow and nothing renders under another title
- * (the owner's decision of 2026-12-19). The content is Circuit's own [NavigableCircuitContent] over
- * the stack the presenter owns, so back presses and pop results are Circuit's, not a copy of them.
+ * and the AC-37 tonal Sync pill (hidden while no tracker is signed in, 2026-12-20); while a screen
+ * sits above the root, the shell draws no bar, because that screen carries its own title and back
+ * arrow and nothing renders under another title (the owner's decision of 2026-12-19). The content
+ * is Circuit's own [NavigableCircuitContent] over the stack the presenter owns, so back presses and
+ * pop results are Circuit's, not a copy of them.
  */
 @CircuitInject(ShellScreen::class, AppScope::class)
 @Inject
@@ -132,7 +137,13 @@ private fun WideShell(state: ShellScreen.State, navigator: Navigator) {
   }
 }
 
-/** The flat top bar over a tab's root: its title, the tab's own action, and AC-37's Sync pill. */
+/**
+ * The flat top bar over a tab's root: its title, the tab's own action, and AC-37's Sync pill —
+ * which the owner's phone review of 2026-12-20 made the door to the per-tracker sheet, and which
+ * stays hidden while no tracker is signed in (design.md §11: a signed-out app shows just the tab
+ * title, like Kazumi's quiet bars; pull-to-refresh and Settings → Sync remain the ways to sync
+ * before signing in anywhere).
+ */
 @Composable
 private fun ShellTopBar(state: ShellScreen.State, navigator: Navigator) {
   SysAppBar(title = state.selected.label, modifier = Modifier.testTag("shell.topBar")) {
@@ -147,15 +158,30 @@ private fun ShellTopBar(state: ShellScreen.State, navigator: Navigator) {
         Icon(painterResource(R.drawable.ic_nav_search), contentDescription = "Search")
       }
     }
-    SyncPill(
-      sync = state.sync,
-      onClick = { state.eventSink(ShellScreen.Event.Sync) },
-      modifier = Modifier.testTag("shell.syncPill"),
-    )
+    var sheetShown by remember { mutableStateOf(false) }
+    if (state.signedIn.isNotEmpty()) {
+      SyncPill(
+        sync = state.sync,
+        onClick = { sheetShown = true },
+        // The phone's 1272px-wide bar clipped the pill at the edge: a proper end gap inside the
+        // actions row keeps it inside the bar's own padding (2026-12-20).
+        modifier = Modifier.testTag("shell.syncPill").padding(end = 12.dp),
+      )
+    }
+    if (sheetShown) {
+      SyncStatusSheet(
+        statuses = trackerSyncStatuses(state.library, state.signedIn),
+        onSyncNow = {
+          sheetShown = false
+          state.eventSink(ShellScreen.Event.Sync)
+        },
+        onDismiss = { sheetShown = false },
+      )
+    }
   }
 }
 
-/** AC-37's tonal Sync pill: overall sync state, tapped to pull and drain now. */
+/** AC-37's tonal Sync pill: overall sync state, tapped to open each tracker's sheet. */
 @Composable
 private fun SyncPill(sync: SyncPill, onClick: () -> Unit, modifier: Modifier = Modifier) {
   val (container, content) =
@@ -165,6 +191,10 @@ private fun SyncPill(sync: SyncPill, onClick: () -> Unit, modifier: Modifier = M
           MaterialTheme.colorScheme.onSecondaryContainer
       SyncPill.PENDING ->
         MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+      // A transient failure is no error: the neutral tonal pair, not the red one (2026-12-20).
+      SyncPill.RETRYING ->
+        MaterialTheme.colorScheme.surfaceContainerHighest to
+          MaterialTheme.colorScheme.onSurfaceVariant
       SyncPill.FAILED ->
         MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
     }

@@ -597,16 +597,22 @@ Kazumi's settings surface.
 
 ## 11. Sync indicator
 
-**hako today.** The shell's top bar always draws the Sync pill at every tab
-root (`ShellUi.kt:132-141`), colored by overall state
-(`ShellScreen.kt:46-69`).
+**hako today.** The shell's top bar draws the Sync pill at every tab root
+while at least one tracker is signed in (`ShellUi.kt` `ShellTopBar`), colored
+by overall state (`ShellScreen.kt` `SyncPill`); tapping it opens a small
+bottom sheet listing each signed-in tracker's state in one line ("AniList —
+rate-limited, retrying in 30 s") with a *Sync now* action that runs the pull
+and drain the pill's tap used to run (`shell/SyncStatusSheet.kt`). The pill
+hides while nothing is signed in, and reads *Retrying* — neutral, not the
+error red — while every failure is transient with a due retry: the owner's
+decision of 2026-12-20, after the phone read Failed on an AniList write that
+was only rate-limited.
 
 **hako will (owner decision).** Hide it when nothing is signed in: the shell
-state gains the signed-in plugin count (the repository's `Library` already
-knows `signedOut` per tracker, `ShellScreen.kt:46-69`), and `ShellTopBar`
-draws the pill only when at least one plugin is signed in; a signed-out app
-shows just the tab title, like Kazumi's quiet bars. The pull-to-refresh and
-Settings → Sync paths remain the ways to sync before signing in anywhere.
+state gains the signed-in plugin count, and `ShellTopBar` draws the pill only
+when at least one plugin is signed in; a signed-out app shows just the tab
+title, like Kazumi's quiet bars. The pull-to-refresh and Settings → Sync
+paths remain the ways to sync before signing in anywhere.
 
 ## 12. Empty, loading and error states
 

@@ -146,7 +146,7 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
 
 ### Sync state
 
-- **AC-37** *(delivered in v0.3 via top-bar Sync pill and `TrackingSheet`, AC-64)* Sync state is shown per item and overall as synced, pending or failed; a retry runs the item's owed write now.
+- **AC-37** *(delivered in v0.3 via top-bar Sync pill and `TrackingSheet`, AC-64; amended after the owner's phone review of 2026-12-20)* Sync state is shown per item and overall as synced, pending, retrying or failed; the overall pill hides while no tracker is signed in, reads *Retrying* (neutral, not the error color) while every failure is transient — rate-limited, network, 5xx — with a due retry, and reads *Failed* only for a failure that needs the owner (a rule-10 401 or a rejected write); tapping the pill opens a small sheet listing each signed-in tracker's state in one line ("AniList — rate-limited, retrying in 30 s"), and its *Sync now* — like the per-item Retry below — runs the owed write now.
 - **AC-38** Pull-to-refresh in the Library runs a pull now, as AC-14 does from the app and from WorkManager.
 
 ### Sign-in

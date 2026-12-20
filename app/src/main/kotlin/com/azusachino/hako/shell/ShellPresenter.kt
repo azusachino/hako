@@ -1,12 +1,18 @@
 package com.azusachino.hako.shell
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.azusachino.hako.accounts.AccountSignIn
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
+import com.azusachino.hako.data.TokenStore
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.foundation.Navigator as newNavigator
 import com.slack.circuit.foundation.navstack.rememberSaveableNavStack
@@ -29,7 +35,11 @@ import kotlinx.coroutines.launch
  * the same stack, so no screen is ever pushed above a tab it does not belong to.
  */
 @AssistedInject
-class ShellPresenter(private val repository: HakoRepository) : Presenter<ShellScreen.State> {
+class ShellPresenter(
+  private val repository: HakoRepository,
+  private val tokenStore: TokenStore,
+  private val accountSignIn: AccountSignIn,
+) : Presenter<ShellScreen.State> {
   @Composable
   override fun present(): ShellScreen.State {
     val navStack = rememberSaveableNavStack(root = Destination.HOME.screen)
@@ -37,10 +47,19 @@ class ShellPresenter(private val repository: HakoRepository) : Presenter<ShellSc
     val library by repository.library().collectAsState(Library())
     val selected = Destination.of(navStack.rootRecord?.screen) ?: Destination.HOME
     val scope = rememberCoroutineScope()
+    // AC-37 (2026-12-20): the pill hides when no tracker is signed in. Tokens live in [TokenStore],
+    // a plain file store with no flow, and the only writer is [AccountSignIn] — whose changes
+    // counter re-reads the store here, so a sign-in or sign-out (including one whose browser
+    // redirect lands on a running activity) redraws the bar with the pill shown or gone.
+    val signInChanges by accountSignIn.changes.collectAsState()
+    var signedIn by remember { mutableStateOf(emptySet<TrackerId>()) }
+    LaunchedEffect(signInChanges) { signedIn = tokenStore.all().keys }
 
     return ShellScreen.State(
       selected = selected,
       sync = SyncPill.of(library),
+      signedIn = signedIn,
+      library = library,
       navStack = navStack,
       eventSink = { event ->
         when (event) {
