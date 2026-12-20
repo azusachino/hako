@@ -53,8 +53,14 @@ data object ExploreScreen : Screen {
     val loading: Boolean,
     /** A next page is out; the same bar. */
     val loadingMore: Boolean,
-    /** §12: the first page failed and nothing is on screen, so the Retry state shows. */
+    /** §12: the first page failed and nothing is on screen, so the error state shows. */
     val failed: Boolean,
+    /**
+     * §12's error with its reason (owner phone review 2026-12-20): the sentence the error block
+     * reads, and, for a rate limit, the seconds the tracker asked to wait — the presenter alone
+     * ticks them down and retries once when they elapse. `null` while the grid is fine.
+     */
+    val error: Error? = null,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState {
     /**
@@ -71,8 +77,27 @@ data object ExploreScreen : Screen {
       val loading: Boolean = false,
       /** §12: the calendar read failed and nothing is on screen; its Retry is alone. */
       val failed: Boolean = false,
+      /**
+       * The failed calendar read's sentence, the grid's [Error] rules (owner review 2026-12-20).
+       */
+      val error: Error? = null,
     )
   }
+
+  /**
+   * Why a section's first read failed, as the owner reads it (§12, owner phone review 2026-12-20):
+   * a rate limit names the tracker and the seconds it asked to wait — with the countdown ticking
+   * while the one automatic retry is still ahead — an unreachable network says so, and everything
+   * else says the section could not load. The Ui reads [message] verbatim; only the presenter
+   * writes the state, so no message is composed at draw time.
+   */
+  data class Error(
+    val message: String,
+    /** A rate limit's remaining seconds; `0` for every other failure. */
+    val retryAfterSeconds: Int = 0,
+    /** True while the presenter will retry on its own the moment [retryAfterSeconds] elapses. */
+    val autoRetrying: Boolean = false,
+  )
 
   sealed interface Event : CircuitUiEvent {
     /** §12: the error state's Retry reloads the first page of the source on screen. */

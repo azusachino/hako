@@ -14,6 +14,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
@@ -29,7 +30,9 @@ import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import java.time.Clock
 import java.time.LocalDate
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -54,6 +57,15 @@ import kotlinx.coroutines.launch
  * [TrackerId.ANILIST], so its tap opens exactly the flow an AniList Global Search result opens. The
  * state's title names the source on screen, and the Ui reads it verbatim.
  *
+ * §12's errors say why (owner phone review 2026-12-20): a failed first page maps rule 10's failure
+ * to a sentence — a rate limit names the tracker and counts its `Retry-After` seconds down,
+ * retrying once when they elapse and leaving the Retry button after that; an unreachable network
+ * says the owner is offline; anything else says the section could not load — and the calendar's
+ * read maps to the same sentences. The session's last successful pages ([ExploreSessionCache],
+ * memory only) are what a tag or source swap and a tab revisit restore, so switching sources or
+ * tabs never spends a tracker's limit on pages already on screen; Retry alone asks the network
+ * again.
+ *
  * The [Navigator] is Circuit's, taken as an assisted parameter because it exists per screen; on
  * this screen it only opens a card. Source:
  * <https://zacsweers.github.io/metro/latest/circuit/#assisted-injection>.
@@ -64,6 +76,7 @@ class ExplorePresenter(
   private val trending: TrendingSource,
   private val repository: HakoRepository,
   private val clock: Clock,
+  private val session: ExploreSessionCache,
 ) : Presenter<ExploreScreen.State> {
   @CircuitInject(ExploreScreen::class, AppScope::class)
   @AssistedFactory
@@ -88,6 +101,12 @@ class ExplorePresenter(
     var page by remember { mutableStateOf(1) }
     var endReached by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
+    // §12's error with its reason (owner review 2026-12-20): the failed first page's sentence, the
+    // rate limit's ticking countdown, and the one automatic retry it ends in — a later automatic
+    // retry is never scheduled, and a Retry, tag or source swap starts a fresh episode.
+    var error by remember { mutableStateOf<ExploreScreen.Error?>(null) }
+    var countdownJob by remember { mutableStateOf<Job?>(null) }
+    var autoRetrySpent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // §5.2's calendar state: the week's rows per day key, the day on screen — today until the
@@ -99,7 +118,10 @@ class ExplorePresenter(
     var selectedDay by remember { mutableStateOf(today) }
     var calendarLoading by remember { mutableStateOf(false) }
     var calendarFailed by remember { mutableStateOf(false) }
+    var calendarError by remember { mutableStateOf<ExploreScreen.Error?>(null) }
     var calendarJob by remember { mutableStateOf<Job?>(null) }
+    var calendarCountdownJob by remember { mutableStateOf<Job?>(null) }
+    var calendarAutoRetrySpent by remember { mutableStateOf(false) }
 
     val tracked by repository.items().collectAsState(initial = emptyList())
 
@@ -118,12 +140,56 @@ class ExplorePresenter(
         when (
           val result = trending.read(selectedSource, selectedTag, PAGE_SIZE, askedOffset, askedPage)
         ) {
-          is TrackerResult.Failed ->
+          is TrackerResult.Failed -> {
             // A failed append keeps the pages already on screen; a failed first page is §12's
-            // error state. Either way the next scroll can ask again.
-            if (cards.isEmpty()) failed = true
+            // error state — the sentence the failure maps to (owner review 2026-12-20), a rate
+            // limit counting down to its one automatic retry. Either way the next scroll can
+            // ask again.
+            if (cards.isEmpty()) {
+              countdownJob?.cancel()
+              val rateLimited = result.failure as? TrackerFailure.RateLimited
+              val seconds = rateLimited?.retryAfter?.inWholeSeconds?.toInt() ?: 0
+              val name = trackerName(selectedSource)
+              val autoRetry = rateLimited != null && !autoRetrySpent
+              failed = true
+              error =
+                when {
+                  autoRetry && seconds >= 1 ->
+                    ExploreScreen.Error(busy(name, seconds), seconds, autoRetrying = true)
+                  rateLimited != null -> ExploreScreen.Error(busySpent(name))
+                  result.failure is TrackerFailure.Transient -> ExploreScreen.Error(OFFLINE)
+                  else -> ExploreScreen.Error(TRENDING_FAILED)
+                }
+              if (autoRetry) {
+                autoRetrySpent = true
+                if (seconds >= 1) {
+                  // The visible countdown, one tick a second; the retry goes out when it
+                  // elapses.
+                  countdownJob = scope.launch {
+                    var left = seconds
+                    while (left > 0) {
+                      delay(1.seconds)
+                      left -= 1
+                      if (left > 0) {
+                        error = error?.copy(message = busy(name, left), retryAfterSeconds = left)
+                      }
+                    }
+                    failed = false
+                    error = null
+                    read(firstPage = true)
+                  }
+                } else {
+                  // A `Retry-After` of zero is no wait: the one retry goes out at once.
+                  failed = false
+                  error = null
+                  read(firstPage = true)
+                }
+              }
+            }
+          }
           is TrackerResult.Ok -> {
             failed = false
+            error = null
             when (selectedSource) {
               ExploreScreen.Source.BANGUMI -> {
                 cards = cards + result.value.map { it.row(Kind.ANIME, TrackerId.BANGUMI) }
@@ -137,6 +203,13 @@ class ExplorePresenter(
               }
             }
             if (result.value.isEmpty()) endReached = true
+            // The session keeps the source's pages where they reached, so a swap back or a tab
+            // revisit never asks the tracker for them twice (owner review 2026-12-20).
+            session.putGrid(
+              selectedSource,
+              selectedTag,
+              ExploreSessionCache.Grid(cards, offset, page, endReached),
+            )
           }
         }
         loading = false
@@ -144,50 +217,127 @@ class ExplorePresenter(
       }
     }
 
-    /** One `/p1/calendar` read for the whole week; a retry cancels the retained one first. */
-    fun loadCalendar() {
+    /** One `/p1/calendar` read for the whole week; a retry bypasses the session's snapshot. */
+    fun loadCalendar(force: Boolean) {
       calendarJob?.cancel()
+      if (!force) {
+        val snapshot = session.calendar()
+        if (snapshot != null) {
+          calendarDays = snapshot.days
+          calendarLoading = false
+          calendarFailed = false
+          calendarError = null
+          return
+        }
+      }
       calendarLoading = true
       calendarJob = scope.launch {
         when (val days = trending.calendar()) {
-          is TrackerResult.Failed -> calendarFailed = true
+          is TrackerResult.Failed -> {
+            // The calendar's failure reads as the same sentences the grid's does, Bangumi's name
+            // among them (owner review 2026-12-20), a rate limit counting down to its one
+            // automatic retry.
+            calendarCountdownJob?.cancel()
+            val rateLimited = days.failure as? TrackerFailure.RateLimited
+            val seconds = rateLimited?.retryAfter?.inWholeSeconds?.toInt() ?: 0
+            val autoRetry = rateLimited != null && !calendarAutoRetrySpent
+            calendarFailed = true
+            calendarError =
+              when {
+                autoRetry && seconds >= 1 ->
+                  ExploreScreen.Error(busy("Bangumi", seconds), seconds, autoRetrying = true)
+                rateLimited != null -> ExploreScreen.Error(busySpent("Bangumi"))
+                days.failure is TrackerFailure.Transient -> ExploreScreen.Error(OFFLINE)
+                else -> ExploreScreen.Error(CALENDAR_FAILED)
+              }
+            if (autoRetry) {
+              calendarAutoRetrySpent = true
+              if (seconds >= 1) {
+                calendarCountdownJob = scope.launch {
+                  var left = seconds
+                  while (left > 0) {
+                    delay(1.seconds)
+                    left -= 1
+                    if (left > 0) {
+                      calendarError =
+                        calendarError?.copy(
+                          message = busy("Bangumi", left),
+                          retryAfterSeconds = left,
+                        )
+                    }
+                  }
+                  calendarFailed = false
+                  calendarError = null
+                  loadCalendar(force = true)
+                }
+              } else {
+                calendarFailed = false
+                calendarError = null
+                loadCalendar(force = true)
+              }
+            }
+          }
           is TrackerResult.Ok -> {
             calendarFailed = false
+            calendarError = null
             calendarDays =
               days.value.mapValues { (_, subjects) ->
                 subjects.map { it.row(Kind.ANIME, TrackerId.BANGUMI) }
               }
+            // The week is one read; the session keeps it for every tab revisit (owner review).
+            session.putCalendar(calendarDays)
           }
         }
         calendarLoading = false
       }
     }
 
-    // §12: the first page of the source on screen loads again — Retry, or a tag or source swap's
-    // reset. The retained read is cancelled first, so an answer to the old source cannot write into
-    // the new one (the Retry comment's rule, now covering the tag and the source too).
-    fun restart() {
+    // §12: the first page of the source on screen loads again. Retry asks the network even when
+    // the session holds pages — it is the one way a cached grid refreshes — and resets the rate
+    // limit's spent retry; a tag or source swap restores the session's snapshot for the source it
+    // names and asks the network only when there is none. The retained read and countdown are
+    // cancelled first, so an old answer cannot write into the new page list.
+    fun restart(force: Boolean) {
       job?.cancel()
+      countdownJob?.cancel()
+      autoRetrySpent = false
+      failed = false
+      error = null
+      if (!force) {
+        val snapshot = session.grid(selectedSource, selectedTag)
+        if (snapshot != null) {
+          cards = snapshot.cards
+          offset = snapshot.offset
+          page = snapshot.page
+          endReached = snapshot.endReached
+          loading = false
+          loadingMore = false
+          return
+        }
+      }
       cards = emptyList()
       offset = 0
       page = 1
       endReached = false
-      failed = false
       read(firstPage = true)
     }
 
-    /** §12's calendar Retry: the calendar alone reloads, and the grid keeps whatever it had. */
+    /** §12's calendar Retry: the calendar alone reloads; the grid keeps whatever it had. */
     fun retryCalendar() {
       calendarJob?.cancel()
+      calendarCountdownJob?.cancel()
+      calendarAutoRetrySpent = false
       calendarFailed = false
-      loadCalendar()
+      calendarError = null
+      loadCalendar(force = true)
     }
 
-    // The first page loads when the tab first shows; a tab revisit starts over, the way Kazumi's
-    // popular page fetches fresh on each visit. The calendar loads alongside it, the same rule.
+    // The first page loads when the tab first shows — the session's snapshot when it holds one,
+    // the network only when it does not — and a tab revisit does not ask again (owner review
+    // 2026-12-20). The calendar loads alongside it, the same rule.
     LaunchedEffect(Unit) {
-      if (cards.isEmpty() && !failed && !loading) read(firstPage = true)
-      if (calendarDays.isEmpty() && !calendarFailed && !calendarLoading) loadCalendar()
+      if (cards.isEmpty() && !failed && !loading) restart(force = false)
+      if (calendarDays.isEmpty() && !calendarFailed && !calendarLoading) loadCalendar(force = false)
     }
 
     // One snapshot per event (Molecule recomposes on every write, so an event's writes must land
@@ -198,24 +348,25 @@ class ExplorePresenter(
         ExploreScreen.Event.Retry -> {
           // Retry starts the list over: the error state is only on screen while it is empty, but a
           // retry asked while an append is out must still reset to the first page, so the retained
-          // read is cancelled first.
-          restart()
+          // read is cancelled first. The network is asked even when the session holds pages.
+          restart(force = true)
         }
         is ExploreScreen.Event.SelectTag -> {
-          // Kazumi's tag menu: a tag swap restarts the grid on the tagged source, and *Popular*
-          // returns to trending. Re-picking the tag already on screen leaves the grid alone.
+          // Kazumi's tag menu: a tag swap restores the tagged source's session snapshot (asking the
+          // network only when there is none) and *Popular* returns to trending's. Re-picking the
+          // tag already on screen leaves the grid alone.
           if (event.tag == selectedTag) return
           selectedTag = event.tag
-          restart()
+          restart(force = false)
         }
         is ExploreScreen.Event.SelectSource -> {
           // §5.3's source switch: AniList replaces the grid's source — its trending pages, the
-          // tag menu hidden — and switching back returns Bangumi's, the selected tag kept. A
-          // source swap restarts paging, exactly as a tag swap does; re-picking the source on
-          // screen leaves the grid alone.
+          // tag menu hidden — and switching back returns Bangumi's, the selected tag kept. A swap
+          // restores the new source's snapshot, exactly as a tag swap does; re-picking the source
+          // on screen leaves the grid alone.
           if (event.source == selectedSource) return
           selectedSource = event.source
-          restart()
+          restart(force = false)
         }
         is ExploreScreen.Event.SelectDay -> {
           // §5.2: a day switch is a local redraw of the row already in memory — the week was read
@@ -301,10 +452,12 @@ class ExplorePresenter(
           today = today,
           loading = calendarLoading,
           failed = calendarFailed,
+          error = calendarError,
         ),
       loading = loading,
       loadingMore = loadingMore,
       failed = failed,
+      error = error,
       eventSink = sink,
     )
   }
@@ -317,6 +470,27 @@ class ExplorePresenter(
     const val DAYS_PER_WEEK = 7
   }
 }
+
+/** The rate-limit sentence's tracker: the grid's source, and always Bangumi for the calendar. */
+private fun trackerName(source: ExploreScreen.Source): String =
+  when (source) {
+    ExploreScreen.Source.BANGUMI -> "Bangumi"
+    ExploreScreen.Source.ANILIST -> "AniList"
+  }
+
+/** The rate-limited section's sentence while its one automatic retry is still ahead. */
+private fun busy(name: String, seconds: Int): String = "$name is busy. Retrying in ${seconds}s…"
+
+/** The rate-limited section's sentence once the one automatic retry is spent: the Retry button. */
+private fun busySpent(name: String): String = "$name is busy. Try again shortly."
+
+/** An unreachable network (rule 10's transient case) as the owner reads it. */
+private const val OFFLINE = "You're offline"
+
+/** The grid's every-other-failure sentence; the calendar's names itself. */
+private const val TRENDING_FAILED = "Couldn't load trending"
+
+private const val CALENDAR_FAILED = "Couldn't load the calendar"
 
 /** The trending section's titles (design.md §5.1, §5.3): Kazumi's popular header, and AniList's. */
 private const val TRENDING_TITLE = "Trending on Bangumi"
