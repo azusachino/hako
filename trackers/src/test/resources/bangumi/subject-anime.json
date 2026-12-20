@@ -1,0 +1,49 @@
+{
+  "id": 496617,
+  "type": 2,
+  "name": "SAKAMOTO DAYS",
+  "name_cn": "坂本日常",
+  "date": "2025-01-11",
+  "platform": "TV",
+  "summary": "最強の殺し屋がいた その名も坂本太郎――。\r\n\r\n全ての悪党が恐れ、全ての殺し屋が憧れたその男は――ある日、恋をした‼",
+  "images": {
+    "large": "https://lain.bgm.tv/pic/cover/l/09/b4/496617_291T2.jpg",
+    "common": "https://lain.bgm.tv/r/400/pic/cover/l/09/b4/496617_291T2.jpg",
+    "medium": "https://lain.bgm.tv/r/800/pic/cover/l/09/b4/496617_291T2.jpg",
+    "small": "https://lain.bgm.tv/r/200/pic/cover/l/09/b4/496617_291T2.jpg",
+    "grid": "https://lain.bgm.tv/r/100/pic/cover/l/09/b4/496617_291T2.jpg"
+  },
+  "tags": [
+    { "name": "战斗", "count": 1096, "total_count": 500812 },
+    { "name": "漫画改", "count": 957, "total_count": 906146 },
+    { "name": "2025年1月", "count": 895, "total_count": 27609 },
+    { "name": "搞笑", "count": 829, "total_count": 668090 },
+    { "name": "TV", "count": 672, "total_count": 1464615 },
+    { "name": "日常", "count": 631, "total_count": 423940 },
+    { "name": "JUMP", "count": 458, "total_count": 34062 },
+    { "name": "2025", "count": 401, "total_count": 76232 },
+    { "name": "TMS", "count": 389, "total_count": 18946 },
+    { "name": "日本", "count": 383, "total_count": 326381 },
+    { "name": "漫改", "count": 341, "total_count": 375058 },
+    { "name": "热血", "count": 276, "total_count": 222912 }
+  ],
+  "infobox": [
+    { "key": "中文名", "value": "坂本日常" },
+    { "key": "话数", "value": "11" },
+    { "key": "放送开始", "value": "2025年1月11日" }
+  ],
+  "rating": {
+    "rank": 8794,
+    "total": 4266,
+    "count": { "1": 16, "2": 34, "3": 110, "4": 314, "5": 1091, "6": 1749, "7": 727, "8": 165, "9": 25, "10": 35 },
+    "score": 5.8
+  },
+  "total_episodes": 11,
+  "collection": { "on_hold": 683, "dropped": 1362, "wish": 1541, "collect": 6618, "doing": 1584 },
+  "eps": 11,
+  "meta_tags": ["TV", "日本", "漫画改", "战斗", "少年向", "日常"],
+  "volumes": 0,
+  "series": false,
+  "locked": false,
+  "nsfw": false
+}

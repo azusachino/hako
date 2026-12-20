@@ -187,6 +187,19 @@ class BangumiTracker(
     }
 
   /**
+   * `getSubjectById`'s display face ([SubjectDetail], docs/spec.md's read-only display data): the
+   * summary, tags, air date, platform, rating and episode count the Detail page draws beside the
+   * local item — the fields AC-7's [facts] pass over. Unauthenticated: the endpoint is
+   * `OptionalHTTPBearer`, so a blank token sends no `Authorization` header at all, the way every
+   * public read here asks (<https://bangumi.github.io/api/>). A name the wiki never set is no
+   * failure — the page draws none of the fields it does not get.
+   */
+  suspend fun subject(remoteId: String): TrackerResult<SubjectDetail> =
+    call("", HttpMethod.Get, "/v0/subjects/${remoteId.encodeURLPathPart()}") { body ->
+      subjectDetail(json.decodeFromString<BangumiSubject>(body))
+    }
+
+  /**
    * `getSubjectById`, which AC-7 reads for a picked book's ISBN and page count. Both live in the
    * subject's infobox (`WikiV0`): its `ISBN` key and its `页数` key. A subject with neither is not an
    * error, it is a book whose second side can only be searched by title.
@@ -586,6 +599,9 @@ class BangumiTracker(
 
     private const val PAGES = "页数"
 
+    /** How many tags the detail read keeps — the page draws chips, not the wiki's whole list. */
+    private const val TAG_LIMIT = 10
+
     private val ISBN_13 = Regex("\\d{13}")
 
     private val ISBN_10 = Regex("\\d{9}[\\dX]")
@@ -654,6 +670,22 @@ class BangumiTracker(
         coverUrl = images?.cover,
       )
     }
+
+    /**
+     * One `Subject` as the page's [SubjectDetail]: the summary as written, the tags' names in
+     * Bangumi's own most-used order cut at the display limit, a blank date, platform or score
+     * reading as absent (the API sends `0` where it has no rating), and the count the wiki knows —
+     * `total_episodes` first, `eps` beside it.
+     */
+    private fun subjectDetail(subject: BangumiSubject): SubjectDetail =
+      SubjectDetail(
+        summary = subject.summary,
+        tags = subject.tags.map { it.name }.filter { it.isNotBlank() }.take(TAG_LIMIT),
+        date = subject.date.takeIf { it.isNotBlank() },
+        platform = subject.platform.takeIf { it.isNotBlank() },
+        score = subject.rating?.score?.takeIf { it > 0.0 },
+        totalEpisodes = subject.totalEpisodes.takeIf { it > 0 } ?: subject.eps.takeIf { it > 0 },
+      )
 
     /**
      * A subject's own count, in the item's unit: an anime's episodes, a manga's chapters. A book's
