@@ -81,6 +81,7 @@ private fun CompactShell(state: ShellScreen.State, navigator: Navigator) {
       navigator = navigator,
       navStack = state.navStack,
       modifier = Modifier.fillMaxSize().padding(innerPadding),
+      decoratorFactory = HakoNavDecoratorFactory,
     )
   }
 }
@@ -125,6 +126,7 @@ private fun WideShell(state: ShellScreen.State, navigator: Navigator) {
             .fillMaxSize()
             .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
             .background(MaterialTheme.colorScheme.surface),
+        decoratorFactory = HakoNavDecoratorFactory,
       )
     }
   }
