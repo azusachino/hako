@@ -45,6 +45,8 @@ data class ActivityEvent(
   val itemId: String,
   /** The item's names per language, as they were when the row was written (AC-26). */
   val itemTitles: Titles,
+  /** AC-9's stored display title, as it was when the row was written (rule 13's `itemTitle`). */
+  val itemTitle: String? = null,
   val kind: Kind,
   val source: ActivitySource,
   val previousStatus: Status,

@@ -317,6 +317,37 @@ class StatsPresenterTest {
     }
   }
 
+  /**
+   * A row whose item is gone still names the work from its own snapshots (AC-67): the names read
+   * native first — the owner's preference — and a row whose action never learned names falls back
+   * to its stored-title snapshot, instead of the *(untitled)* the owner's 02:00 row read.
+   */
+  @Test
+  fun aRowWhoseItemIsGoneReadsItsSavedTitlesNativeFirstThenItsStoredTitle() = runTest {
+    val repository = repository()
+    seedEvent(
+      at = Instant.parse("2026-12-11T09:00:00Z"),
+      itemId = "gone",
+      progress = 2,
+      titles = Titles(original = "葬送のフリーレン", localized = "葬送的芙莉莲"),
+    )
+    seedEvent(
+      at = Instant.parse("2026-12-12T09:00:00Z"),
+      itemId = "fresh",
+      progress = 1,
+      itemTitle = "Fresh Add",
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.recent.size == 2 }
+
+      // Newest first: the stored-title fallback for the row that never learned names, and the
+      // gone item's own names native-first ahead of their localized form.
+      assertEquals(listOf("Fresh Add", "葬送のフリーレン"), state.recent.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** AC-57 and AC-63: a tapped entry opens the item's own screen. */
   @Test
   fun tappingAnEntryNavigatesToTheItemScreen() = runTest {
@@ -399,11 +430,14 @@ class StatsPresenterTest {
     fromProgress: Int = 0,
     progress: Int,
     titles: Titles = Titles(),
+    itemTitle: String? = null,
   ) {
     database
       .hakoDao()
       .insertActivityLog(
-        listOf(event(at, itemId, kind, source, from, fromProgress, progress, titles).row()),
+        listOf(
+          event(at, itemId, kind, source, from, fromProgress, progress, titles, itemTitle).row(),
+        ),
       )
   }
 
@@ -417,11 +451,13 @@ class StatsPresenterTest {
     fromProgress: Int = 0,
     progress: Int,
     titles: Titles = Titles(),
+    itemTitle: String? = null,
   ): ActivityEvent =
     ActivityEvent(
       timestamp = at,
       itemId = itemId,
       itemTitles = titles,
+      itemTitle = itemTitle,
       kind = kind,
       source = source,
       previousStatus = from,

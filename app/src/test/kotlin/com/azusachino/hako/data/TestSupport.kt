@@ -135,7 +135,8 @@ fun newTokenStore(context: Context): TokenStore =
 fun newRepository(
   database: HakoDatabase,
   scheduler: SyncScheduler,
-  trackers: Map<TrackerId, FakeTracker> = emptyMap(),
+  // Any Tracker, so a test can wire a wrapper around a fake (MidPullChangeTest's gated read).
+  trackers: Map<TrackerId, Tracker> = emptyMap(),
   tokens: TokenStore = TokenStore(File("/nonexistent-hako-tokens")),
   now: Instant = NOW,
   store: SettingsStore = FakeSettingsStore(),

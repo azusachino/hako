@@ -185,8 +185,13 @@ class HakoRepository(
     state: SyncState,
     now: Instant,
   ): SyncState {
-    var next = state
-    val hydrated = mutableListOf<Link>()
+    // The reads take the network — minutes under the phone's 429s — so they run outside any
+    // transaction and plan against this snapshot. What they decide is only *decided* here: the
+    // transaction below applies it to the state as it stands at commit time, so a title the owner
+    // adds while the collections are being read is never overwritten by a stale snapshot
+    // (MidPullChangeTest).
+    var planned = state
+    val decisions = mutableListOf<Pair<TrackerId, AutoMergeDecision.Link>>()
     val triage = mutableListOf<InboxEntity>()
     for ((tracker, token) in tokens) {
       val client = trackers[tracker] ?: continue
@@ -200,14 +205,14 @@ class HakoRepository(
             is TrackerResult.Failed -> continue
             is TrackerResult.Ok -> read.value
           }
-        val linked = next.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
+        val linked = planned.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
         val batch =
           entries.filter { (tracker to it.remoteId) !in linked.toSet() }.distinctBy { it.remoteId }
-        for (decision in AutoMerge.plan(next.items, tracker, kind, batch, ignored)) {
+        for (decision in AutoMerge.plan(planned.items, tracker, kind, batch, ignored)) {
           when (decision) {
             is AutoMergeDecision.Link -> {
-              next = SyncEngine.hydrate(next, tracker, decision, now)
-              hydrated += Link(tracker, decision.entry.remoteId)
+              planned = SyncEngine.hydrate(planned, tracker, decision, now)
+              decisions += tracker to decision
             }
             is AutoMergeDecision.Triage ->
               if (decision.entry.remoteId !in already)
@@ -218,9 +223,25 @@ class HakoRepository(
       // One entry may answer for two kinds (AniList's anime and manga lists); it is one row.
       triage += rows.distinctBy { it.remoteId }
     }
+    var next = state
     database.withWriteTransaction {
+      // The snapshot the reads planned against is stale by now: everything committed while they
+      // ran is in the database and nowhere else. Re-read it, apply only the decisions' own work —
+      // a hydration whose target item went away or was linked meanwhile is skipped — and leave
+      // every row the owner added, edited or linked in between exactly as the database holds it.
+      next = dao.readState()
+      val linked = next.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
+      val hydrated = mutableListOf<Link>()
+      for ((tracker, decision) in decisions) {
+        val target = next.item(decision.item.id)
+        if (target == null || target.link(tracker) != null) continue
+        next = SyncEngine.hydrate(next, tracker, decision, now)
+        hydrated += Link(tracker, decision.entry.remoteId)
+      }
       dao.save(next)
-      dao.insertInbox(triage)
+      // An entry the owner linked while the reads ran matches a link now, so it is not unmatched
+      // and takes no triage row; forgetting a hydration's inbox row stays its own step.
+      dao.insertInbox(triage.filter { (it.tracker to it.remoteId) !in linked })
       // A row left pending by an earlier pull goes once its entry passes the guards here.
       dao.forgetLinked(hydrated)
     }
@@ -262,8 +283,29 @@ class HakoRepository(
     val before = dao.readState()
     val next = step(before)
     dao.save(next)
-    dao.insertActivityLog(ActivityLog.log(action, before, next, clock()).map { it.row() })
+    dao.insertActivityLog(activityRows(action, before, next, clock()))
     next
+  }
+
+  /**
+   * Rule 13's rows as stored, with the names and stored display title the item had when the action
+   * ran. The engine's state carries no display data — an add's names and title are app data written
+   * beside the save, after the state was built — so the rows read them back from the rows this
+   * transaction just wrote, and carry the stored title too (rule 13's `itemTitle`): a row keeps
+   * naming the work once the item is renamed, removed, or lost to a lost update (the owner's 02:00
+   * add read "(untitled)" from a row whose names the state never had).
+   */
+  private suspend fun activityRows(
+    action: Action,
+    before: SyncState,
+    after: SyncState,
+    now: Instant,
+  ): List<ActivityEventEntity> {
+    val stored = dao.items().associateBy { it.id }
+    return ActivityLog.log(action, before, after, now).map { event ->
+      val row = stored[event.itemId]
+      event.copy(itemTitles = row?.titles ?: event.itemTitles, itemTitle = row?.title).row()
+    }
   }
 
   /**
@@ -455,7 +497,7 @@ class HakoRepository(
           titles?.takeIf { it != Titles() } ?: known?.titles,
         )
         // Rule 13 (AC-61): one `LOCAL` row for the add; a repeat on the same item appends none.
-        dao.insertActivityLog(ActivityLog.log(Action.LocalLog, before, next, now).map { it.row() })
+        dao.insertActivityLog(activityRows(Action.LocalLog, before, next, now))
         val saved =
           checkNotNull(next.item(itemId)) { "the item $itemId did not survive its own insert" }
         saved to next.items.any { it.links.any { link -> link.owed != null } }
@@ -581,18 +623,21 @@ class HakoRepository(
       // merged one, so the same step runs again on what the drain produced, from the state it saw.
       val drained = driver.drain(pulled, tokens, now).keepingDisplayDataOf(pulled)
       dao.save(drained)
-      dao.insertActivityLog(
-        ActivityLog.log(Action.RemotePull, stored, drained, now).map { it.row() },
-      )
+      dao.insertActivityLog(activityRows(Action.RemotePull, stored, drained, now))
       drained
     }
     // Rule 14 (AC-68): the collections the pull reads auto-link what passes the six guards and
     // triage the rest. The step's reads take the network, so they run after the transaction above.
     val autoMerged = rule14(tokens, merged, now)
     // Rule 8: the fan-out a hydration owes drains like the pull's own merges, and rule 13 keeps
-    // the drain silent — a drain that only writes appends nothing.
+    // the drain silent — a drain that only writes appends nothing. The drain runs on the state
+    // rule14 committed, but anything committed between the two transactions is in the database
+    // only, so its per-link outcomes are applied onto the state as it stands at commit time,
+    // never saved over it (MidPullChangeTest).
     return database.withWriteTransaction {
-      val next = driver.drain(autoMerged, tokens, now).keepingDisplayDataOf(autoMerged)
+      val current = dao.readState()
+      val drained = driver.drain(autoMerged, tokens, now).keepingDisplayDataOf(autoMerged)
+      val next = current.applyingDrain(drained, from = autoMerged)
       dao.save(next)
       next
     }
@@ -682,6 +727,44 @@ private fun SyncState.keepingDisplayDataOf(stored: SyncState): SyncState =
             },
         )
       },
+  )
+
+/**
+ * A drain's per-link outcomes, applied onto [current] — the state as it stands at commit time. A
+ * drain runs on a snapshot taken before its network reads, so a link the owner changed, relinked or
+ * unlinked meanwhile keeps what the database holds, and an item the owner added is not in the
+ * drained state at all; only the links both states hold take the drain's answer. A log action that
+ * replaced a link's owed write in between keeps the newer one — the drain's answer was aimed at the
+ * write it was given, not the one that replaced it — and the comparison is on the owed write
+ * itself, not on there having been one: a write queued in the gap behind a null started-from write
+ * (the rule14 save committed nothing owed) keeps the queued write too, where a null that stood
+ * still takes the drain's answer (MidPullChangeTest). The tracker entry it read, and a tracker it
+ * found signed out on the way, still move across.
+ */
+private fun SyncState.applyingDrain(drained: SyncState, from: SyncState): SyncState =
+  copy(
+    items =
+      items.map { item ->
+        val drainedItem = drained.item(item.id) ?: return@map item
+        item.copy(
+          links =
+            item.links.map { link ->
+              val drainedLink = drainedItem.link(link.tracker) ?: return@map link
+              // A link the gap replaced (a relink to another entry) keeps what is stored.
+              if (drainedLink.remoteId != link.remoteId) return@map link
+              val startedFrom = from.item(item.id)?.link(link.tracker)?.owed
+              val owed = if (link.owed != startedFrom) link.owed else drainedLink.owed
+              link.copy(
+                confirmed = drainedLink.confirmed,
+                owed = owed,
+                missing = drainedLink.missing,
+              )
+            },
+        )
+      },
+    // Only the trackers *this drain* flagged count: a sign-in that cleared the flag in between
+    // stands, and a flag the drained snapshot carried without this drain's doing changes nothing.
+    signedOut = signedOut + (drained.signedOut - from.signedOut),
   )
 
 /** One confirmed entry, as the pull read it plus whatever only [stored] still had. */
