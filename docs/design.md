@@ -452,7 +452,8 @@ poster, `headlineSmall` title, per-language titles and kind/status chips
 related works are `RelatedWorks.kt` rows opened from Bangumi relations; no
 tabs; no skeleton; no collapsing bar.
 
-**hako will.** One column, Kazumi's rhythm: a `LargeTopAppBar`-style pinned
+**hako will.** *(This Kazumi-tab plan is superseded — see the owner's decision below.)* One
+column, Kazumi's rhythm: a `LargeTopAppBar`-style pinned
 header is *not* adopted (hako's hero carries the poster the shared element
 flies to); instead the existing hero gains Kazumi's exact treatment — blur
 reduced from 24dp toward Kazumi's effective strength (sigma 15 at half
@@ -470,6 +471,37 @@ geometry above. The tracker section becomes the Mihon stats box of §9,
 replacing the `ElevatedCard`s. Progress correction keeps Rule 4's dialog; a
 skeleton (minimum 600ms, Kazumi's anti-flicker floor
 `info_page.dart:54-55`) covers the first hydrating frame.
+
+**Owner decision, 2026-12-20** ("the detail page was shit, I'd prefer mihon
+fashion"): the page is rebuilt after Mihon's manga screen instead of the
+Kazumi-tab plan above — `MangaInfoBox`'s header (the cover blurred full-bleed
+at Mihon's alpha 0.2 under a gradient into `background`, a `100dp` 2:3 rounded
+cover beside the `titleLarge` title, the other names in `bodyMedium`, and
+16dp-icon info rows carrying kind · progress and the subject's air date ·
+platform and Bangumi rating), `MangaActionRow`'s equal-width icon-over-label
+buttons (Status opening the status menu, Tracking — "N trackers", primary at
+≥ 1 link — opening the `TrackingSheet`, Bangumi opening the subject page in
+the browser when linked), `ExpandableMangaDescription`'s three-line collapse
+under a gradient and chevron with the tags as `bodySmall` chips (row collapsed,
+flow expanded), Mihon's chapter list as the anime's episode list — one "N
+episodes" header, one row per episode, checked and dimmed once progress
+passed, a tap setting progress exactly (downward through rule 4's correction),
+manga and books keeping the compact progress control instead — and related
+works and activity under Mihon's section headers. The tracker cards leave the
+page: their state lives in the `TrackingSheet` behind the Tracking button. The
+subject facts come from a read-only `BangumiTracker.subject`
+(docs/spec.md), asked once per visit through the item's Bangumi link and kept
+in a session cache; a failed read or no Bangumi link hides the description
+whole. The toolbar fades its title in once the header scrolled away (Mihon's
+`MangaToolbar`). No loading flashes: a section renders nothing until its first
+data, never placeholder text, and Settings → Trackers renders nothing before
+its first load for the same reason. The same page also draws a work the
+collection does not track yet (owner request, same day: "why not display a
+detail page for the work? then add to tracking features"): a tap in Explore
+or Global Search opens `WorkScreen` carrying the row's pick whole, whose one
+primary *Add to tracking* opens the pre-filled add sheet the tap used to open
+directly; a work the collection links opens its item's page, and status and
+the episode ticks do not apply until it is added.
 
 ## 7. Collection
 

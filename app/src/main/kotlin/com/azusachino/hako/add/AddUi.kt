@@ -39,10 +39,8 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 
 /**
- * AC-60's sheet: the pick's header, one suggestion row per other enabled, signed-in plugin for the
- * kind — the best match pre-selected, `Confirm`, `Change` (an inline re-search) or `Skip` — and the
- * sticky footer with `Add to Collection` and `Mark Finished` (AC-61's one-step save). A tap outside
- * the sheet is `Close`, and nothing links without a confirm.
+ * AC-60's sheet, pushed: the modal the related-work tap still opens as its own screen. The sheet's
+ * content is [AddSheetContent], the one body the work's own page hosts over itself too.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @CircuitInject(AddScreen::class, AppScope::class)
@@ -54,34 +52,58 @@ class AddUi : Ui<AddScreen.State> {
       onDismissRequest = { state.eventSink(AddScreen.Event.Close) },
       modifier = modifier,
     ) {
-      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Header(state)
-        if (state.loading) {
-          LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-        }
-        state.message?.let { message ->
-          Text(
-            text = message,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(vertical = 4.dp),
-          )
-        }
-        if (state.counterparts.isNotEmpty()) {
-          Text(
-            text = "Track on other trackers",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(vertical = 4.dp),
-          )
-        }
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-          items(state.counterparts, key = { it.plugin.name }) { counterpart ->
-            CounterpartRow(state, counterpart)
-          }
-        }
-        Footer(state)
+      AddSheetContent(state)
+    }
+  }
+}
+
+/**
+ * The add sheet hosted by a page: the same M3 modal over that page's own content, so the page stays
+ * visible behind the scrim (the owner's round-2 review: the pushed sheet drew a blank grey screen
+ * over the work). A tap outside is `onDismiss` — the host's word for the sheet's `Close` event.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSheet(state: AddScreen.State, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+  ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier) {
+    AddSheetContent(state)
+  }
+}
+
+/**
+ * AC-60's sheet body: the pick's header, one suggestion row per other enabled, signed-in plugin for
+ * the kind — the best match pre-selected, `Confirm`, `Change` (an inline re-search) or `Skip` — and
+ * the sticky footer with `Add to Collection` and `Mark Finished` (AC-61's one-step save). A tap
+ * outside is `Close`, and nothing links without a confirm.
+ */
+@Composable
+internal fun AddSheetContent(state: AddScreen.State, modifier: Modifier = Modifier) {
+  Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Header(state)
+    if (state.loading) {
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+    }
+    state.message?.let { message ->
+      Text(
+        text = message,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(vertical = 4.dp),
+      )
+    }
+    if (state.counterparts.isNotEmpty()) {
+      Text(
+        text = "Track on other trackers",
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(vertical = 4.dp),
+      )
+    }
+    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+      items(state.counterparts, key = { it.plugin.name }) { counterpart ->
+        CounterpartRow(state, counterpart)
       }
     }
+    Footer(state)
   }
 }
 

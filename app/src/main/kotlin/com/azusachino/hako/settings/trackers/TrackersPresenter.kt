@@ -70,6 +70,9 @@ class TrackersPresenter(
   @Composable
   override fun present(): TrackersScreen.State {
     var rows by remember { mutableStateOf(emptyList<TrackersScreen.Row>()) }
+    // The list's own first-load gate: nothing draws under the title until the account reads land,
+    // so the screen never flashes an empty list for the reads' first ~200ms.
+    var rowsLoaded by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<TrackersScreen.Sheet?>(null) }
     var offer by remember { mutableStateOf<TrackersScreen.Offer?>(null) }
     var tokenInput by remember { mutableStateOf("") }
@@ -103,6 +106,7 @@ class TrackersPresenter(
           )
         }
       rows = loaded
+      rowsLoaded = true
       offer = offer ?: offerDue(loaded)
     }
 
@@ -121,6 +125,7 @@ class TrackersPresenter(
             pinned = row.tracker in preferences.pinnedSearchPlugins,
           )
         },
+      loaded = rowsLoaded,
       sheet = sheet,
       offer = offer,
       tokenInput = tokenInput,

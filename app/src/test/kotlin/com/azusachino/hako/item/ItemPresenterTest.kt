@@ -25,6 +25,7 @@ import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.trackers.SubjectDetail
 import com.azusachino.hako.tracking.TrackingSheetPresenter
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
@@ -58,6 +59,8 @@ class ItemPresenterTest {
   private lateinit var tokens: TokenStore
   private lateinit var bangumi: FakeRelatedTracker
   private lateinit var hardcover: FakeRelatedTracker
+  private lateinit var subjectSource: FakeSubjectSource
+  private lateinit var subjectCache: SubjectSessionCache
 
   @Before
   fun setUp() {
@@ -67,6 +70,9 @@ class ItemPresenterTest {
     tokens = TokenStore(File(context.filesDir, "tokens-${UUID.randomUUID()}"))
     bangumi = FakeRelatedTracker(TrackerId.BANGUMI)
     hardcover = FakeRelatedTracker(TrackerId.HARDCOVER)
+    subjectSource = FakeSubjectSource()
+    // One session per test, shared by every presenter run in it, so a cache hit is observable.
+    subjectCache = SubjectSessionCache()
   }
 
   @After
@@ -769,6 +775,8 @@ class ItemPresenterTest {
         TrackerPluginRegistry(FakeStore()),
       ),
       trackingSheet(repository),
+      subjectSource,
+      subjectCache,
     )
 
   /** AC-64: the sheet's presenter over the same fakes, so a bind here is a bind everywhere. */
@@ -790,6 +798,18 @@ class ItemPresenterTest {
 
     override suspend fun update(transform: (Settings) -> Settings) {
       state.value = transform(state.value)
+    }
+  }
+
+  /** docs/spec.md's subject display data: the one read the Detail page's Bangumi side makes. */
+  private class FakeSubjectSource(
+    var answer: TrackerResult<SubjectDetail> = TrackerResult.Ok(SUBJECT),
+  ) : SubjectSource {
+    val calls = mutableListOf<String>()
+
+    override suspend fun subject(remoteId: String): TrackerResult<SubjectDetail> {
+      calls += remoteId
+      return answer
     }
   }
 
@@ -887,6 +907,180 @@ class ItemPresenterTest {
     }
   }
 
+  /**
+   * docs/spec.md's subject display data: the page's one Bangumi read feeds the description and the
+   * header's info rows — the summary, the tags, the air date, the platform, the rating and the
+   * episode count (the airing anime's list takes it when the item's own total is still null) — kept
+   * under the Bangumi link's own id.
+   */
+  @Test
+  fun theSubjectReadFeedsTheDescriptionAndTheHeaderFacts() = runTest {
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val state = awaitState { it.subject != null }
+
+      assertEquals(REMOTE_ID, state.bangumiId)
+      assertEquals(listOf(REMOTE_ID), subjectSource.calls)
+      assertEquals("The wiki's summary.", state.subject!!.summary)
+      assertEquals(listOf("日常", "TV", "漫画改"), state.subject!!.tags)
+      assertEquals("2025-01-11", state.subject!!.date)
+      assertEquals("TV", state.subject!!.platform)
+      assertEquals(5.8, state.subject!!.score)
+      assertEquals(12, state.subject!!.totalEpisodes)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The owner's round-2 review: the item page shows the same names the work's page showed — a name
+   * the add flow stored that no link ever confirmed still sits under the title.
+   */
+  @Test
+  fun theHeaderCarriesTheStoredNamesNoLinkConfirmed() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = ITEM_ID,
+      title = "フールナイト",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = null,
+      // The link confirmed the native name only; the localized one never reached an entry.
+      links =
+        listOf(
+          Link(
+            TrackerId.BANGUMI,
+            REMOTE_ID,
+            confirmed =
+              RemoteEntry(
+                remoteId = REMOTE_ID,
+                status = Status.CURRENT,
+                progress = 0,
+                updatedAt = NOW,
+                titles = Titles(original = "フールナイト"),
+              ),
+          ),
+        ),
+      // AC-58: the pick's own names the add flow recorded, both of them.
+      titles = Titles(original = "フールナイト", localized = "愚者之夜"),
+      now = NOW,
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.loaded && !it.gone }
+
+      assertEquals("フールナイト", state.title)
+      assertEquals(listOf("愚者之夜"), state.otherTitles)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** A failed subject read keeps the section hidden: no description, no retry line of its own. */
+  @Test
+  fun aFailedSubjectReadLeavesTheDescriptionHidden() = runTest {
+    subjectSource.answer = TrackerResult.Failed(TrackerFailure.Transient)
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      val state = awaitState { it.loaded && !it.gone }
+
+      assertNull(state.subject)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** An item without a Bangumi link is never asked: no id to read, no description to draw. */
+  @Test
+  fun anItemWithoutABangumiLinkIsNotAsked() = runTest {
+    val repository = repository()
+    add(
+      repository,
+      links = listOf(Link(TrackerId.HARDCOVER, "remote-hardcover")),
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.loaded && !it.gone }
+
+      assertNull(state.bangumiId)
+      assertNull(state.subject)
+      assertTrue(subjectSource.calls.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** The session's cache answers a revisit without asking the source again. */
+  @Test
+  fun aRevisitReadsTheSubjectFromTheSessionNotTheSource() = runTest {
+    val repository = repository()
+    add(repository)
+
+    presenter(repository).test {
+      awaitState { it.subject != null }
+      cancelAndIgnoreRemainingEvents()
+    }
+    subjectSource.calls.clear()
+
+    // The second visit, the same session: the cache answers, the source is not asked again.
+    presenter(repository).test {
+      val state = awaitState { it.subject != null }
+
+      assertEquals(SUBJECT.summary, state.subject!!.summary)
+      assertTrue(subjectSource.calls.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The episode list's tap: progress lands at the tapped episode — Home's keypad move upward, and
+   * rule 4's exact write downward, so a later row never writes anything but the tapped number.
+   */
+  @Test
+  fun anEpisodeTapSetsTheExactProgress() = runTest {
+    val repository = repository()
+    add(repository, links = twoLinks())
+
+    presenter(repository).test {
+      val state = awaitState { it.trackers.isNotEmpty() }
+
+      state.eventSink(ItemScreen.Event.SetProgress(8))
+      val up = awaitState { it.progress == 8 }
+      assertEquals(8, up.progress)
+      for (link in repository.state().item(ITEM_ID)!!.links) {
+        assertEquals(8, link.owed?.progress)
+        assertFalse(link.owed!!.exact)
+      }
+
+      state.eventSink(ItemScreen.Event.SetProgress(3))
+      awaitState { it.progress == 3 }
+      for (link in repository.state().item(ITEM_ID)!!.links) {
+        assertEquals(3, link.owed?.progress)
+        assertTrue(link.owed!!.exact)
+      }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** Rule 5: the tap on the last episode completes the item, and the write carries the status. */
+  @Test
+  fun theTapOnTheLastEpisodeCompletesTheItem() = runTest {
+    val repository = repository()
+    add(repository, links = twoLinks())
+
+    presenter(repository).test {
+      awaitState { it.trackers.isNotEmpty() }.eventSink(ItemScreen.Event.SetProgress(12))
+
+      val state = awaitState { it.status == Status.COMPLETED }
+
+      assertEquals(12, state.progress)
+      for (link in repository.state().item(ITEM_ID)!!.links) {
+        assertEquals(Status.COMPLETED, link.owed?.status)
+      }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private companion object {
     const val ITEM_ID = "item-1"
     const val OTHER_ITEM_ID = "item-2"
@@ -894,6 +1088,17 @@ class ItemPresenterTest {
     const val BANGUMI_COVER = "https://example.test/bangumi.jpg"
     const val TOKEN = "bangumi-token"
     const val REMOTE_ID = "remote-bangumi"
+
+    /** docs/spec.md's subject display data, as the fake source answers it. */
+    val SUBJECT =
+      SubjectDetail(
+        summary = "The wiki's summary.",
+        tags = listOf("日常", "TV", "漫画改"),
+        date = "2025-01-11",
+        platform = "TV",
+        score = 5.8,
+        totalEpisodes = 12,
+      )
 
     /** AC-32: two related works, one of each kind hako draws, as Bangumi labels its relations. */
     val SEQUEL =

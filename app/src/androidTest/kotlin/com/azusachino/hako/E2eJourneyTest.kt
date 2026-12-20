@@ -128,23 +128,39 @@ class E2eJourneyTest {
 
   // 2. AC-59 to AC-61: the Explore tab's root is the trending grid (design.md §5.1); its top-bar
   // glyph opens Global Search, pushed on the tab's own stack. The Book chip narrows the pinned
-  // plugins to the two that carry books; one answer is Mark Finished at its total, the other is
-  // Add to Collection. Each save pops the sheet back to a fresh search, so the second title is
-  // asked for again — and the first one now carries the In Collection badge.
+  // plugins to the two that carry books; a tapped answer opens the work's own detail page (owner
+  // request 2026-12-20), whose *Add to tracking* opens the pre-filled sheet over the page itself
+  // (round 2: no blank screen). One answer is Mark Finished at its total, the other is Add to
+  // Collection. Each save closes the sheet and turns the page into the saved item's own (round 2),
+  // so back from it returns to the search — whose saved answer now carries the In Collection
+  // badge, opening its item directly.
   private fun searchAndSaveTwoTitles() {
     tapTab("Explore")
     openGlobalSearch()
     awaitText(SEARCH_PLACEHOLDER)
     searchUntilAnswered(QUERY, listOf(WIZARD_TITLE, DARKNESS_TITLE))
     compose.onNodeWithText(WIZARD_TITLE).performClick()
+    awaitText("Add to tracking")
+    compose.onNodeWithText("Add to tracking").performClick()
     awaitText("Mark Finished")
     compose.onNodeWithText("Mark Finished").performClick()
 
+    // The save made the page the item's: the status action reads the saved status. Back returns
+    // to the search, one stack entry above where the tap started.
+    awaitText("Completed")
+    compose.onNodeWithContentDescription("Back").performClick()
+
     searchUntilAnswered(QUERY, listOf(WIZARD_TITLE, DARKNESS_TITLE))
     awaitInCollection()
+    // The second save: DARKNESS is untracked, so its tap opens the work's page again.
     compose.onNodeWithText(DARKNESS_TITLE).performClick()
+    awaitText("Add to tracking")
+    compose.onNodeWithText("Add to tracking").performClick()
     awaitText("Add to Collection")
     compose.onNodeWithText("Add to Collection").performClick()
+    // The page became DARKNESS's item; the next step re-roots the tab, so nothing to assert here
+    // beyond the transition having landed on a page whose item exists — Home's desk shows it.
+    awaitText("Current")
   }
 
   /** design.md §5: the Explore tab keeps search reachable from its top-bar glyph. */

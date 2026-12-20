@@ -7,6 +7,8 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.di.AppGraph
 import com.azusachino.hako.explore.TrendingSource
+import com.azusachino.hako.item.SubjectSource
+import com.azusachino.hako.trackers.SubjectDetail
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.createDynamicGraphFactory
@@ -44,6 +46,26 @@ class FakeTrackerBindings(private val trackers: Map<TrackerId, Tracker>) {
         TrackerResult.Ok(emptyList<Candidate>())
 
       override suspend fun calendar() = TrackerResult.Ok(emptyMap<Int, List<Candidate>>())
+    }
+
+  /**
+   * docs/spec.md's subject display data: the journey's Detail pages answer one fixed subject from
+   * memory — deterministic, and no real request reaches `api.bgm.tv` from an emulator (AC-24).
+   */
+  @Provides
+  fun provideSubjectSource(): SubjectSource =
+    object : SubjectSource {
+      override suspend fun subject(remoteId: String) =
+        TrackerResult.Ok(
+          SubjectDetail(
+            summary = "A fake subject for the journey.",
+            tags = listOf("日常", "TV"),
+            date = "2026-01-01",
+            platform = "TV",
+            score = 7.0,
+            totalEpisodes = 12,
+          ),
+        )
     }
 }
 

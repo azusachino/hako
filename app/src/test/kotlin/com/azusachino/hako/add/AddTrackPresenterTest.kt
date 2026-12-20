@@ -94,7 +94,7 @@ class AddTrackPresenterTest {
     screen: AddScreen,
     registry: TrackerPluginRegistry = this.registry,
     navigator: FakeNavigator = FakeNavigator(screen),
-  ) = AddTrackPresenter(navigator, screen, setup(), registry, tokens)
+  ) = AddTrackPresenter(navigator, screen, AddSheetPresenter(setup(), registry, tokens))
 
   /** AC-60, 0 plugins: no signed-in counterpart, the sheet still adds the pick alone. */
   @Test

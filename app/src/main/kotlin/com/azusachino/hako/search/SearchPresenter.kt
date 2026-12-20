@@ -7,18 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.add.SearchOutcome
 import com.azusachino.hako.core.model.Candidate
-import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
-import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerPlugin
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
-import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
@@ -151,43 +147,13 @@ class SearchPresenter(
         SearchScreen.Event.Search -> search()
         is SearchScreen.Event.Open -> {
           // The identity is (tracker, remote id) — the same key the In Collection badge and the
-          // collection index use — because two plugins can answer the same remote id.
+          // collection index use — because two plugins can answer the same remote id. The item
+          // when the collection links it; the work's own detail page otherwise, whose *Add to
+          // tracking* opens the pre-filled sheet (owner request 2026-12-20).
           val row =
             rows.firstOrNull { it.tracker == event.tracker && it.remoteId == event.remoteId }
               ?: return@sink
-          val itemId = ownedBy[row.tracker to row.remoteId]
-          if (itemId != null) {
-            navigator.goTo(ItemScreen(itemId))
-          } else {
-            // AC-58: the pick's names per language ride along when the tracker sent any, so the
-            // item stores its own titles; a candidate that carried none opens the sheet without.
-            val names = row.titles.takeIf { it != Titles() }
-            navigator.goTo(
-              AddScreen(
-                prefill =
-                  AddScreen.Prefill(
-                    tracker = row.tracker,
-                    remoteId = row.remoteId,
-                    kind = row.kind,
-                    title = row.pickTitle,
-                    // The original-language name itself, the one queryFor prefers for a Bangumi
-                    // pick — not the row's secondary line, which now names the owner's language.
-                    original = row.titles.original?.takeIf { it.isNotBlank() } ?: row.originalTitle,
-                    coverUrl = row.coverUrl,
-                    total = row.total,
-                    names =
-                      names?.let {
-                        AddScreen.Prefill.Names(
-                          original = it.original,
-                          localized = it.localized,
-                          romaji = it.romaji,
-                          english = it.english,
-                        )
-                      },
-                  ),
-              ),
-            )
-          }
+          navigator.goTo(row.openTarget(ownedBy))
         }
         is SearchScreen.Event.RemoveRecent -> recents = recents.filterNot { it == event.query }
         SearchScreen.Event.ClearRecents -> recents = emptyList()
@@ -247,11 +213,4 @@ internal fun Candidate.row(kind: Kind, tracker: TrackerId): SearchScreen.Row {
     total = total,
     titles = titles,
   )
-}
-
-/** AC-59's `In Collection` index: every link the collection holds, to the item that owns it. */
-private fun List<Item>.ownedBy(): Map<Pair<TrackerId, String>, String> = buildMap {
-  for (item in this@ownedBy) {
-    for (link in item.links) put(link.tracker to link.remoteId, item.id)
-  }
 }

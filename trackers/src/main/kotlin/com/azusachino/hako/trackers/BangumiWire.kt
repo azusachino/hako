@@ -51,7 +51,9 @@ internal data class BangumiImages(
 /**
  * `Subject`, the search result and the detail answer alike. `name` is the original title, `name_cn`
  * the Chinese one; `total_episodes` is the database's chapter count, `eps`/`volumes` the wiki's
- * (the schema says a book's `eps` is its 话数); `images` carries the covers AC-26 shows. Source:
+ * (the schema says a book's `eps` is its 话数); `images` carries the covers AC-26 shows. The display
+ * fields the detail read maps — `summary`, `date`, `tags`, `rating` — are optional here with empty
+ * defaults, so the list answers that omit them parse unchanged. Source:
  * <https://bangumi.github.io/api/>.
  */
 @Serializable
@@ -67,7 +69,21 @@ internal data class BangumiSubject(
   val platform: String = "",
   /** `Subject.images`, required by the schema; nullable here so a partial answer still parses. */
   val images: BangumiImages? = null,
+  /** `Subject.summary`: the wiki's description, the detail page's description section. */
+  val summary: String = "",
+  /** `Subject.date`: the air date, `YYYY-MM-DD`, or an empty string when the wiki has none. */
+  val date: String = "",
+  /** `Subject.tags`, most-used first; the detail page draws the first ones as chips. */
+  val tags: List<BangumiTag> = emptyList(),
+  /** `Subject.rating`, nullable here so an unrated subject still parses. */
+  val rating: BangumiRating? = null,
 )
+
+/** `Subject.tags[]`: one wiki tag — the name is what the page draws, the count its rank. */
+@Serializable internal data class BangumiTag(val name: String = "", val count: Int = 0)
+
+/** `Subject.rating`: the community's score; the rest (rank, vote counts) the page leaves. */
+@Serializable internal data class BangumiRating(val score: Double = 0.0)
 
 /**
  * `SlimSubject`: the subject summary a collection entry embeds. It documents no `platform`, which

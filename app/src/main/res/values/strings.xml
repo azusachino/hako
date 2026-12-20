@@ -12,4 +12,13 @@
   <string name="sync_sheet_unreachable">unreachable, retrying</string>
   <string name="sync_sheet_rejected">write rejected</string>
   <string name="sync_sheet_sign_in_expired">sign-in expired</string>
+
+  <!--
+    The Detail page's Tracking action (the owner's round-2 review: "1 trackers"): the count of
+    linked trackers, pluralized the resource way.
+  -->
+  <plurals name="item_trackers">
+    <item quantity="one">%1$d tracker</item>
+    <item quantity="other">%1$d trackers</item>
+  </plurals>
 </resources>

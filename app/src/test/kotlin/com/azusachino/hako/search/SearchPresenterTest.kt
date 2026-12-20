@@ -22,6 +22,7 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.item.WorkScreen
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
@@ -340,8 +341,11 @@ class SearchPresenterTest {
 
       answered.eventSink(SearchScreen.Event.Open(fresh.tracker, fresh.remoteId))
       assertEquals(
-        AddScreen(
-          prefill =
+        WorkScreen(
+          tracker = TrackerId.BANGUMI,
+          remoteId = "1001",
+          title = "番剧一",
+          pick =
             AddScreen.Prefill(
               tracker = TrackerId.BANGUMI,
               remoteId = "1001",
@@ -356,9 +360,12 @@ class SearchPresenterTest {
     }
   }
 
-  /** AC-59: an untracked result opens the Add & Track sheet already filled with that pick. */
+  /**
+   * AC-59 through the work's own page (owner request 2026-12-20): an untracked result opens the
+   * work's detail page carrying the pick, whose *Add to tracking* opens the pre-filled sheet.
+   */
   @Test
-  fun anUntrackedResultOpensTheAddAndTrackSheetWithThatPick() = runTest {
+  fun anUntrackedResultOpensTheWorksOwnPageWithThatPick() = runTest {
     bangumi.answers = mapOf(QUERY to listOf(Candidate("1002", "番剧二", "Bangumi Two")))
     val navigator = FakeNavigator(SearchScreen)
     presenter(navigator).test {
@@ -370,8 +377,11 @@ class SearchPresenterTest {
       events(SearchScreen.Event.Open(TrackerId.BANGUMI, "1002"))
 
       assertEquals(
-        AddScreen(
-          prefill =
+        WorkScreen(
+          tracker = TrackerId.BANGUMI,
+          remoteId = "1002",
+          title = "番剧二",
+          pick =
             AddScreen.Prefill(
               tracker = TrackerId.BANGUMI,
               remoteId = "1002",
@@ -387,8 +397,8 @@ class SearchPresenterTest {
   }
 
   /**
-   * AC-59 and AC-58: a candidate's names per language show on the row and ride into the sheet's
-   * prefill when it opens, so the item an add from Global Search saves stores them — removing the
+   * AC-59 and AC-58: a candidate's names per language show on the row and ride into the work page's
+   * pick when it opens, so the item an add from Global Search saves stores them — removing the
    * names forwarding from this path fails here.
    */
   @Test
@@ -426,8 +436,11 @@ class SearchPresenterTest {
       events(SearchScreen.Event.Open(TrackerId.BANGUMI, "1003"))
 
       assertEquals(
-        AddScreen(
-          prefill =
+        WorkScreen(
+          tracker = TrackerId.BANGUMI,
+          remoteId = "1003",
+          title = "葬送のフリーレン",
+          pick =
             AddScreen.Prefill(
               tracker = TrackerId.BANGUMI,
               remoteId = "1003",

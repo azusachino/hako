@@ -21,6 +21,7 @@ import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.explore.TrendingSource
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportSource
+import com.azusachino.hako.item.SubjectSource
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.PreferencesSettingsStore
 import com.azusachino.hako.settings.SettingsStore
@@ -120,6 +121,17 @@ object DataProviders {
         bangumi.tagged(tag, limit, offset)
 
       override suspend fun calendar() = bangumi.calendar()
+    }
+
+  /**
+   * docs/spec.md's subject display data: the Detail page's read-only subject read is a
+   * trackers-only operation reached through one adapter, the way [provideTrendingSource] carries
+   * Explore's reads; the journey's debug graph prunes this binding to answer from memory (AC-24).
+   */
+  @Provides
+  fun provideSubjectSource(bangumi: BangumiTracker): SubjectSource =
+    object : SubjectSource {
+      override suspend fun subject(remoteId: String) = bangumi.subject(remoteId)
     }
 
   /**

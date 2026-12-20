@@ -12,6 +12,7 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.item.WorkScreen
 import com.azusachino.hako.trackers.AniListTracker
 import com.azusachino.hako.trackers.BangumiTracker
 import com.slack.circuit.test.CircuitReceiveTurbine
@@ -169,11 +170,12 @@ class ExplorePresenterTest {
   }
 
   /**
-   * A tapped card opens the flow a search result opens: the linked one its item, the untracked one
-   * the Add & Track sheet with the pick search would have handed it (AC-58's names riding along).
+   * A tapped card opens the work's own page (owner request 2026-12-20): the linked one its item,
+   * the untracked one the detail page carrying the pick search would have handed the sheet (AC-58's
+   * names riding along) — whose *Add to tracking* opens that sheet.
    */
   @Test
-  fun aTappedCardOpensTheFlowASearchResultOpens() = runTest {
+  fun aTappedCardOpensTheWorkPageOrTheItemItLinks() = runTest {
     val repository = repository()
     repository.addItem(
       itemId = "item-1",
@@ -200,19 +202,18 @@ class ExplorePresenterTest {
       assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
 
       state.eventSink(ExploreScreen.Event.Open(TrackerId.BANGUMI, "1002"))
-      val sheet = navigator.awaitNextScreen() as AddScreen
-      assertEquals(TrackerId.BANGUMI, sheet.prefill?.tracker)
-      assertEquals("1002", sheet.prefill?.remoteId)
-      assertEquals(Kind.ANIME, sheet.prefill?.kind)
-      // The pick title is the one search records (AC-9); the original-language name itself rides
-      // along as `original`, the key queryFor asks a Bangumi pick's counterparts by.
-      assertEquals("Original Title Two", sheet.prefill?.title)
-      assertEquals("Original Title Two", sheet.prefill?.original)
+      val work = navigator.awaitNextScreen() as WorkScreen
+      assertEquals(TrackerId.BANGUMI, work.tracker)
+      assertEquals("1002", work.remoteId)
+      assertEquals(Kind.ANIME, work.pick.kind)
+      // The headline is the tapped row's own — the native name first — while the pick keeps the
+      // tracker's own name (AC-9), with the original-language name as `original`, the key queryFor
+      // asks a Bangumi pick's counterparts by.
+      assertEquals("Original Title Two", work.title)
+      assertEquals("Original Title Two", work.pick.title)
+      assertEquals("Original Title Two", work.pick.original)
       // AC-58: the subject's own names ride along even when only the native one was sent.
-      assertEquals(
-        AddScreen.Prefill.Names(original = "Original Title Two"),
-        sheet.prefill?.names,
-      )
+      assertEquals(AddScreen.Prefill.Names(original = "Original Title Two"), work.pick.names)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -520,13 +521,15 @@ class ExplorePresenterTest {
       assertEquals(ItemScreen("item-1"), navigator.awaitNextScreen())
 
       state.eventSink(ExploreScreen.Event.Open(TrackerId.ANILIST, "3002"))
-      val sheet = navigator.awaitNextScreen() as AddScreen
-      assertEquals(TrackerId.ANILIST, sheet.prefill?.tracker)
-      assertEquals("3002", sheet.prefill?.remoteId)
-      assertEquals(Kind.ANIME, sheet.prefill?.kind)
-      // The pick title is the one search records (AC-9): AniList's romaji-or-english name.
-      assertEquals("Romaji Only Two", sheet.prefill?.title)
-      assertNull(sheet.prefill?.original)
+      val work = navigator.awaitNextScreen() as WorkScreen
+      assertEquals(TrackerId.ANILIST, work.tracker)
+      assertEquals("3002", work.remoteId)
+      assertEquals(Kind.ANIME, work.pick.kind)
+      // The pick title is the one search records (AC-9): AniList's romaji-or-english name; the
+      // headline is the tapped row's own.
+      assertEquals("Romaji Only Two", work.title)
+      assertEquals("Romaji Only Two", work.pick.title)
+      assertNull(work.pick.original)
       cancelAndIgnoreRemainingEvents()
     }
   }

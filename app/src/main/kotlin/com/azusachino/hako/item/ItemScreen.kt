@@ -60,12 +60,47 @@ data class ItemScreen(val itemId: String) : Screen {
     val tracking: TrackingSheet.State,
     /** AC-63: the item's own recent activity, newest first. */
     val activity: List<ActivityRow>,
+    /**
+     * docs/spec.md's subject display data: what the item's Bangumi subject says about the work —
+     * the description section's summary and tags, the header's air date, platform and rating — once
+     * the page's one read answered. `null` before it, and after a failed one: the section renders
+     * nothing until its first data, never placeholder text, so a failure or a 0-Bangumi item simply
+     * draws no description.
+     */
+    val subject: Subject? = null,
+    /**
+     * The Bangumi link's remote id, or `null` without one — the action row's Bangumi button is
+     * hidden then, and the subject read has nowhere to ask.
+     */
+    val bangumiId: String? = null,
     /** AC-32: the related works the item's trackers reported, as the last row of the page. */
     val related: Related,
     /** *Correct progress* is open while this is not `null`. */
     val correcting: Correction?,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
+
+  /**
+   * docs/spec.md's subject display data, as the page draws it: the Bangumi summary and its
+   * most-used tags for the description section, the air date, platform and rating for the header's
+   * info rows. Everything optional — the wiki decides what a subject has.
+   */
+  data class Subject(
+    val summary: String,
+    val tags: List<String>,
+    val date: String?,
+    val platform: String?,
+    val score: Double?,
+    /**
+     * The subject's own episode count, when it knows one: the episode list of the airing anime
+     * whose item total is still null takes it from here (the owner's round-2 review).
+     */
+    val totalEpisodes: Int? = null,
+  ) {
+    /** Whether the description section draws at all: a summary or a tag to show. */
+    val describable: Boolean
+      get() = summary.isNotBlank() || tags.isNotEmpty()
+  }
 
   /**
    * AC-63: one of the item's own activity rows, as the slice draws it — the action's summary, the
@@ -93,20 +128,19 @@ data class ItemScreen(val itemId: String) : Screen {
   )
 
   /**
-   * AC-32: the related-works section — the cards it has, whether it is still reading them, and
-   * whether that read failed. A settled, empty section is no section at all: an item with no
-   * relations and an item whose trackers are all signed out both draw nothing.
+   * AC-32: the related-works section — the cards it has and whether that read failed. A settled,
+   * empty section is no section at all: an item with no relations and an item whose trackers are
+   * all signed out both draw nothing. A read still running draws nothing too — no placeholders, no
+   * flash (the owner's no-loading-flash rule for the rebuilt page).
    */
   data class Related(
     val cards: List<RelatedCard> = emptyList(),
     val loading: Boolean = false,
     val failed: Boolean = false,
   ) {
-    /**
-     * Whether the page draws the section: something to show, still coming, or a failure to retry.
-     */
+    /** Whether the page draws the section: something to show, or a failure to retry. */
     val shown: Boolean
-      get() = loading || failed || cards.isNotEmpty()
+      get() = failed || cards.isNotEmpty()
   }
 
   /**
@@ -136,6 +170,12 @@ data class ItemScreen(val itemId: String) : Screen {
   sealed interface Event : CircuitUiEvent {
     /** AC-10 and rule 1: one more unit, owed to every link at once. */
     data object Increment : Event
+
+    /**
+     * The episode list's tap: progress moves to [value] exactly, the way Home's keypad sets a page
+     * — and downward, which only rule 4's correction may do, through the same exact write.
+     */
+    data class SetProgress(val value: Int) : Event
 
     /** AC-10: a status change, owed to every link at once. */
     data class SetStatus(val status: Status) : Event

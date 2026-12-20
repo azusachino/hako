@@ -79,28 +79,32 @@ class TrackersUi : Ui<TrackersScreen.State> {
           modifier =
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(innerPadding),
         ) {
-          state.rows.forEachIndexed { index, row ->
-            if (index > 0) HorizontalDivider()
-            TrackerRowItem(
-              row = row,
-              onClick = {
-                state.eventSink(TrackersScreen.Event.Tap(row.tracker))
-                // AC-3: a signed-out browser row opens the tracker's authorize page; the row's
-                // explanation covers the build that has no client id.
-                if (!row.signedIn && row.browserSignIn && row.browserSignInBlocked == null) {
-                  state.browserAuthorizeUrl(row.tracker)?.let(uriHandler::openUri)
-                }
-              },
-            )
-          }
-          state.message?.let { message ->
-            HorizontalDivider()
-            Text(
-              text = message.text(),
-              color = MaterialTheme.colorScheme.error,
-              style = MaterialTheme.typography.bodyMedium,
-              modifier = Modifier.padding(16.dp),
-            )
+          // The list's first-load gate: nothing under the title until the rows land — never an
+          // empty list flashing for the ~200ms the account reads take.
+          if (state.loaded) {
+            state.rows.forEachIndexed { index, row ->
+              if (index > 0) HorizontalDivider()
+              TrackerRowItem(
+                row = row,
+                onClick = {
+                  state.eventSink(TrackersScreen.Event.Tap(row.tracker))
+                  // AC-3: a signed-out browser row opens the tracker's authorize page; the row's
+                  // explanation covers the build that has no client id.
+                  if (!row.signedIn && row.browserSignIn && row.browserSignInBlocked == null) {
+                    state.browserAuthorizeUrl(row.tracker)?.let(uriHandler::openUri)
+                  }
+                },
+              )
+            }
+            state.message?.let { message ->
+              HorizontalDivider()
+              Text(
+                text = message.text(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp),
+              )
+            }
           }
         }
       }

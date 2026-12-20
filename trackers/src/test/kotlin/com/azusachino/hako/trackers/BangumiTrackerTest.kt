@@ -295,6 +295,63 @@ class BangumiTrackerTest {
     assertEquals(null, fake.requests.single().authorization)
   }
 
+  /**
+   * The detail read (docs/spec.md's subject display data): one unauthenticated GET of the subject
+   * itself, mapped to the page's display facts — the summary as written, the first tags in
+   * Bangumi's own most-used order, the air date, platform and rating, and the count
+   * `total_episodes` carries. Shaped from a live `GET https://api.bgm.tv/v0/subjects/496617`
+   * (read-only, no auth, public wiki data only).
+   */
+  @Test
+  fun subjectAsksTheApiUnauthenticatedAndMapsTheDisplayFacts() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("subject-anime.json")))
+    val result = runBlocking { fake.tracker.subject("496617") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        SubjectDetail(
+          summary = "最強の殺し屋がいた その名も坂本太郎――。\r\n\r\n" + "全ての悪党が恐れ、全ての殺し屋が憧れたその男は――ある日、恋をした‼",
+          // The wiki's most-used first, cut at the display limit — twelve sent, ten kept.
+          tags = listOf("战斗", "漫画改", "2025年1月", "搞笑", "TV", "日常", "JUMP", "2025", "TMS", "日本"),
+          date = "2025-01-11",
+          platform = "TV",
+          score = 5.8,
+          totalEpisodes = 11,
+        ),
+      ),
+      result,
+    )
+    val request = fake.requests.single()
+    assertEquals("GET", request.method)
+    assertEquals("https://api.bgm.tv/v0/subjects/496617", request.url)
+    assertEquals(null, request.authorization)
+    assertEquals("hako-android/0.1.0", request.userAgent)
+    assertEquals("", request.body)
+  }
+
+  /** An id Bangumi has no subject for answers 404, which reads as the body's rejection. */
+  @Test
+  fun subjectOfAnUnknownSubjectReadsTheApisRejection() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.NotFound, fixture("error-404.json")))
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Rejected("Not Found: 404 Not Found")),
+      runBlocking { fake.tracker.subject("99999999") },
+    )
+  }
+
+  /** Rule 10's cases, the same list every other read here answers. */
+  @Test
+  fun subjectMapsEveryFailure() {
+    failures.forEach { (reply, expected) ->
+      val fake = FakeBangumi(reply)
+      assertEquals(
+        TrackerResult.Failed(expected),
+        runBlocking { fake.tracker.subject("496617") },
+      )
+    }
+  }
+
   @Test
   fun searchMapsEveryFailure() {
     failures.forEach { (reply, expected) ->
