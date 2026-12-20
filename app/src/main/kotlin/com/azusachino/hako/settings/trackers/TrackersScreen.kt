@@ -29,6 +29,12 @@ data object TrackersScreen : Screen {
   data class State(
     /** AC-49: one row per tracker, in the spec's order. */
     val rows: List<Row>,
+    /**
+     * The list's first load has landed, so the rows may draw; before it the list renders nothing
+     * under its title — no empty-list flash while the account reads run (the owner's
+     * no-loading-flash rule, the same gate Collection's shelf and the Detail page carry).
+     */
+    val loaded: Boolean = false,
     /** AC-49 and AC-40: the open sheet, or `null` when none is. */
     val sheet: Sheet?,
     /**

@@ -101,6 +101,28 @@ class TrackersPresenterTest {
     }
   }
 
+  /**
+   * The list's first-load gate (the owner's no-loading-flash rule): before the account reads land
+   * the screen carries no rows and reads as unset, so the Ui renders nothing under the title
+   * instead of an empty list flashing for the reads' ~200ms; the first load settles it.
+   */
+  @Test
+  fun theListIsNotAnEmptyListBeforeItsFirstLoad() = runTest {
+    presenter(emptyList(), tokenStore()).test {
+      val first = awaitItem()
+
+      assertTrue(
+        "a pre-load frame must not read as settled with rows",
+        !first.loaded || first.rows.isNotEmpty(),
+      )
+
+      val settled = awaitState { it.loaded }
+
+      assertEquals(TrackerId.entries.size, settled.rows.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** AC-49: a signed-in row carries the account name, and its sheet is where Sign out lives. */
   @Test
   fun aSignedInRowOpensItsSheetAndSignsOut() = runTest {

@@ -18,10 +18,12 @@ import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.sync.SyncEngine
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.trackers.SubjectDetail
 import com.azusachino.hako.tracking.TrackingSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
@@ -41,6 +43,12 @@ import kotlinx.coroutines.launch
  * [HakoRepository.itemActivity] (rule 13, newest first), and AC-64's [TrackingSheetPresenter] rides
  * on the same state behind the `Tracking` button. *Remove* is rule 11: the engine's
  * [SyncEngine.removeItem] through the repository, and no tracker hears about it.
+ *
+ * docs/spec.md's subject display data: one unauthenticated read of the item's Bangumi subject
+ * (through [SubjectSource], asked once per screen and kept in [SubjectSessionCache] for the
+ * session) feeds the description section and the header's info rows; a failed read, a 0-Bangumi
+ * item or a still-loading one leaves [ItemScreen.State.subject] `null`, and the sections render
+ * nothing until their first data.
  */
 @AssistedInject
 class ItemPresenter(
@@ -49,6 +57,8 @@ class ItemPresenter(
   private val repository: HakoRepository,
   private val relatedWorks: RelatedWorks,
   private val trackingSheet: TrackingSheetPresenter,
+  private val subjectSource: SubjectSource,
+  private val subjectCache: SubjectSessionCache,
 ) : Presenter<ItemScreen.State> {
   @CircuitInject(ItemScreen::class, AppScope::class)
   @AssistedFactory
@@ -86,6 +96,28 @@ class ItemPresenter(
       relatedRead = RelatedRead(linked.id, relatedWorks.of(linked))
     }
 
+    // docs/spec.md's subject display data: one read per screen for the Bangumi link's subject, the
+    // session's answer drawn first when it has one. A failed read keeps `null` — no description
+    // section, no flash — and the next visit asks again.
+    val bangumiId = item?.links?.firstOrNull { it.tracker == TrackerId.BANGUMI }?.remoteId
+    var subjectRead by remember { mutableStateOf<ItemScreen.Subject?>(null) }
+    LaunchedEffect(bangumiId) {
+      val remoteId = bangumiId ?: return@LaunchedEffect
+      val cached = subjectCache.subject(remoteId)
+      if (cached != null) {
+        subjectRead = cached
+        return@LaunchedEffect
+      }
+      when (val read = subjectSource.subject(remoteId)) {
+        is TrackerResult.Failed -> Unit
+        is TrackerResult.Ok -> {
+          val drawn = read.value.drawn()
+          subjectCache.put(remoteId, drawn)
+          subjectRead = drawn
+        }
+      }
+    }
+
     // AC-32: an item is still reading until its own read lands; an item that is gone has no
     // relations to read, so it draws no section at all.
     val section =
@@ -109,6 +141,8 @@ class ItemPresenter(
       // AC-64: the sheet's state rides on this page's, exactly as Home's triage sheet does.
       tracking = trackingSheet.present(screen.itemId),
       activity = activity.map { it.row() },
+      subject = subjectRead,
+      bangumiId = bangumiId,
       // AC-32: *in library* is the library's answer at the moment the page draws, so a card the
       // owner just added stops offering the add flow without the section being read again.
       related =
@@ -119,6 +153,18 @@ class ItemPresenter(
       eventSink = { event ->
         when (event) {
           ItemScreen.Event.Increment -> scope.launch { repository.increment(screen.itemId) }
+          is ItemScreen.Event.SetProgress ->
+            scope.launch {
+              val current = item?.progress ?: 0
+              if (event.value < current) {
+                // Only rule 4's exact write may go down; the episode row is that action.
+                repository.log(screen.itemId, progress = event.value, exact = true)
+              } else {
+                // Home's keypad move: progress lands at the tapped episode and every link is
+                // owed the difference (rules 1 and 2).
+                repository.log(screen.itemId, progress = event.value)
+              }
+            }
           is ItemScreen.Event.SetStatus ->
             scope.launch { repository.log(screen.itemId, status = event.status) }
           // Rule 4: the field starts at the local progress, which is what the owner is correcting.
@@ -163,6 +209,19 @@ class ItemPresenter(
  * page never shows one item's relations under another item's header.
  */
 private data class RelatedRead(val itemId: String, val state: ItemScreen.Related)
+
+/**
+ * docs/spec.md's subject display data, as the page draws it: the client's answer trimmed to what
+ * the screen shows — the tags cut to the chips the section draws, a blank field reading as absent.
+ */
+private fun SubjectDetail.drawn(): ItemScreen.Subject =
+  ItemScreen.Subject(
+    summary = summary,
+    tags = tags,
+    date = date?.takeIf { it.isNotBlank() },
+    platform = platform?.takeIf { it.isNotBlank() },
+    score = score,
+  )
 
 /**
  * AC-32: whether the library already links this related work; the item that links it, if any. A

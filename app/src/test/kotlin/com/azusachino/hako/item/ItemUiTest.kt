@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -23,66 +25,226 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * AC-31's tracker cards: each card says what that tracker itself holds — its own status beside its
- * own progress — and not just the name it has for the work. A link that has confirmed no status yet
- * falls back to the progress line alone rather than printing nothing. Sources:
- * <https://developer.android.com/develop/ui/compose/testing> for the rule and
+ * AC-63's rebuilt page, after Mihon's manga screen (owner decision 2026-12-20): the header carries
+ * the titles, the poster and docs/spec.md's subject facts; the action row's equal-width buttons
+ * open the status menu and AC-64's sheet; the description collapses to three lines under a chevron;
+ * the episode list owns progress for an anime with a known total while manga keeps the compact
+ * control. Sources: <https://developer.android.com/develop/ui/compose/testing> for the rule and
  * <https://robolectric.org/device-configuration/> for the window, Robolectric's default screen
- * being too short for the header and both cards to share it.
+ * being too short for the header and the sections to share it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h1200dp")
 class ItemUiTest {
   @get:Rule val compose = createComposeRule()
 
+  /**
+   * The hero: the app's title, the sharp `2:3` poster, the multi-language names under it, and the
+   * remove control in the overflow. The other names read native first, two at most. The title text
+   * matches twice — the header's and Mihon's toolbar's, which composes faded until the header
+   * scrolls away — so the claim is that the title is drawn, not that it is drawn once.
+   */
   @Test
-  fun aTrackerCardShowsThatTrackersOwnStatusBesideItsProgress() {
+  fun theHeroDrawsTheTitlesThePosterAndTheOverflow() {
     compose.setContent {
       ItemUi()
         .Content(
           state(
-            ItemScreen.TrackerRow(
-              tracker = TrackerId.BANGUMI,
-              title = "Sousou no Frieren",
-              status = Status.CURRENT,
-              progress = 4,
-              state = LinkSync.Synced,
-            ),
-            ItemScreen.TrackerRow(
-              tracker = TrackerId.ANILIST,
-              title = "Frieren: Beyond Journey's End",
-              status = Status.PAUSED,
-              progress = 7,
-              state = LinkSync.Pending,
-            ),
+            otherTitles = listOf("葬送のフリーレン", "Frieren: Beyond Journey's End"),
+            subject = SUBJECT,
           ),
           Modifier,
         )
     }
 
-    compose.onNodeWithText("Current · Episode 4").assertIsDisplayed()
-    compose.onNodeWithText("Paused · Episode 7").assertIsDisplayed()
+    compose.onAllNodesWithText("Sousou no Frieren").onFirst().assertIsDisplayed()
+    compose.onNodeWithText("葬送のフリーレン").assertIsDisplayed()
+    compose.onNodeWithText("Frieren: Beyond Journey's End").assertIsDisplayed()
+    compose.onNodeWithTag("item.poster").assertIsDisplayed()
+    compose.onNodeWithTag("item.overflow").assertIsDisplayed()
   }
 
+  /**
+   * docs/spec.md's subject facts in the header's info rows: kind · progress, date · platform,
+   * rating.
+   */
   @Test
-  fun aTrackerThatConfirmedNoStatusFallsBackToItsProgress() {
+  fun theHeaderCarriesTheSubjectFactsAsInfoRows() {
+    compose.setContent {
+      ItemUi().Content(state(total = 28, subject = SUBJECT), Modifier)
+    }
+
+    compose.onNodeWithText("Anime · Episode 4 / 28").assertIsDisplayed()
+    compose.onNodeWithText("2025-01-11 · TV").assertIsDisplayed()
+    compose.onNodeWithText("Bangumi 5.8").assertIsDisplayed()
+  }
+
+  /** A subject missing a fact draws only the rows it has something for — never an empty row. */
+  @Test
+  fun theInfoRowsDrawOnlyTheFactsTheSubjectCarries() {
     compose.setContent {
       ItemUi()
         .Content(
           state(
-            ItemScreen.TrackerRow(
-              tracker = TrackerId.HARDCOVER,
-              title = null,
-              status = null,
-              progress = null,
-              state = LinkSync.Missing,
-            ),
+            subject =
+              ItemScreen.Subject(
+                summary = "The wiki's summary.",
+                tags = listOf("日常"),
+                date = null,
+                platform = null,
+                score = null,
+              ),
           ),
           Modifier,
         )
     }
 
-    compose.onNodeWithText("No progress read yet").assertIsDisplayed()
+    compose.onNodeWithText("The wiki's summary.").assertIsDisplayed()
+    compose.onNodeWithText("日常").assertIsDisplayed()
+    compose.onNodeWithText("Bangumi 5.8").assertDoesNotExist()
+  }
+
+  /** No subject read yet, or a failed one: no description section, no placeholder. */
+  @Test
+  fun noSubjectDrawsNoDescription() {
+    compose.setContent { ItemUi().Content(state(), Modifier) }
+
+    compose.onNodeWithText("The wiki's summary.").assertDoesNotExist()
+    compose.onNodeWithContentDescription("Expand").assertDoesNotExist()
+  }
+
+  /** The description collapses to three lines under a chevron, and the tap expands it. */
+  @Test
+  fun theDescriptionCollapsesUnderAChevronAndTheTapExpandsIt() {
+    compose.setContent { ItemUi().Content(state(subject = SUBJECT), Modifier) }
+
+    compose.onNodeWithContentDescription("Expand").assertIsDisplayed()
+    compose.onNodeWithText("The wiki's summary.").performClick()
+
+    compose.onNodeWithContentDescription("Expand").assertDoesNotExist()
+    compose.onNodeWithText("日常").assertIsDisplayed()
+    compose.onNodeWithText("漫画改").assertIsDisplayed()
+  }
+
+  /** The action row: equal-width buttons whose taps open the status menu and the sheet. */
+  @Test
+  fun theActionRowOpensTheStatusMenuAndTheTrackingSheet() {
+    val events = mutableListOf<ItemScreen.Event>()
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(*twoRows().toTypedArray(), status = Status.PAUSED).copy(eventSink = events::add),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("Paused").assertIsDisplayed()
+    compose.onNodeWithText("2 trackers").assertIsDisplayed()
+
+    // Tracking opens AC-64's sheet with the linked tracker's own numbers.
+    compose.onNodeWithTag("item.tracking").performClick()
+    compose.onNodeWithText("Bangumi").assertIsDisplayed()
+    compose.onNodeWithTag("tracking.bar", useUnmergedTree = true).assertExists()
+    compose.onNodeWithText("5 / 12").assertIsDisplayed()
+  }
+
+  /** The action buttons share one height and one top edge — Mihon's `MangaActionRow` grid. */
+  @Test
+  fun theActionButtonsShareOneHeightAndTopEdge() {
+    compose.setContent { ItemUi().Content(state(*twoRows().toTypedArray()), Modifier) }
+
+    val status = compose.onNodeWithTag("item.status").fetchSemanticsNode().boundsInRoot
+    val tracking = compose.onNodeWithTag("item.tracking").fetchSemanticsNode().boundsInRoot
+    assertEquals(status.top, tracking.top, 0.5f)
+    assertTrue(
+      "status row ${status.height} and tracking row ${tracking.height} stand at one height",
+      kotlin.math.abs(status.height - tracking.height) < 0.5f,
+    )
+  }
+
+  /** The Bangumi button opens the subject page in the browser, from the link's own id. */
+  @Test
+  fun theBangumiButtonShowsWithALink() {
+    compose.setContent { ItemUi().Content(state(bangumiId = "496617"), Modifier) }
+
+    compose.onNodeWithText("Bangumi").assertIsDisplayed()
+  }
+
+  /** No Bangumi link, no button: the label only ever comes from the sheet, and none is open. */
+  @Test
+  fun theBangumiButtonHidesWithoutALink() {
+    compose.setContent { ItemUi().Content(state(), Modifier) }
+
+    assertTrue(compose.onAllNodesWithText("Bangumi").fetchSemanticsNodes().isEmpty())
+  }
+
+  /**
+   * The owner's round-2 phone review (2026-12-20): the compact control's + sits after the centered
+   * progress label and sends AC-10's one event below the total — the control manga and books keep.
+   */
+  @Test
+  fun thePlusControlSendsIncrementBelowTheTotal() {
+    val events = mutableListOf<ItemScreen.Event>()
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(kind = Kind.MANGA, progress = 27, total = 28).copy(eventSink = events::add),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithTag("item.increment").assertIsEnabled().performClick()
+
+    assertEquals(listOf<ItemScreen.Event>(ItemScreen.Event.Increment), events)
+  }
+
+  /** At a known total the + disables: the count has nowhere to go. */
+  @Test
+  fun thePlusControlDisablesAtTheKnownTotal() {
+    compose.setContent {
+      ItemUi().Content(state(kind = Kind.MANGA, progress = 28, total = 28), Modifier)
+    }
+
+    compose.onNodeWithTag("item.increment").assertIsNotEnabled()
+  }
+
+  /**
+   * Mihon's chapter list, as the anime's episode list: one "N episodes" header, one row per
+   * episode, the watched ones checked and dimmed, and a tap sending the tapped episode's number.
+   */
+  @Test
+  fun theEpisodeListCarriesTheHeaderTheRowsAndTheTap() {
+    val events = mutableListOf<ItemScreen.Event>()
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(kind = Kind.ANIME, progress = 1, total = 3).copy(eventSink = events::add),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("3 episodes").assertIsDisplayed()
+    compose.onNodeWithText("Episode 1").assertIsDisplayed()
+    compose.onNodeWithText("Episode 2").assertIsDisplayed()
+    compose.onNodeWithText("Episode 3").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Episode 1 watched").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Episode 2 watched").assertDoesNotExist()
+
+    compose.onNodeWithText("Episode 3").performClick()
+
+    assertEquals(listOf<ItemScreen.Event>(ItemScreen.Event.SetProgress(3)), events)
+  }
+
+  /** Manga keeps the compact progress control instead of a list. */
+  @Test
+  fun mangaKeepsTheCompactControlInsteadOfAList() {
+    compose.setContent {
+      ItemUi().Content(state(kind = Kind.MANGA, progress = 4, total = 28), Modifier)
+    }
+
+    compose.onNodeWithText("28 episodes").assertDoesNotExist()
+    compose.onNodeWithText("Chapter 4 / 28").assertIsDisplayed()
+    compose.onNodeWithTag("item.increment").assertIsDisplayed()
   }
 
   /**
@@ -132,6 +294,16 @@ class ItemUiTest {
     compose.onNodeWithText("Retry").assertIsDisplayed()
   }
 
+  /** AC-32, no loading flashes: a read still running draws no section at all — no placeholders. */
+  @Test
+  fun aRelatedReadStillRunningDrawsNoSection() {
+    compose.setContent {
+      ItemUi().Content(state(related = ItemScreen.Related(loading = true)), Modifier)
+    }
+
+    compose.onNodeWithText("Related").assertDoesNotExist()
+  }
+
   /** AC-32: no related works is no section at all — not an empty heading. */
   @Test
   fun anItemWithNoRelatedWorksDrawsNoSection() {
@@ -143,55 +315,17 @@ class ItemUiTest {
   /**
    * The owner's phone review (2026-12-20, round 3): before the library's first emission the page
    * draws an empty header frame — no "(untitled)" headline, no first-letter poster, no *gone*
-   * ghost.
+   * ghost. The one title text on screen is Mihon's toolbar's, composed faded until the header
+   * scrolls away, so the frame's claim is that no *second* title exists.
    */
   @Test
   fun aPreLoadFrameDrawsNoTitleNoPosterAndNoGoneGhost() {
     compose.setContent { ItemUi().Content(state().copy(loaded = false), Modifier) }
 
-    compose.onNodeWithText("Sousou no Frieren").assertDoesNotExist()
+    assertEquals(1, compose.onAllNodesWithText("Sousou no Frieren").fetchSemanticsNodes().size)
     compose.onNodeWithText("(untitled)").assertDoesNotExist()
     compose.onNodeWithTag("item.poster").assertDoesNotExist()
     compose.onNodeWithText("This item is no longer in the library.").assertDoesNotExist()
-  }
-
-  /**
-   * AC-63's hero: the app's title, the sharp `0.65` poster, the multi-language names under it, the
-   * `Tracking` summary button, and the remove control in the overflow.
-   */
-  @Test
-  fun theHeroDrawsTheTitlesThePosterAndTheTrackingButton() {
-    compose.setContent {
-      ItemUi()
-        .Content(
-          state(
-            otherTitles = listOf("葬送のフリーレン", "Frieren: Beyond Journey's End"),
-            trackingSummary = "2 trackers · Synced",
-          ),
-          Modifier,
-        )
-    }
-
-    compose.onNodeWithText("Sousou no Frieren").assertIsDisplayed()
-    compose.onNodeWithText("葬送のフリーレン").assertIsDisplayed()
-    compose.onNodeWithText("Frieren: Beyond Journey's End").assertIsDisplayed()
-    compose.onNodeWithTag("item.poster").assertIsDisplayed()
-    compose.onNodeWithTag("item.tracking").assertIsDisplayed()
-    compose.onNodeWithText("Tracking · 2 trackers · Synced").assertIsDisplayed()
-    compose.onNodeWithTag("item.overflow").assertIsDisplayed()
-  }
-
-  /** AC-64: the `Tracking` button opens the sheet with its rows and 2-cell bars. */
-  @Test
-  fun theTrackingButtonOpensTheSheet() {
-    compose.setContent { ItemUi().Content(state(), Modifier) }
-
-    compose.onNodeWithTag("item.tracking").performClick()
-
-    compose.onNodeWithText("Bangumi").assertIsDisplayed()
-    compose.onNodeWithTag("tracking.bar", useUnmergedTree = true).assertExists()
-    // The bar's second cell: the link's own progress over the total it reported.
-    compose.onNodeWithText("5 / 12").assertIsDisplayed()
   }
 
   /** AC-63: the item's own activity rows draw their summary and their source badge. */
@@ -227,72 +361,18 @@ class ItemUiTest {
     compose.onNodeWithText("Pulled").assertIsDisplayed()
   }
 
-  /**
-   * The owner's round-2 phone review (2026-12-20): the + control sits after the centered progress
-   * label and sends AC-10's one event below a known total. `ItemScreen` carries no decrement event,
-   * so there is no − control to drive.
-   */
-  @Test
-  fun thePlusControlSendsIncrementBelowTheTotal() {
-    val events = mutableListOf<ItemScreen.Event>()
-    compose.setContent {
-      ItemUi()
-        .Content(
-          state(progress = 27, total = 28).copy(eventSink = events::add),
-          Modifier,
-        )
-    }
-
-    compose.onNodeWithTag("item.increment").assertIsEnabled().performClick()
-
-    assertEquals(listOf<ItemScreen.Event>(ItemScreen.Event.Increment), events)
-  }
-
-  /** At a known total the + disables: the count has nowhere to go. */
-  @Test
-  fun thePlusControlDisablesAtTheKnownTotal() {
-    compose.setContent {
-      ItemUi().Content(state(progress = 28, total = 28), Modifier)
-    }
-
-    compose.onNodeWithTag("item.increment").assertIsNotEnabled()
-  }
-
-  /**
-   * The owner's round-2 phone review (2026-12-20): the status control is one full-width `Status:
-   * <label>` row on the same grid as the Tracking row below it — one height, one start edge — while
-   * the header's chip stays the status display.
-   */
-  @Test
-  fun theStatusRowAndTheTrackingRowShareOneHeightAndStartEdge() {
-    compose.setContent {
-      ItemUi()
-        .Content(
-          state(status = Status.COMPLETED, trackingSummary = "2 trackers · Synced"),
-          Modifier,
-        )
-    }
-
-    compose.onNodeWithText("Status: Completed").assertIsDisplayed()
-    compose.onNodeWithText("Tracking · 2 trackers · Synced").assertIsDisplayed()
-
-    val status = compose.onNodeWithTag("item.status").fetchSemanticsNode().boundsInRoot
-    val tracking = compose.onNodeWithTag("item.tracking").fetchSemanticsNode().boundsInRoot
-    assertEquals(status.left, tracking.left, 0.5f)
-    assertTrue(
-      "status row ${status.height} and tracking row ${tracking.height} stand at one height",
-      kotlin.math.abs(status.height - tracking.height) < 0.5f,
-    )
-  }
-
   private fun state(
     vararg trackers: ItemScreen.TrackerRow,
+    kind: Kind = Kind.ANIME,
     status: Status = Status.CURRENT,
     progress: Int = 4,
-    total: Int = 28,
+    // No total by default, so the page stays short enough for the Robolectric window to show the
+    // sections a test asserts on; the episode and progress tests pass their own totals.
+    total: Int? = null,
     related: ItemScreen.Related = ItemScreen.Related(),
     otherTitles: List<String> = emptyList(),
-    trackingSummary: String = "Local only",
+    subject: ItemScreen.Subject? = null,
+    bangumiId: String? = null,
     tracking: TrackingSheet.State =
       TrackingSheet.State(
         itemId = "item-1",
@@ -322,16 +402,49 @@ class ItemUiTest {
       title = "Sousou no Frieren",
       coverUrl = null,
       otherTitles = otherTitles,
-      kind = Kind.ANIME,
+      kind = kind,
       status = status,
       progress = progress,
       total = total,
       trackers = trackers.toList(),
-      trackingSummary = trackingSummary,
+      trackingSummary = "Local only",
       tracking = tracking,
       activity = activity,
+      subject = subject,
+      bangumiId = bangumiId,
       related = related,
       correcting = null,
       eventSink = {},
     )
+
+  /** Two linked trackers, as the Tracking button's count reads them. */
+  private fun twoRows(): List<ItemScreen.TrackerRow> =
+    listOf(
+      ItemScreen.TrackerRow(
+        tracker = TrackerId.BANGUMI,
+        title = "Sousou no Frieren",
+        status = Status.CURRENT,
+        progress = 4,
+        state = LinkSync.Synced,
+      ),
+      ItemScreen.TrackerRow(
+        tracker = TrackerId.ANILIST,
+        title = "Frieren: Beyond Journey's End",
+        status = Status.PAUSED,
+        progress = 7,
+        state = LinkSync.Pending,
+      ),
+    )
+
+  private companion object {
+    /** docs/spec.md's subject display data, as the page draws it. */
+    val SUBJECT =
+      ItemScreen.Subject(
+        summary = "The wiki's summary.",
+        tags = listOf("日常", "TV", "漫画改"),
+        date = "2025-01-11",
+        platform = "TV",
+        score = 5.8,
+      )
+  }
 }
