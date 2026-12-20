@@ -141,6 +141,21 @@ class ItemUiTest {
   }
 
   /**
+   * The owner's phone review (2026-12-20, round 3): before the library's first emission the page
+   * draws an empty header frame — no "(untitled)" headline, no first-letter poster, no *gone*
+   * ghost.
+   */
+  @Test
+  fun aPreLoadFrameDrawsNoTitleNoPosterAndNoGoneGhost() {
+    compose.setContent { ItemUi().Content(state().copy(loaded = false), Modifier) }
+
+    compose.onNodeWithText("Sousou no Frieren").assertDoesNotExist()
+    compose.onNodeWithText("(untitled)").assertDoesNotExist()
+    compose.onNodeWithTag("item.poster").assertDoesNotExist()
+    compose.onNodeWithText("This item is no longer in the library.").assertDoesNotExist()
+  }
+
+  /**
    * AC-63's hero: the app's title, the sharp `0.65` poster, the multi-language names under it, the
    * `Tracking` summary button, and the remove control in the overflow.
    */

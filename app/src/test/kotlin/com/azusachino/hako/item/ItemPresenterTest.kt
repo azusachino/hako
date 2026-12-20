@@ -326,6 +326,28 @@ class ItemPresenterTest {
   }
 
   /**
+   * The owner's phone review (2026-12-20, round 3): the page's first frame is the library's
+   * pre-load one — the item is unknown, not "(untitled)" and not gone — and the first real load
+   * settles it, the way Collection's `loaded` gate fixed the shelf's ghost.
+   */
+  @Test
+  fun thePreLoadFrameIsUnknownAndTheFirstLoadSettlesIt() = runTest {
+    val repository = repository()
+    add(repository, links = twoLinks())
+
+    presenter(repository).test {
+      val first = awaitItem()
+
+      assertTrue(
+        "a pre-load frame must not read as settled, gone or titled",
+        !first.loaded || (!first.gone && first.title == TITLE),
+      )
+      awaitState { it.loaded && !it.gone && it.title == TITLE }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-31: the header and the tracker rows come from the item's links — one cover, the app's title
    * with the trackers' other names beside it, and one row per tracker carrying that tracker's own
    * title, status and progress.

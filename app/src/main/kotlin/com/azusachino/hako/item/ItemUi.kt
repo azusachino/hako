@@ -127,9 +127,12 @@ class ItemUi : Ui<ItemScreen.State> {
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         item(key = "header") { Header(state) }
-        if (state.gone) {
+        if (state.loaded && state.gone) {
           item(key = "gone") { Gone() }
-        } else {
+        } else if (state.loaded) {
+          // The item is unknown until the library's first emission: nothing draws but the empty
+          // header frame — not the "(untitled)" headline, not the *gone* ghost (the owner's phone
+          // review of 2026-12-20, round 3).
           item(key = "actions") { ActionRow(state) }
           item(key = "status") { StatusRow(current = state.status, sink = state.eventSink) }
           item(key = "tracking") { TrackingButton(state, onOpen = { trackingOpen = true }) }
@@ -309,35 +312,40 @@ private fun Header(state: ItemScreen.State) {
           ),
       )
     }
-    Row(
-      modifier =
-        Modifier.align(Alignment.BottomStart)
-          .fillMaxWidth()
-          .windowInsetsPadding(WindowInsets.statusBars)
-          .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp),
-      horizontalArrangement = Arrangement.spacedBy(16.dp),
-      verticalAlignment = Alignment.Bottom,
-    ) {
-      Cover(coverUrl = state.coverUrl, title = state.title)
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-        Text(
-          text = state.title,
-          style = MaterialTheme.typography.headlineSmall,
-          maxLines = 3,
-          overflow = TextOverflow.Ellipsis,
-        )
-        state.otherTitles.forEach { other ->
+    // Before the library's first emission the item is unknown: the frame draws its backdrop alone
+    // — no title, no poster, no names, never the "(untitled)" placeholder (the owner's phone
+    // review of 2026-12-20, round 3; Collection's `loaded` gate for the same pre-load ghost).
+    if (state.loaded) {
+      Row(
+        modifier =
+          Modifier.align(Alignment.BottomStart)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Bottom,
+      ) {
+        Cover(coverUrl = state.coverUrl, title = state.title)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
           Text(
-            text = other,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            text = state.title,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
           )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Chip(state.kind.label(), MaterialTheme.colorScheme.secondaryContainer)
-          Chip(state.status.label(), MaterialTheme.colorScheme.tertiaryContainer)
+          state.otherTitles.forEach { other ->
+            Text(
+              text = other,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip(state.kind.label(), MaterialTheme.colorScheme.secondaryContainer)
+            Chip(state.status.label(), MaterialTheme.colorScheme.tertiaryContainer)
+          }
         }
       }
     }
