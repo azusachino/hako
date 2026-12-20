@@ -495,7 +495,13 @@ in a session cache; a failed read or no Bangumi link hides the description
 whole. The toolbar fades its title in once the header scrolled away (Mihon's
 `MangaToolbar`). No loading flashes: a section renders nothing until its first
 data, never placeholder text, and Settings → Trackers renders nothing before
-its first load for the same reason.
+its first load for the same reason. The same page also draws a work the
+collection does not track yet (owner request, same day: "why not display a
+detail page for the work? then add to tracking features"): a tap in Explore
+or Global Search opens `WorkScreen` carrying the row's pick whole, whose one
+primary *Add to tracking* opens the pre-filled add sheet the tap used to open
+directly; a work the collection links opens its item's page, and status and
+the episode ticks do not apply until it is added.
 
 ## 7. Collection
 

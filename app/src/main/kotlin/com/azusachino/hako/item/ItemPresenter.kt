@@ -23,7 +23,6 @@ import com.azusachino.hako.core.sync.SyncEngine
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
-import com.azusachino.hako.trackers.SubjectDetail
 import com.azusachino.hako.tracking.TrackingSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
@@ -209,19 +208,6 @@ class ItemPresenter(
  * page never shows one item's relations under another item's header.
  */
 private data class RelatedRead(val itemId: String, val state: ItemScreen.Related)
-
-/**
- * docs/spec.md's subject display data, as the page draws it: the client's answer trimmed to what
- * the screen shows — the tags cut to the chips the section draws, a blank field reading as absent.
- */
-private fun SubjectDetail.drawn(): ItemScreen.Subject =
-  ItemScreen.Subject(
-    summary = summary,
-    tags = tags,
-    date = date?.takeIf { it.isNotBlank() },
-    platform = platform?.takeIf { it.isNotBlank() },
-    score = score,
-  )
 
 /**
  * AC-32: whether the library already links this related work; the item that links it, if any. A

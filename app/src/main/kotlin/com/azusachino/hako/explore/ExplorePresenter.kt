@@ -9,17 +9,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
-import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
-import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
+import com.azusachino.hako.search.openTarget
+import com.azusachino.hako.search.ownedBy
 import com.azusachino.hako.search.row
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
@@ -383,46 +382,16 @@ class ExplorePresenter(
         is ExploreScreen.Event.Open -> {
           // A calendar card and a grid card share the event: the week's rows are searched first,
           // then the grid's — a subject that airs today and trends is the same (tracker, id), and
-          // either row opens the same flow.
+          // either row opens the same flow. The item when the collection links it; the work's own
+          // detail page otherwise, whose *Add to tracking* opens the pre-filled sheet (owner
+          // request 2026-12-20).
           val row =
             calendarDays.values.flatten().firstOrNull { row ->
               row.tracker == event.tracker && row.remoteId == event.remoteId
             }
               ?: cards.firstOrNull { it.tracker == event.tracker && it.remoteId == event.remoteId }
               ?: return
-          val itemId = tracked.ownedBy()[row.tracker to row.remoteId]
-          if (itemId != null) {
-            navigator.goTo(ItemScreen(itemId))
-          } else {
-            // The pick's names per language ride along when the tracker sent any, exactly as a
-            // search result's tap does (AC-58).
-            val names = row.titles.takeIf { it != Titles() }
-            navigator.goTo(
-              AddScreen(
-                prefill =
-                  AddScreen.Prefill(
-                    tracker = row.tracker,
-                    remoteId = row.remoteId,
-                    kind = row.kind,
-                    title = row.pickTitle,
-                    // The original-language name itself, the one queryFor prefers for a Bangumi
-                    // pick — not the row's secondary line, which now names the owner's language.
-                    original = row.titles.original?.takeIf { it.isNotBlank() } ?: row.originalTitle,
-                    coverUrl = row.coverUrl,
-                    total = row.total,
-                    names =
-                      names?.let {
-                        AddScreen.Prefill.Names(
-                          original = it.original,
-                          localized = it.localized,
-                          romaji = it.romaji,
-                          english = it.english,
-                        )
-                      },
-                  ),
-              ),
-            )
-          }
+          navigator.goTo(row.openTarget(tracked.ownedBy()))
         }
       }
     }
@@ -496,13 +465,6 @@ private const val CALENDAR_FAILED = "Couldn't load the calendar"
 private const val TRENDING_TITLE = "Trending on Bangumi"
 
 private const val ANILIST_TITLE = "Trending on AniList"
-
-/** AC-59's `In Collection` index, the one a search result's tap reads too: link -> item id. */
-private fun List<Item>.ownedBy(): Map<Pair<TrackerId, String>, String> = buildMap {
-  for (item in this@ownedBy) {
-    for (link in item.links) put(link.tracker to link.remoteId, item.id)
-  }
-}
 
 /** The row that knows it is already tracked, exactly as a search row is badged (AC-59). */
 private fun SearchScreen.Row.badgedBy(tracked: List<Item>): SearchScreen.Row =
