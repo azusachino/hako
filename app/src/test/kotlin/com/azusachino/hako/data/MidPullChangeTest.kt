@@ -29,7 +29,9 @@ import org.robolectric.RuntimeEnvironment
  * and [HakoDao.save] rewrote every table from it, so anything committed while the reads ran was
  * overwritten: a lost update. These tests hold one collection read suspended, change the library
  * behind it, and require every change to survive the pull — the add with its link and owed write,
- * and an edit's progress against the hydration that merges the same item.
+ * and an edit's progress against the hydration that merges the same item. The second test holds the
+ * pull's own final drain to the same rule: a write queued between rule14's save and the drain's
+ * save — the last gap the pull owns — must survive the drain's merge too.
  */
 @RunWith(RobolectricTestRunner::class)
 class MidPullChangeTest {
@@ -154,5 +156,79 @@ class MidPullChangeTest {
     assertEquals("the progress logged during the pull survives its merge", 6, silent.progress)
     // The pull's own work landed on the same item: b1 linked, born confirmed from its entry.
     assertEquals("b1", silent.link(TrackerId.BANGUMI)!!.confirmed!!.remoteId)
+  }
+
+  /**
+   * The pull's last transaction merges the final drain's outcome onto the state it reads at commit
+   * time, keeping a link's owed write only where the database's own still matches the one the drain
+   * started from. Nothing was owed when rule14 committed — the hydration merged exactly its
+   * confirmed entry — so this test queues a `+1` in the gap between rule14's save and the drain's
+   * save: the log task is dispatched behind the pull's continuation and its transaction commits
+   * while the pull is between its two transactions, before the drain's transaction reads the state.
+   * The drain's merge must keep that queued write — the started-from comparison treats an unchanged
+   * null as "take the drain's answer" and a changed one as "the database's own stands" — otherwise
+   * the tracker is never sent the log (rule 2) and its queued drain finds nothing owed.
+   */
+  @Test
+  fun aWriteQueuedBetweenTheRule14SaveAndTheFinalDrainSaveSurvivesThePull() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      GatedTracker(
+        FakeTracker(
+          TrackerId.BANGUMI,
+          collectionEntries =
+            listOf(
+              RemoteEntry(
+                "b1",
+                Status.CURRENT,
+                progress = 5,
+                updatedAt = NOW.plusSeconds(60),
+                title = "Silent Target",
+                total = 12,
+              ),
+            ),
+        ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    // The item the collection read will auto-link: hydration merges max(2, remote 5) = 5, born
+    // confirmed at 5 — rule 9 owes nothing, so nothing is owed when rule14's save commits.
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "silent",
+              title = "Silent Target",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW,
+              titles = Titles(original = "Silent Target"),
+            ),
+          ),
+        )
+    }
+
+    val pull = launch { repository.pull(NOW.plusSeconds(120)) }
+    bangumi.entered.await()
+    // Let rule14's reads answer and its transaction commit; the pull now sits between its two
+    // transactions. The log task queued after the pull's continuation reaches the free write
+    // transaction first, so the +1 commits inside the gap, before the drain's transaction reads.
+    bangumi.release.complete(Unit)
+    launch { repository.log("silent", progress = 6) }
+    pull.join()
+
+    val silent = repository.state().item("silent")!!
+    assertEquals("the progress logged between the pull's saves survives it", 6, silent.progress)
+    val owed = silent.link(TrackerId.BANGUMI)!!.owed
+    assertNotNull(
+      "the write queued between the pull's rule14 save and its drain save survives",
+      owed,
+    )
+    assertEquals("the surviving write is the log's own target", 6, owed!!.progress)
+    assertEquals(Status.CURRENT, owed.status)
   }
 }

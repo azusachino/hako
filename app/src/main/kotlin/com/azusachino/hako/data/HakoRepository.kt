@@ -735,8 +735,11 @@ private fun SyncState.keepingDisplayDataOf(stored: SyncState): SyncState =
  * unlinked meanwhile keeps what the database holds, and an item the owner added is not in the
  * drained state at all; only the links both states hold take the drain's answer. A log action that
  * replaced a link's owed write in between keeps the newer one — the drain's answer was aimed at the
- * write it was given, not the one that replaced it — while the tracker entry it read, and a tracker
- * it found signed out on the way, still move across.
+ * write it was given, not the one that replaced it — and the comparison is on the owed write
+ * itself, not on there having been one: a write queued in the gap behind a null started-from write
+ * (the rule14 save committed nothing owed) keeps the queued write too, where a null that stood
+ * still takes the drain's answer (MidPullChangeTest). The tracker entry it read, and a tracker it
+ * found signed out on the way, still move across.
  */
 private fun SyncState.applyingDrain(drained: SyncState, from: SyncState): SyncState =
   copy(
@@ -750,8 +753,7 @@ private fun SyncState.applyingDrain(drained: SyncState, from: SyncState): SyncSt
               // A link the gap replaced (a relink to another entry) keeps what is stored.
               if (drainedLink.remoteId != link.remoteId) return@map link
               val startedFrom = from.item(item.id)?.link(link.tracker)?.owed
-              val owed =
-                if (startedFrom != null && link.owed != startedFrom) link.owed else drainedLink.owed
+              val owed = if (link.owed != startedFrom) link.owed else drainedLink.owed
               link.copy(
                 confirmed = drainedLink.confirmed,
                 owed = owed,
