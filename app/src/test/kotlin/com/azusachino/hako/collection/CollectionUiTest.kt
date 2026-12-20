@@ -186,6 +186,26 @@ class CollectionUiTest {
     }
   }
 
+  /**
+   * The owner's return-to-Collection ghost (review of 2026-12-20): a shelf whose library has not
+   * delivered its first load yet draws nothing — not "Nothing on the shelf yet" over a load in
+   * flight, and not the per-tab empty line either.
+   */
+  @Test
+  fun theShelfDrawsNoEmptyStateBeforeItsFirstLoad() {
+    val preLoad =
+      state()
+        .copy(
+          entries = emptyList(),
+          counts = CollectionTab.entries.associateWith { 0 },
+          loaded = false,
+        )
+    show(preLoad)
+
+    compose.onNodeWithText("Nothing on the shelf yet").assertDoesNotExist()
+    compose.onNodeWithText("Nothing in All").assertDoesNotExist()
+  }
+
   /** Every node that draws text — the titles, the metadata lines, the chips and pills. */
   private fun hasTextContent(): SemanticsMatcher =
     SemanticsMatcher("has text content") { node ->
