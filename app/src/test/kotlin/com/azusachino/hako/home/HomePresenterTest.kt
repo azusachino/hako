@@ -435,8 +435,9 @@ class HomePresenterTest {
   }
 
   /**
-   * AC-69: the banner's count is the open inbox's. One pulled entry no rule 14 guard could place
-   * puts the banner on the desk; with none pulled, the count reads zero.
+   * AC-69: the banner's count is the open inbox's. One pulled entry no rule 14 guard can place —
+   * two shelf items already carry its name, so guard 5 finds no unique target and the owner's
+   * auto-import leaves it to triage — puts the banner on the desk; with none pulled, zero.
    */
   @Test
   fun theBannerAppearsAtAnOpenCountOfOne() = runTest {
@@ -451,6 +452,33 @@ class HomePresenterTest {
           ),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
+    // Two items the entry matches — the ambiguity that still asks for review.
+    database
+      .hakoDao()
+      .insertItems(
+        listOf(
+          ItemEntity(
+            id = "twin-1",
+            title = "Stray Entry",
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW,
+            titles = Titles(original = "Stray Entry"),
+          ),
+          ItemEntity(
+            id = "twin-2",
+            title = "Stray Entry",
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW,
+            titles = Titles(original = "Stray Entry"),
+          ),
+        ),
+      )
     // The pull reads the tracker's collection and rule 14 inboxes the entry no guard could place.
     repository.pull()
 

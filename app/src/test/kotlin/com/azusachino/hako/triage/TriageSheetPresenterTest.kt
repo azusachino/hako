@@ -10,6 +10,7 @@ import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.InboxEntity
 import com.azusachino.hako.data.ItemEntity
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
@@ -56,9 +57,11 @@ class TriageSheetPresenterTest {
   }
 
   /**
-   * One pulled anime entry no guard could place — the owner's items carry different names, so rule
-   * 14's exact-title guard fails and the pull inboxes it — beside one same-kind item with a free
-   * slot for the plugin, which is the entry's `Link to…` target.
+   * One anime entry no guard could place — rule 14 found no unique target for it, and the owner's
+   * auto-import reviews only the ambiguous — in the open row the pull leaves, carrying what the
+   * pull stored: the tracker's own localized title, the cover and the names beside it. Beside it
+   * sits one same-kind item with a free slot for the plugin, the entry's `Link to…` target. The
+   * tracker still holds the entry, so a later pull meets it again behind the ignored mark.
    */
   private suspend fun pulledRepository(): HakoRepository {
     database
@@ -76,10 +79,29 @@ class TriageSheetPresenterTest {
           ),
         ),
       )
+    database
+      .hakoDao()
+      .insertInbox(
+        listOf(
+          InboxEntity(
+            tracker = TrackerId.ANILIST,
+            remoteId = "2002",
+            // The pull's own title is the localized one — what Bangumi's mapping sends — and the
+            // names
+            // beside it carry the native one, so the sheet's row proves the native name leads.
+            title = "迷えた作品",
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 3,
+            updatedAt = NOW,
+            ignored = false,
+            coverUrl = "https://example.test/2002.jpg",
+            titles = Titles(original = "Stray Entry", localized = "迷えた作品", english = "The Stray"),
+          ),
+        ),
+      )
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.ANILIST, "anilist-token")
-    // The pull's own title is the localized one — what Bangumi's mapping sends — and the names
-    // beside it carry the native one, so the sheet's row proves the native name leads.
     val aniList =
       FakeTracker(
         TrackerId.ANILIST,
@@ -96,9 +118,7 @@ class TriageSheetPresenterTest {
             ),
           ),
       )
-    val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
-    repository.pull()
-    return repository
+    return newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
   }
 
   /** AC-69: the sheet reads the open entries with their covers, names, state and link targets. */

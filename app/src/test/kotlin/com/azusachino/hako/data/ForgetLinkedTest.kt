@@ -3,7 +3,6 @@ package com.azusachino.hako.data
 import android.content.Context
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
-import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import kotlinx.coroutines.flow.first
@@ -20,8 +19,9 @@ import org.robolectric.RuntimeEnvironment
  * AC-22 carried from the slice-10 verification: a triage row exists only while its entry matches no
  * link, so the row leaves the inbox when its entry is linked by *any* path, not only by the triage
  * sheet's own answers — a link made through [HakoRepository.addLink] (re-search) or
- * [HakoRepository.addItem] (add-and-link) clears the entry's row the same way a pull's hydration
- * does (`forgetLinked`).
+ * [HakoRepository.addItem] (add-and-link) clears the entry's row the same way a pull's hydration or
+ * founded item does (`forgetLinked`). The rows are seeded the door a pull's ambiguity leaves them
+ * in — with the owner's auto-import, the merely-unmatched never become rows at all.
  */
 @RunWith(RobolectricTestRunner::class)
 class ForgetLinkedTest {
@@ -41,37 +41,43 @@ class ForgetLinkedTest {
     database.close()
   }
 
-  /** One AniList collection whose two entries match nothing yet, so a pull triages both. */
-  private fun repository(): HakoRepository {
-    val tokens = newTokenStore(context)
-    tokens.save(TrackerId.ANILIST, "anilist-token")
-    val aniList =
-      FakeTracker(
-        TrackerId.ANILIST,
-        collectionEntries =
-          listOf(
-            RemoteEntry(
-              "2002",
-              Status.PLANNING,
-              progress = 0,
-              updatedAt = NOW,
-              title = "Sousou no Frieren",
-            ),
-            RemoteEntry(
-              "2003",
-              Status.CURRENT,
-              progress = 4,
-              updatedAt = NOW,
-              title = "Cowboy Bebop",
-            ),
+  /** A repository with no tracker wired: the rows the adds place below were seeded, not pulled. */
+  private fun repository(): HakoRepository = newRepository(database, scheduler)
+
+  /** The two open rows a pull's ambiguity left, for the entries the adds below will place. */
+  private suspend fun seedOpenRows() {
+    database
+      .hakoDao()
+      .insertInbox(
+        listOf(
+          InboxEntity(
+            tracker = TrackerId.ANILIST,
+            remoteId = "2002",
+            title = "Sousou no Frieren",
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            updatedAt = NOW,
+            ignored = false,
           ),
+          InboxEntity(
+            tracker = TrackerId.ANILIST,
+            remoteId = "2003",
+            title = "Cowboy Bebop",
+            kind = Kind.ANIME,
+            status = Status.CURRENT,
+            progress = 4,
+            updatedAt = NOW,
+            ignored = false,
+          ),
+        ),
       )
-    return newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
   }
 
   /** One item already linked on Bangumi, which is what leaves both AniList entries unmatched. */
   private suspend fun repositoryWithOneLink(): HakoRepository {
     val repository = repository()
+    seedOpenRows()
     repository.addItem(
       itemId = "item-linked",
       title = "A Linked Title",
@@ -89,7 +95,6 @@ class ForgetLinkedTest {
   @Test
   fun linkingTheEntryByReSearchAlsoClearsTheRow() = runTest {
     val repository = repositoryWithOneLink()
-    repository.pull()
     assertEquals(listOf("2002", "2003"), repository.inbox().first().map { it.remoteId })
 
     repository.addLink("item-linked", Link(TrackerId.ANILIST, "2002"))
@@ -101,8 +106,7 @@ class ForgetLinkedTest {
   @Test
   fun addingAnItemThatLinksTheEntryAlsoClearsTheRow() = runTest {
     val repository = repository()
-    // No item yet, so the pull triages both entries before the add links one of them.
-    repository.pull()
+    seedOpenRows()
     assertEquals(listOf("2002", "2003"), repository.inbox().first().map { it.remoteId })
 
     repository.addItem(

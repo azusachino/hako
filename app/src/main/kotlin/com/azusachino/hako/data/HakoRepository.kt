@@ -1,6 +1,7 @@
 package com.azusachino.hako.data
 
 import androidx.room3.withWriteTransaction
+import com.azusachino.hako.add.label
 import com.azusachino.hako.core.activity.Action
 import com.azusachino.hako.core.activity.ActivityEvent
 import com.azusachino.hako.core.activity.ActivityLog
@@ -29,6 +30,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
+ * Rule 14's collection order (AC-68, the owner's decision of 2026-12-20): Bangumi first, then
+ * AniList, then Hardcover, so a work one tracker's entry creates is on the shelf — a candidate —
+ * before the other trackers' entries for it are planned, and those link onto it (guards 1–6,
+ * matching every title language both ways) instead of creating a duplicate. Within one pull, an
+ * item created earlier is a candidate for the later trackers' entries.
+ */
+private val rule14CollectionOrder =
+  listOf(TrackerId.BANGUMI, TrackerId.ANILIST, TrackerId.HARDCOVER)
+
+/**
  * The one place the app reads and writes hako's state. Every step loads a [SyncState], runs one
  * [SyncEngine] or [SyncDriver] step and saves the result inside a single Room write transaction, so
  * a crash never leaves half an item, its links and their owed writes behind.
@@ -37,6 +48,13 @@ import kotlinx.coroutines.flow.map
  * <https://developer.android.com/jetpack/androidx/releases/room3> and
  * <https://developer.android.com/training/data-storage/room>.
  */
+/** One planned, unapplied Rule 14 decision, with the tracker and batch kind it came from. */
+private data class PlannedDecision(
+  val tracker: TrackerId,
+  val kind: Kind,
+  val decision: AutoMergeDecision,
+)
+
 class HakoRepository(
   private val database: HakoDatabase,
   private val driver: SyncDriver,
@@ -173,12 +191,18 @@ class HakoRepository(
    * Rule 14 (AC-68): the collections a pull reads run through `:core`'s [AutoMerge]. An entry
    * passing all six guards links onto its one matching item and merges through rules 6 to 8
    * ([SyncEngine.hydrate]) — silently, because rule 13 gives a Rule 14 hydration zero rows. An
-   * entry failing any guard persists in `inbox` with its cover and names (AC-69); an entry already
-   * there — pending or ignored — is left exactly as it is, so ignoring survives the next pull. Rule
-   * 14's input is the *unlinked* entries: one already a link somewhere is nobody's candidate,
-   * whatever the guards would say. The reads are best effort: a tracker that fails here costs its
-   * entries this pull, never the pull itself. AC-72: [tokens] is the enabled plugins' tokens only,
-   * so a disabled plugin's collection is never read here either.
+   * entry with no local match founds its own item — the entry's kind, status, progress, `total`,
+   * linked born confirmed so rule 9 owes the tracker it came from nothing — unless the create forms
+   * of guards 2 and 6 make it ambiguous; the collections are planned in [rule14CollectionOrder] so
+   * a work one tracker's entry creates is a candidate for the later trackers' entries, which link
+   * onto it instead of duplicating it. Only what remains ambiguous persists in `inbox` with its
+   * cover and names (AC-69); an entry already there — pending or ignored — is left exactly as it
+   * is, so ignoring survives the next pull, and a row left open by an earlier pull drains once its
+   * entry passes here, created or linked like a fresh one. Rule 14's input is the *unlinked*
+   * entries: one already a link somewhere is nobody's candidate, whatever the guards would say. The
+   * reads are best effort: a tracker that fails here costs its entries this pull, never the pull
+   * itself. AC-72: [tokens] is the enabled plugins' tokens only, so a disabled plugin's collection
+   * is never read here either.
    */
   private suspend fun rule14(
     tokens: Map<TrackerId, String>,
@@ -189,11 +213,13 @@ class HakoRepository(
     // transaction and plan against this snapshot. What they decide is only *decided* here: the
     // transaction below applies it to the state as it stands at commit time, so a title the owner
     // adds while the collections are being read is never overwritten by a stale snapshot
-    // (MidPullChangeTest).
+    // (MidPullChangeTest) — and a planned create re-checks its guards there, linking instead when
+    // an item added in between now matches, inboxing it when that add made it ambiguous.
     var planned = state
-    val decisions = mutableListOf<Pair<TrackerId, AutoMergeDecision.Link>>()
+    val decisions = mutableListOf<PlannedDecision>()
     val triage = mutableListOf<InboxEntity>()
-    for ((tracker, token) in tokens) {
+    for (tracker in rule14CollectionOrder) {
+      val token = tokens[tracker] ?: continue
       val client = trackers[tracker] ?: continue
       // Guard 3: the ids this tracker carries marked ignored, which plan() reads.
       val ignored = dao.ignoredInboxIds(tracker).mapTo(mutableSetOf()) { tracker to it }
@@ -212,7 +238,19 @@ class HakoRepository(
           when (decision) {
             is AutoMergeDecision.Link -> {
               planned = SyncEngine.hydrate(planned, tracker, decision, now)
-              decisions += tracker to decision
+              decisions += PlannedDecision(tracker, kind, decision)
+            }
+            is AutoMergeDecision.Create -> {
+              planned =
+                created(
+                  planned,
+                  tracker,
+                  kind,
+                  decision.entry,
+                  java.util.UUID.randomUUID().toString(),
+                  now,
+                )
+              decisions += PlannedDecision(tracker, kind, decision)
             }
             is AutoMergeDecision.Triage ->
               if (decision.entry.remoteId !in already)
@@ -227,23 +265,69 @@ class HakoRepository(
     database.withWriteTransaction {
       // The snapshot the reads planned against is stale by now: everything committed while they
       // ran is in the database and nowhere else. Re-read it, apply only the decisions' own work —
-      // a hydration whose target item went away or was linked meanwhile is skipped — and leave
-      // every row the owner added, edited or linked in between exactly as the database holds it.
+      // a hydration whose target item went away or was linked meanwhile is skipped, and a create
+      // whose entry was linked, or became matchable or ambiguous in between, re-resolves through
+      // its guards — leaving every row the owner added, edited or linked in between exactly as the
+      // database holds it.
       next = dao.readState()
       val linked = next.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
       val hydrated = mutableListOf<Link>()
-      for ((tracker, decision) in decisions) {
-        val target = next.item(decision.item.id)
-        if (target == null || target.link(tracker) != null) continue
-        next = SyncEngine.hydrate(next, tracker, decision, now)
-        hydrated += Link(tracker, decision.entry.remoteId)
+      val founded = mutableListOf<Triple<String, TrackerId, RemoteEntry>>()
+      val resolved = mutableListOf<InboxEntity>()
+      for (held in decisions) {
+        val tracker = held.tracker
+        when (val decision = held.decision) {
+          is AutoMergeDecision.Link -> {
+            val entry = decision.entry
+            // The planned target is usually an item the database already holds; it can also be one
+            // the planning itself founded — which lives only in `planned` until the create decision
+            // above was applied — so a missing target re-resolves against the commit state, where
+            // the founded item now stands (or the owner's own mid-pull add that took its place).
+            val target =
+              next.item(decision.item.id)
+                ?: AutoMerge.rematch(next.items, tracker, held.kind, entry).singleOrNull()
+            if (target == null) continue
+            if (target.link(tracker) != null) continue
+            next = SyncEngine.hydrate(next, tracker, AutoMergeDecision.Link(entry, target), now)
+            hydrated += Link(tracker, entry.remoteId)
+          }
+          is AutoMergeDecision.Create -> {
+            val entry = decision.entry
+            if ((tracker to entry.remoteId) in linked) continue
+            when (AutoMerge.rematch(next.items, tracker, held.kind, entry).size) {
+              1 -> {
+                // An item the owner added while the reads ran matches: link it, not a duplicate.
+                val target = AutoMerge.rematch(next.items, tracker, held.kind, entry).single()
+                next = SyncEngine.hydrate(next, tracker, AutoMergeDecision.Link(entry, target), now)
+                hydrated += Link(tracker, entry.remoteId)
+              }
+              0 -> {
+                val id = java.util.UUID.randomUUID().toString()
+                next = created(next, tracker, held.kind, entry, id, now)
+                founded += Triple(id, tracker, entry)
+              }
+              // The mid-pull add made it ambiguous: triage decides, as ever.
+              else -> resolved += inboxRow(tracker, held.kind, entry)
+            }
+          }
+          // Triage rows were collected during planning; nothing to apply.
+          is AutoMergeDecision.Triage -> {}
+        }
       }
       dao.save(next)
-      // An entry the owner linked while the reads ran matches a link now, so it is not unmatched
-      // and takes no triage row; forgetting a hydration's inbox row stays its own step.
-      dao.insertInbox(triage.filter { (it.tracker to it.remoteId) !in linked })
-      // A row left pending by an earlier pull goes once its entry passes the guards here.
-      dao.forgetLinked(hydrated)
+      // The founded items' display data is app data beside the engine's state, written after the
+      // save exactly as an add's is (AC-9, AC-58): the tracker's stored title, the cover and names.
+      for ((id, tracker, entry) in founded) {
+        dao.setTitle(
+          id,
+          entry.title?.takeIf { it.isNotBlank() } ?: ("${tracker.label()} #${entry.remoteId}"),
+        )
+        dao.setItemDisplayData(id, entry.coverUrl, entry.titles)
+      }
+      // An entry this pull placed — linked or founded — is no longer unmatched, so its open triage
+      // row goes; an entry the owner linked while the reads ran matches a link now and takes none.
+      dao.forgetLinked(hydrated + founded.map { Link(it.second, it.third.remoteId) })
+      dao.insertInbox((triage + resolved).filter { (it.tracker to it.remoteId) !in linked })
     }
     return next
   }
@@ -262,6 +346,42 @@ class HakoRepository(
       ignored = false,
       coverUrl = entry.coverUrl,
       titles = entry.titles,
+    )
+
+  /**
+   * Rule 14's create (AC-68): one local item founded by a pulled entry no local item matched — the
+   * entry's kind, status, progress and `total` — linked to the tracker it came from and born
+   * confirmed from the entry, so rule 9 owes the source tracker nothing: the fan-out rules 6 to 8
+   * run on it exactly as on any linked item, starting from what the tracker itself holds. The
+   * display data (the stored title, the cover, the names) is app data the caller writes beside the
+   * save, exactly as an add's is. Both planning and the commit-time transaction build it this way,
+   * so what a later tracker's entries match in planning is what the transaction applies.
+   */
+  private fun created(
+    state: SyncState,
+    tracker: TrackerId,
+    kind: Kind,
+    entry: RemoteEntry,
+    itemId: String,
+    now: Instant,
+  ): SyncState =
+    state.copy(
+      items =
+        state.items +
+          Item(
+            id = itemId,
+            kind = kind,
+            status = entry.status,
+            progress = entry.progress ?: 0,
+            total = entry.total,
+            statusChangedAt = now,
+            // Guard 4 reads the app-owned names and ISBN: the founded item carries the entry's, so
+            // a later tracker's entry for the same work — in this pull's later batches and in
+            // every pull after — matches it instead of founding a duplicate.
+            isbn = entry.isbn,
+            titles = entry.titles,
+            links = listOf(Link(tracker, entry.remoteId, confirmed = entry)),
+          ),
     )
 
   /** One pure engine step (rules 1, 2, 5, 6 to 9 and 11), saved with its result. */
