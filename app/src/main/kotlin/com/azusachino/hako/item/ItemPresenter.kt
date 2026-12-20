@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -57,7 +58,11 @@ class ItemPresenter(
 
   @Composable
   override fun present(): ItemScreen.State {
-    val library by repository.library().collectAsState(Library())
+    // The library's first emission gates the page: before it the item is unknown — not
+    // "(untitled)", not gone — so the header draws its empty frame instead of a placeholder title
+    // and cover (the owner's phone review of 2026-12-20, round 3). Room always emits the current
+    // table first, so the first non-null value here is that first real load.
+    val library by produceState<Library?>(null) { repository.library().collect { value = it } }
     // AC-63: the item's own rows, newest first — the DAO's query orders them.
     val activity by repository.itemActivity(screen.itemId).collectAsState(emptyList())
     var correction by remember { mutableStateOf<ItemScreen.Correction?>(null) }
@@ -66,11 +71,12 @@ class ItemPresenter(
     var relatedRead by remember { mutableStateOf<RelatedRead?>(null) }
     var relatedAttempt by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
-    val item = library.item(screen.itemId)
-    val title = library.title(screen.itemId)
+    val settled = library ?: Library()
+    val item = settled.item(screen.itemId)
+    val title = settled.title(screen.itemId)
     // AC-12's per-link states keep their own order; a row joins on its tracker, never on position.
     val syncs =
-      item?.let { library.trackers(it) }.orEmpty().associate { row -> row.tracker to row.state }
+      item?.let { settled.trackers(it) }.orEmpty().associate { row -> row.tracker to row.state }
 
     // AC-32: one read per screen, and once more each time Retry asks. The item's first emission is
     // what makes the links known, so the read waits for it instead of racing the library.
@@ -90,9 +96,10 @@ class ItemPresenter(
 
     return ItemScreen.State(
       gone = item == null,
+      loaded = library != null,
       title = title,
-      coverUrl = library.cover(screen.itemId),
-      otherTitles = library.titles(screen.itemId).otherThan(title),
+      coverUrl = settled.cover(screen.itemId),
+      otherTitles = settled.titles(screen.itemId).otherThan(title),
       kind = item?.kind ?: Kind.ANIME,
       status = item?.status ?: Status.PLANNING,
       progress = item?.progress ?: 0,
@@ -106,7 +113,7 @@ class ItemPresenter(
       // owner just added stops offering the add flow without the section being read again.
       related =
         section.copy(
-          cards = section.cards.map { card -> card.copy(inLibrary = card.linkedBy(library)) },
+          cards = section.cards.map { card -> card.copy(inLibrary = card.linkedBy(settled)) },
         ),
       correcting = correction,
       eventSink = { event ->
@@ -142,7 +149,7 @@ class ItemPresenter(
               .firstOrNull { card ->
                 card.tracker == event.tracker && card.remoteId == event.remoteId
               }
-              ?.let { card -> navigator.goTo(card.target(library)) }
+              ?.let { card -> navigator.goTo(card.target(settled)) }
           ItemScreen.Event.RetryRelated -> relatedAttempt++
           ItemScreen.Event.Back -> navigator.pop()
         }

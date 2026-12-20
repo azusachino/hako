@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,7 +56,11 @@ class CollectionPresenter(
 
   @Composable
   override fun present(): CollectionScreen.State {
-    val library by repository.library().collectAsState(Library())
+    // The library's first emission gates the empty state: before it the shelf is unknown, not
+    // empty, so returning to the tab cannot ghost "Nothing on the shelf yet" over a load still
+    // in flight (the owner's review of 2026-12-20). Room always emits the current table first,
+    // so the first non-null value here is that first real load.
+    val library by produceState<Library?>(null) { repository.library().collect { value = it } }
     val settings by store.settings.collectAsState(Settings())
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -67,6 +72,7 @@ class CollectionPresenter(
     var chosenSort by rememberSaveable { mutableStateOf<SortOrder?>(null) }
     val tab = chosenTab ?: settings.collectionTab
     val sort = chosenSort ?: settings.sortOrder
+    val settled = library ?: Library()
 
     // AC-14: the pull runs in WorkManager, so the indicator stops after a beat rather than
     // spinning on a pull that changed nothing.
@@ -83,9 +89,10 @@ class CollectionPresenter(
       query = query,
       sort = sort,
       viewMode = settings.collectionViewMode,
-      counts = library.counts(kind),
-      entries = library.shelf(tab, kind, query, sort),
+      counts = settled.counts(kind),
+      entries = settled.shelf(tab, kind, query, sort),
       refreshing = refreshing,
+      loaded = library != null,
       eventSink = { event ->
         when (event) {
           is CollectionScreen.Event.SelectTab -> chosenTab = event.tab

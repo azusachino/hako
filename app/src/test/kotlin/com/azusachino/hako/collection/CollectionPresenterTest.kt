@@ -35,6 +35,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -279,6 +280,28 @@ class CollectionPresenterTest {
 
       shelf.eventSink(CollectionScreen.Event.Query("nothing like this"))
       assertEquals(emptyList<String>(), awaitState { it.entries.isEmpty() }.entries.map { it.id })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The owner's return-to-Collection ghost (review of 2026-12-20): before the library's first
+   * emission the shelf is unknown, never the empty state, so no pre-load frame reads as "Nothing on
+   * the shelf yet" — and once the first load lands the shelf holds the library's own entries.
+   */
+  @Test
+  fun theShelfIsNotAnEmptyLibraryBeforeItsFirstLoad() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val first = awaitItem()
+
+      assertTrue(
+        "a pre-load frame must not read as the empty state",
+        !first.loaded || first.entries.isNotEmpty(),
+      )
+      awaitState { it.loaded && it.entries.isNotEmpty() }
       cancelAndIgnoreRemainingEvents()
     }
   }

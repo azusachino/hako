@@ -30,13 +30,19 @@ data class Library(
   fun item(itemId: String): Item? = items.firstOrNull { it.id == itemId }
 
   /**
-   * AC-29: the cover the grid draws for one item — the first cover any of its links confirmed, read
-   * in the trackers' own order ([DISPLAY_ORDER]), so the same item always shows the same cover. An
-   * item with no confirmed cover, or with no links at all, answers `null` and the grid draws its
-   * placeholder.
+   * AC-29: the cover the screens draw for one item — the first non-blank cover any of its links
+   * confirmed, read in the trackers' own order ([DISPLAY_ORDER], Bangumi first), so the same item
+   * always shows the same cover. When no link confirmed one — a *missing* link keeps none (rule
+   * 11) — the item's own app-owned cover answers, the art the add flow stored and Home already
+   *     shows. An item with neither, or with no links at all, answers `null` and the screens draw
+   *     their placeholder.
    */
-  fun cover(itemId: String): String? =
-    item(itemId)?.displayLinks()?.firstNotNullOfOrNull { it.confirmed?.coverUrl }
+  fun cover(itemId: String): String? {
+    val item = item(itemId) ?: return null
+    return item.displayLinks().firstNotNullOfOrNull {
+      it.confirmed?.coverUrl?.takeIf(String::isNotBlank)
+    } ?: item.coverUrl?.takeIf(String::isNotBlank)
+  }
 
   /**
    * AC-29: the names the grid and an item's detail can show, merged field by field across the
