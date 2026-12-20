@@ -2,6 +2,8 @@ package com.azusachino.hako.shell
 
 import androidx.annotation.DrawableRes
 import com.azusachino.hako.R
+import com.azusachino.hako.core.model.TrackerFailure
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.home.HomeScreen
@@ -41,13 +43,16 @@ enum class Destination(
 }
 
 /**
- * AC-37's overall sync state, as the top-bar pill reads it out of the repository's library. A write
- * that failed — or that rule 10 holds on a signed-out tracker — reads failed; an owed write that
- * has not failed reads pending; anything else is synced.
+ * AC-37's overall sync state, as the top-bar pill reads it out of the repository's library. As the
+ * owner's phone review of 2026-12-20 reshaped it: *failed* only for a failure that needs the owner
+ * — rule 10's signed-out 401 or a rejected write; *retrying* while every failure is transient
+ * (rate-limited, network) and a retry is due; *pending* while writes are owed and none has failed;
+ * *synced* otherwise. The pill itself is hidden when no tracker is signed in (`State.signedIn`).
  */
 enum class SyncPill(val label: String) {
   SYNCED("Synced"),
   PENDING("Pending"),
+  RETRYING("Retrying"),
   FAILED("Failed");
 
   companion object {
@@ -59,8 +64,13 @@ enum class SyncPill(val label: String) {
         }
       return when {
         owed.any { (tracker, write) ->
-          write.failure != null || tracker in library.signedOut
+          tracker in library.signedOut ||
+            write.failure == TrackerFailure.Unauthorized ||
+            write.failure is TrackerFailure.Rejected
         } -> FAILED
+        owed.any { (_, write) ->
+          write.failure == TrackerFailure.Transient || write.failure is TrackerFailure.RateLimited
+        } -> RETRYING
         owed.isNotEmpty() -> PENDING
         else -> SYNCED
       }
@@ -83,7 +93,11 @@ data object ShellScreen : Screen {
     val selected: Destination,
     /** AC-37: the overall sync state the top-bar pill shows. */
     val sync: SyncPill,
-    /** AC-57: every tab's back stack, in one Circuit nav stack. */
+    /** AC-37 (2026-12-20): the trackers with a stored token; the pill hides when this is empty. */
+    val signedIn: Set<TrackerId> = emptySet(),
+    /** AC-37 (2026-12-20): the library the pill's per-tracker sheet reads its lines out of. */
+    val library: Library = Library(),
+    /** AC-57: the one Circuit nav stack every tab runs over. */
     val navStack: NavStack<out NavStack.Record>,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
@@ -92,7 +106,7 @@ data object ShellScreen : Screen {
     /** AC-57: a tab was tapped; the same tab again pops it back to its root. */
     data class Select(val destination: Destination) : Event
 
-    /** AC-37: the Sync pill was tapped; a pull and an outbox drain run now. */
+    /** AC-37: the pill sheet's *Sync now*; a pull and an outbox drain run now. */
     data object Sync : Event
   }
 }

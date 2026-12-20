@@ -63,13 +63,16 @@ tab 0, then requires a second press within 2s to exit
 
 **hako today.** The shell is `ShellUi` (`shell/ShellUi.kt`): five stock
 `NavigationBar` items below 600dp and a stock `NavigationRail` at 600dp and
-above (`ShellUi.kt:67-89,96-141`), five destinations Home · Collection · Explore ·
-Stats · Settings (`ShellScreen.kt:30-44`), the rail on `surfaceContainer` and
-the content clipped to a 16dp start radius (`ShellUi.kt:103-123`), each tab
-owning its stack in one Circuit nav stack, reselect popping to the root
-(`ShellScreen.kt:82-88`). Divergence from Kazumi: the rail's destinations are
+above (`ShellUi.kt:81-99,105-141`), five destinations Home · Collection · Explore ·
+Stats · Settings (`ShellScreen.kt:28-38`), the rail on `surfaceContainer` and
+the content clipped to a 16dp start radius (`ShellUi.kt:112-137`), all five
+tabs over one Circuit nav stack that always enters a tab at its root and
+reselect popping back to it: a different tab lands on its root with its
+pushed screens dropped and never restored, a second tap on the current tab
+pops back to the root (the owner's decision of 2026-12-20;
+`ShellPresenter.kt:63-92`). Divergence from Kazumi: the rail's destinations are
 top-aligned with no leading action; tab roots share one flat
-`SysAppBar` (`ShellUi.kt:91-141`), while Kazumi gives each tab page its own
+`SysAppBar` (`ShellUi.kt:100-103,148-184`), while Kazumi gives each tab page its own
 72dp bar (`timeline_page.dart:181`, `pages/my/my_page.dart:50-53`); and the
 rail shows at 600dp by width while Kazumi switches on orientation
 (`menu.dart:110`). hako's width-based switch is the better Android behavior
@@ -77,7 +80,7 @@ and stays; the five tabs are the owner's decision and stay.
 
 **hako will.** Keep the stock `NavigationBar`/`NavigationRail` pair and the
 five destinations; nothing replaces them. Align the details to Kazumi: the
-rail keeps its `surfaceContainer` background (`ShellUi.kt:105`, already true)
+rail keeps its `surfaceContainer` background (`ShellUi.kt:114`, already true)
 and gains `NavigationRailItem` labels on the selected item only
 (`NavigationRailLabelType.selected` ↔ Compose's always/selected label
 behavior via `NavigationRail`'s own item `label`); no leading FAB — Search
@@ -85,8 +88,8 @@ lives in Explore, so Kazumi's rail search FAB (`menu.dart:184-188`) maps to
 the Explore tab itself. Each tab root renders the shell's 72dp-high flat top
 bar (`SysAppBar` gets an explicit 72dp height on tab roots, Kazumi
 `timeline_page.dart:181`), keeping the pushed screens' own 56dp bars.
-Tab reselect pops to the tab's root (already implemented, `ShellUi.kt`
-`Event.Select`); Kazumi's scroll-to-top is *not* adopted because Kazumi
+Tab reselect pops to the tab's root (landed 2026-12-20,
+`ShellPresenter.kt:80-92`); Kazumi's scroll-to-top is *not* adopted because Kazumi
 does not do it (`menu.dart:66-67`). System back already behaves as Kazumi's:
 pop, then root, then exit.
 
@@ -105,16 +108,47 @@ image rendering through the flight
 Hero (`bean/card/bangumi_info_card.dart:140-159`). Covers fade in and out over
 120ms (`network_img_layer.dart:124-129`).
 
-**hako today.** `NavigableCircuitContent` animates nothing by default, so
-pushed screens appear without a transition; `CoverImage` uses Coil's
-`crossfade(true)` (`ui/CoverImage.kt`), and there is no shared-element: the
-detail page loads the same cover fresh (`item/ItemUi.kt:282-288`).
+**hako today.** The shell's motion is Material 3's own, which the owner
+explicitly asked for on 2026-12-21 after the earlier full-width opaque slide
+felt wrong on Settings ("plz follow best practice"); Compose ships no
+`MaterialSharedAxis`, so each pattern is built from Compose's own enter/exit
+transitions on Circuit's animated `NavDecorator`
+(`shell/ShellTransitions.kt`, slice 10) with the values and choreography the
+M3 spec (m3.material.io → Styles → Motion → Transitions) and its reference
+implementations (`MaterialSharedAxis`, `MaterialFadeThrough`,
+`FadeThroughProvider` in Material Components Android) ship. **Shared axis X**
+carries every hierarchical push and pop (Settings → a section, Collection →
+item detail, Search, any pushed screen): the arriving screen slides in from
++30dp while fading in, the leaving one slides to −30dp while fading out —
+not a full-width slide — over 300ms with the emphasized pair (arriving on
+`EasingEmphasizedDecelerate` 0.05/0.7/0.1/1, leaving on
+`EasingEmphasizedAccelerate` 0.3/0/0.8/0.15), and the back reverses both
+sides (`ShellTransitions.kt:100,208-232`). The alphas follow M3's
+fade-through choreography (`FadeThroughProvider.FADE_THROUGH_THRESHOLD =
+0.35`): the leaving screen is fully faded at 35% of the duration (105ms) and
+the arriving one fades in over the remaining 65% (195ms), so the window the
+2026-12-20 frame strip (`ux/p2/fr/nav-roundtrip.png`) caught as blank is now
+filled by the arriving screen still sliding into place — the surfaces show
+through each other mid-move by the pattern's own design. **Fade through**
+carries bottom-nav tab switches, M3's guidance for top-level destinations:
+the outgoing screen fades out over 90ms, the incoming fades in with a slight
+scale 0.92 → 1 over the next 210ms, the scale decelerating into place and
+the fades linear (`ShellTransitions.kt:101-103,238-247`). Android predictive
+back on a pushed screen drives the shared-axis pop through Circuit's
+`PredictiveBackEventHandler` and a `SeekableTransitionState`: the 30dp shift
+and the fade follow the finger, a cancelled gesture settles back, a completed
+one pops (`ShellTransitions.kt:173-179`), on the system opt-in
+`android:enableOnBackInvokedCallback` (`AndroidManifest.xml:14`). The
+moving screens draw in a fixed stack-depth z-order
+(`ShellTransitions.kt:223-228`). Container transform (the cover shared
+element below, §14 slice 5) is deliberately absent here: shared axis carries
+no scale and no shared-element coupling, so the later `SharedTransitionLayout`
+wraps this content without fighting the spec. `CoverImage` uses Coil's
+`crossfade(true)` (`ui/CoverImage.kt`), and there is
+no shared-element yet: the detail page loads the same cover fresh
+(`item/ItemUi.kt:282-288`).
 
-**hako will.** Pushed screens (detail, settings sections, add) get the
-Cupertino-style horizontal slide Circuit already supports through its animated
-`NavDecorator`: the incoming screen slides from 100% right while the outgoing
-parallaxes to −25%, reversed on pop, honoring predictive back. Tab switches
-crossfade. The cover becomes a shared element: a `SharedTransitionLayout`
+**hako will.** The cover becomes a shared element: a `SharedTransitionLayout`
 wraps the shell's navigable content, every poster/list/home/search card's
 cover calls `Modifier.sharedElement(rememberSharedContentState(key =
 "cover:<tracker>:<remoteId>"), animatedVisibilityScope)` and the detail
@@ -596,16 +630,25 @@ Kazumi's settings surface.
 
 ## 11. Sync indicator
 
-**hako today.** The shell's top bar always draws the Sync pill at every tab
-root (`ShellUi.kt:132-141`), colored by overall state
-(`ShellScreen.kt:46-69`).
+**hako today.** The shell's top bar draws the Sync pill at every tab root
+while at least one tracker is signed in (`ShellUi.kt:148-184`), colored by
+overall state (`ShellScreen.kt:44-81` `SyncPill`): *Failed* only for a
+failure that needs the owner — a signed-out 401 or a rejected write (spec
+rule 10); *Retrying* — neutral, not the error red — while every failure is
+transient (rate-limited, network) with a due retry; *Pending* while writes
+are owed and none has failed; *Synced* otherwise. Tapping it opens a small
+bottom sheet listing each signed-in tracker's state in one line ("AniList —
+rate-limited, retrying in 30 s") with a *Sync now* action that runs the pull
+and drain the pill's tap used to run (`shell/SyncStatusSheet.kt:52-110`). The
+pill hides while nothing is signed in — a signed-out app shows just the tab
+title, like Kazumi's quiet bars, and pull-to-refresh and Settings → Sync
+remain the ways to sync before signing in anywhere — and sits with a proper
+end gap inside the bar's actions (`ShellUi.kt:162-177`), which the phone's
+1272px-wide bar clipped before: the owner's decisions of 2026-12-20, landed
+after the phone read Failed on an AniList write that was only rate-limited.
 
-**hako will (owner decision).** Hide it when nothing is signed in: the shell
-state gains the signed-in plugin count (the repository's `Library` already
-knows `signedOut` per tracker, `ShellScreen.kt:46-69`), and `ShellTopBar`
-draws the pill only when at least one plugin is signed in; a signed-out app
-shows just the tab title, like Kazumi's quiet bars. The pull-to-refresh and
-Settings → Sync paths remain the ways to sync before signing in anywhere.
+**hako will.** Nothing further for the pill itself — the rules above are the
+landed contract; what remains of slice 9 is Settings → Trackers' rows (§9).
 
 ## 12. Empty, loading and error states
 

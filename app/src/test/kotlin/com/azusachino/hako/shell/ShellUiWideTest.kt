@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsScreen
@@ -55,7 +56,7 @@ class ShellUiWideTest {
       else -> "OTHER_CONTENT"
     }
 
-  private fun show() {
+  private fun show(signedIn: Set<TrackerId> = setOf(TrackerId.ANILIST)) {
     val circuit =
       Circuit.Builder()
         .addPresenterFactory { _, _, _ ->
@@ -84,6 +85,7 @@ class ShellUiWideTest {
               ShellScreen.State(
                 selected = Destination.HOME,
                 sync = SyncPill.SYNCED,
+                signedIn = signedIn,
                 navStack = navStack,
                 eventSink = events::add,
               ),
@@ -112,7 +114,7 @@ class ShellUiWideTest {
     compose.onNodeWithTag("shell.syncPill").assertIsDisplayed()
   }
 
-  /** AC-57: the rail selects tabs, the pill syncs, and the bar opens nothing. */
+  /** AC-57: the rail selects tabs and the pill opens the per-tracker sheet (2026-12-20). */
   @Test
   fun theRailAndThePillSendTheirEvents() {
     show()
@@ -125,9 +127,9 @@ class ShellUiWideTest {
       listOf(
         ShellScreen.Event.Select(Destination.STATS),
         ShellScreen.Event.Select(Destination.EXPLORE),
-        ShellScreen.Event.Sync,
       ),
       events,
     )
+    compose.onNodeWithText("Sync now").assertIsDisplayed()
   }
 }

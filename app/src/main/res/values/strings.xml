@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!--
+    AC-37's Sync pill sheet (the owner's phone review of 2026-12-20): the sheet's title and action,
+    and the one line each signed-in tracker shows under its name.
+  -->
+  <string name="sync_sheet_title">Sync status</string>
+  <string name="sync_sheet_sync_now">Sync now</string>
+  <string name="sync_sheet_synced">synced</string>
+  <string name="sync_sheet_pending">pending</string>
+  <string name="sync_sheet_rate_limited">rate-limited, retrying in %1$d s</string>
+  <string name="sync_sheet_unreachable">unreachable, retrying</string>
+  <string name="sync_sheet_rejected">write rejected</string>
+  <string name="sync_sheet_sign_in_expired">sign-in expired</string>
+</resources>

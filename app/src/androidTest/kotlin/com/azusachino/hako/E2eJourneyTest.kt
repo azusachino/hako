@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -102,11 +103,14 @@ class E2eJourneyTest {
   // 1. AC-40's one paste: the Settings tab → Trackers → Hardcover → token → Sign in, and the row
   // names the account the fake's viewer answers with. Settings is a tab, so the Trackers screen
   // opens
-  // on the Settings tab's own stack, under its own title and back arrow.
+  // on the Settings tab's own stack, under its own title and back arrow. Nothing is signed in
+  // before the paste, so the top bar is quiet — the pill hides (2026-12-20) — and after the
+  // sign-in, re-selecting the tab pops back to its root (2026-12-20), dropping the pushed
+  // screens the sign-in opened.
   private fun signInToHardcover() {
     tapTab("Settings")
     awaitText("Trackers")
-    awaitContentDescription("Sync: Synced")
+    awaitNoContentDescription("Sync: Synced")
     compose.onNodeWithText("Trackers").performClick()
     awaitText("Hardcover")
     compose.onNodeWithText("Hardcover").performClick()
@@ -114,6 +118,10 @@ class E2eJourneyTest {
     compose.onNode(hasSetTextAction()).performTextReplacement(HARDCOVER_TOKEN)
     compose.onNode(hasText("Sign in") and withRole(Role.Button)).performClick()
     awaitText(HARDCOVER_OWNER)
+    tapTab("Settings")
+    compose.waitUntil(TIMEOUT_MILLIS) {
+      compose.onAllNodesWithTag("shell.topBar").fetchSemanticsNodes().isNotEmpty()
+    }
   }
 
   // 2. AC-59 to AC-61: the Explore tab's root is the trending grid (design.md §5.1); its top-bar
@@ -194,6 +202,13 @@ class E2eJourneyTest {
     runHeldWork(SyncScheduler.DRAIN_WORK)
     awaitContentDescription("Sync: Synced")
     awaitNoContentDescription("waiting to sync")
+
+    // AC-37 (2026-12-20): the pill's tap opens the per-tracker sheet, and its *Sync now* is what
+    // the tap used to do — the drained state reads synced and the tap runs the pull and drain.
+    compose.onNodeWithTag("shell.syncPill").performClick()
+    awaitTextSubstring("Hardcover —")
+    compose.onNodeWithText("Sync now").performClick()
+    awaitContentDescription("Sync: Synced")
     check(
       harness.fakes.writesTo(TrackerId.HARDCOVER, WIZARD_REMOTE).any {
         it.status == Status.COMPLETED && it.progress == WIZARD_PAGES

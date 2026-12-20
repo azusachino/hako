@@ -372,7 +372,7 @@ class HomePresenterTest {
 
       val switch = navigator.awaitResetRoot()
       assertEquals(ExploreScreen, switch.newRoot)
-      assertEquals(Navigator.StateOptions.SaveAndRestore, switch.options)
+      assertEquals(Navigator.StateOptions.Default, switch.options)
       assertEquals(SearchScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
@@ -387,7 +387,7 @@ class HomePresenterTest {
 
       val switch = navigator.awaitResetRoot()
       assertEquals(CollectionScreen, switch.newRoot)
-      assertEquals(Navigator.StateOptions.SaveAndRestore, switch.options)
+      assertEquals(Navigator.StateOptions.Default, switch.options)
       navigator.assertGoToIsEmpty()
       cancelAndIgnoreRemainingEvents()
     }
