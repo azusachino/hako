@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -40,7 +41,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -189,8 +190,10 @@ class ItemUi : Ui<ItemScreen.State> {
 }
 
 /**
- * AC-63's `Tracking` summary button — `N trackers · Synced`, or `Local only` — opening AC-64's
- * sheet; the sheet itself is the page's own view state.
+ * AC-63's `Tracking` summary button — `Tracking · N trackers · Synced`, or `Tracking · Local only`
+ * — opening AC-64's sheet, one `40dp`-high line like the page's other controls: the owner's phone
+ * review (2026-12-20) caught the two-line button sitting taller and wider than the status button
+ * beside it, so the summary is one label on the same grid now.
  */
 @Composable
 private fun TrackingButton(state: ItemScreen.State, onOpen: () -> Unit) {
@@ -198,14 +201,12 @@ private fun TrackingButton(state: ItemScreen.State, onOpen: () -> Unit) {
     onClick = onOpen,
     modifier = Modifier.padding(horizontal = 16.dp).testTag("item.tracking"),
   ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text("Tracking", style = MaterialTheme.typography.labelLarge)
-      Text(
-        text = state.trackingSummary,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
+    Text(
+      text = "Tracking · ${state.trackingSummary}",
+      style = MaterialTheme.typography.labelLarge,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -381,8 +382,10 @@ private fun Chip(text: String, container: Color) {
 }
 
 /**
- * AC-10's three actions in one row: the status menu (the same five statuses the old chips offered),
- * the progress label, which opens *correct progress* (rule 4), and a large +1.
+ * AC-10's three actions on one consistent grid: the status menu, the progress label, which opens
+ * *correct progress* (rule 4), and the progress stepper — a `40dp` circular + control with its
+ * icon, the height the status button carries. The owner's phone review (2026-12-20) caught the old
+ * `+1` pill clipped to a blank sliver on the row's end; fixed sizes on this row cannot clip.
  */
 @Composable
 private fun ActionRow(state: ItemScreen.State) {
@@ -403,12 +406,11 @@ private fun ActionRow(state: ItemScreen.State) {
           }
           .padding(horizontal = 8.dp, vertical = 4.dp),
     )
-    FilledTonalButton(
+    FilledTonalIconButton(
       onClick = { state.eventSink(ItemScreen.Event.Increment) },
-      modifier = Modifier.height(52.dp),
-      contentPadding = PaddingValues(horizontal = 24.dp),
+      modifier = Modifier.size(ControlHeight).testTag("item.increment"),
     ) {
-      Text(text = "+1", style = MaterialTheme.typography.titleMedium)
+      Icon(Icons.Filled.Add, contentDescription = "Add one")
     }
   }
 }
@@ -711,6 +713,9 @@ private fun Status.label(): String =
 
 private val HeaderHeight: Dp = 260.dp
 private val CoverWidth: Dp = 120.dp
+
+/** The detail page's control grid: the height the status, tracking and stepper controls share. */
+private val ControlHeight: Dp = 40.dp
 private val RelatedCardWidth: Dp = 110.dp
 private const val COVER_ASPECT_RATIO = 1.5f
 

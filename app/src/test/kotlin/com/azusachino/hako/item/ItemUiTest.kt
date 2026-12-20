@@ -158,7 +158,7 @@ class ItemUiTest {
     compose.onNodeWithText("Frieren: Beyond Journey's End").assertIsDisplayed()
     compose.onNodeWithTag("item.poster").assertIsDisplayed()
     compose.onNodeWithTag("item.tracking").assertIsDisplayed()
-    compose.onNodeWithText("2 trackers · Synced").assertIsDisplayed()
+    compose.onNodeWithText("Tracking · 2 trackers · Synced").assertIsDisplayed()
     compose.onNodeWithTag("item.overflow").assertIsDisplayed()
   }
 
