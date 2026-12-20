@@ -14,6 +14,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -203,15 +204,42 @@ class SyncDriverRuleTest {
     assertNull(owedOf(again)!!.dueAt)
   }
 
+  /**
+   * Rule 2: an owed write whose remote entry is absent *creates* it (AniList's SaveMediaListEntry
+   * and Bangumi's collection POST create what their read could not find) — the whole target goes
+   * out, the write confirms what it sent, and the link is neither owed nor missing. The old
+   * expectation here (marked missing, no write sent) encoded the pre-fix behavior that kept the
+   * write unresolved and spun the drain (MissingEntryDrainLoopTest).
+   */
   @Test
-  fun rule11_aMissingRemoteEntryIsMarkedAndNoWriteIsSent() = runTest {
+  fun rule02_anOwedWriteCreatesAMissingRemoteEntry() = runTest {
     val bangumi = FakeTracker(TrackerId.BANGUMI)
     val before = pending(state(item(links = listOf(link(TrackerId.BANGUMI)))), progress = 4)
 
     val after = driver(bangumi).drain(before, tokens, T1)
 
+    assertEquals(listOf("read $remoteId", "write $remoteId"), bangumi.calls)
+    assertEquals(
+      FakeTracker.Write(remoteId, Kind.ANIME, Status.CURRENT, 4),
+      bangumi.writes.single(),
+    )
+    val created = after.item("a1")!!.link(TrackerId.BANGUMI)!!
+    assertNull(created.owed)
+    assertFalse(created.missing)
+    assertEquals(Status.CURRENT, created.confirmed!!.status)
+    assertEquals(4, created.confirmed!!.progress)
+  }
+
+  /** Rule 11: a link with nothing owed is never drained — no read, no write, nothing scheduled. */
+  @Test
+  fun rule11_aLinkWithNothingOwedIsNotDrained() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val before = state(item(links = listOf(link(TrackerId.BANGUMI).copy(missing = true))))
+
+    val after = driver(bangumi).drain(before, tokens, T1)
+
+    assertTrue(bangumi.calls.isEmpty())
     assertTrue(after.item("a1")!!.link(TrackerId.BANGUMI)!!.missing)
-    assertTrue(bangumi.writes.isEmpty())
   }
 
   @Test
