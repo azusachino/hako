@@ -205,7 +205,7 @@ Design choices are recorded in [ADR 0005](decisions/0005-local-first-collection-
 
 ### Shell and local-first collection
 
-- **AC-57** Portrait (`<600dp`) uses a 3-tab Material 3 `NavigationBar` (`Home`, `Collection`, `Stats`) with independent per-tab back stacks; wide screens (`>=600dp`) use a `NavigationRail` with a leading Search FAB; a flat (`scrolledUnderElevation = 0dp`) top bar holds `Search`, a tonal `Sync` pill, and `Settings`.
+- **AC-57** *(amended in v0.3 by AC-73's owner decision of 2026-12-19: five tabs — Home, Collection, Explore, Stats, Settings — a rail without a Search FAB, and Explore's Search glyph on the top bar; amended after the owner's phone review of 2026-12-20)* Portrait (`<600dp`) uses a five-tab Material 3 `NavigationBar` and wide screens (`>=600dp`) a `NavigationRail`; selecting a tab opens that tab's root — its pushed screens are *not* restored, and re-selecting the current tab pops back to its root; a flat (`scrolledUnderElevation = 0dp`) top bar holds the tab's title, the tab's own action, and a tonal `Sync` pill.
 - **AC-58** An `Item` supports `0..N` links; `items` stores app-owned `coverUrl`, `titles`, and `updatedAt`; 0-tracker items log offline, display their cover and titles, and sort by `updatedAt`.
 
 ### Global Search and 1-step add

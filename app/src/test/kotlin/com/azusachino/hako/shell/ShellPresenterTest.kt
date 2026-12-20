@@ -42,11 +42,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-57 from the presenter's side, as the owner's decision of 2026-12-19 reshaped it: the five tabs
- * — Home, Collection, Explore, Stats and Settings — and their screens, that each tab's back stack
- * survives a tab switch, that Search and Settings are tabs a screen inside another tab switches to
- * rather than screens pushed above it, and AC-37's overall sync state, which the top-bar pill reads
- * out of the repository's owed writes and failures.
+ * AC-57 from the presenter's side, as the owner's decisions of 2026-12-19 and 2026-12-20 reshaped
+ * it: the five tabs — Home, Collection, Explore, Stats and Settings — and their screens, that a tab
+ * is always entered at its root (a switch drops what was pushed, on both sides), that Search and
+ * Settings are tabs a screen inside another tab switches to rather than screens pushed above it,
+ * and AC-37's overall sync state, which the top-bar pill reads out of the repository's owed writes
+ * and failures.
  */
 @RunWith(RobolectricTestRunner::class)
 class ShellPresenterTest {
@@ -104,7 +105,7 @@ class ShellPresenterTest {
     assertTrue(Destination.entries.none { it.label == "Inbox" })
   }
 
-  /** AC-57: each tab roots its own screen, so a tab switch can save and restore its stack. */
+  /** AC-57: each tab roots its own screen, so a tab switch can land that root. */
   @Test
   fun theFiveTabsRootTheirOwnScreens() {
     assertEquals(
@@ -145,11 +146,12 @@ class ShellPresenterTest {
   }
 
   /**
-   * AC-57: each tab keeps its own pushed screens; a switch saves the one leaving, restores the
-   * other.
+   * AC-57 as the owner's phone review of 2026-12-20 reshaped it: a tab is always entered at its
+   * root. A switch drops the pushed screens of both sides — nothing pushed survives a round trip
+   * through another tab.
    */
   @Test
-  fun eachTabKeepsItsOwnStack() = presenterTest {
+  fun aTabSwitchLandsTheRootAndDropsWhatWasPushed() = presenterTest {
     val state = awaitItem()
     state.navStack.push(ItemScreen("a1"))
 
@@ -160,12 +162,12 @@ class ShellPresenterTest {
     state.eventSink(ShellScreen.Event.Select(Destination.HOME))
     val backHome = awaitState { it.selected == Destination.HOME }
     assertEquals(HomeScreen, backHome.navStack.rootRecord?.screen)
-    assertEquals(ItemScreen("a1"), backHome.navStack.topRecord?.screen)
+    assertEquals(HomeScreen, backHome.navStack.topRecord?.screen)
 
     state.eventSink(ShellScreen.Event.Select(Destination.COLLECTION))
     val backCollection = awaitState { it.selected == Destination.COLLECTION }
     assertEquals(CollectionScreen, backCollection.navStack.rootRecord?.screen)
-    assertEquals(ItemScreen("b1"), backCollection.navStack.topRecord?.screen)
+    assertEquals(CollectionScreen, backCollection.navStack.topRecord?.screen)
     cancelAndIgnoreRemainingEvents()
   }
 
@@ -191,8 +193,8 @@ class ShellPresenterTest {
   /**
    * AC-57 as decided on 2026-12-19: Explore and Settings are tabs. A screen inside another tab —
    * Home's empty desk, say — reaches them through `switchTab`, which lands the tab's root on the
-   * one stack the shell reads and saves the stack it left; `goTo` would push a second root above
-   * the current tab, under its title, which is the defect the five tabs replace.
+   * one stack the shell reads with nothing above it; `goTo` would push a second root above the
+   * current tab, under its title, which is the defect the five tabs replace.
    */
   @Test
   fun aScreenInsideATabReachesSearchAndSettingsBySwitchingTabs() = presenterTest {
@@ -210,11 +212,11 @@ class ShellPresenterTest {
     val onSettings = awaitState { it.selected == Destination.SETTINGS }
     assertEquals(SettingsScreen, onSettings.navStack.rootRecord?.screen)
 
-    // Home's stack, the item still on it, is what coming back restores.
+    // Home's stack, the pushed item dropped with it (2026-12-20), is what coming back finds.
     navigator.switchTab(Destination.HOME)
     val backHome = awaitState { it.selected == Destination.HOME }
     assertEquals(HomeScreen, backHome.navStack.rootRecord?.screen)
-    assertEquals(ItemScreen("a1"), backHome.navStack.topRecord?.screen)
+    assertEquals(HomeScreen, backHome.navStack.topRecord?.screen)
     cancelAndIgnoreRemainingEvents()
   }
 

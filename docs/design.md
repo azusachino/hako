@@ -65,9 +65,10 @@ tab 0, then requires a second press within 2s to exit
 `NavigationBar` items below 600dp and a stock `NavigationRail` at 600dp and
 above (`ShellUi.kt:67-89,96-141`), five destinations Home · Collection · Explore ·
 Stats · Settings (`ShellScreen.kt:30-44`), the rail on `surfaceContainer` and
-the content clipped to a 16dp start radius (`ShellUi.kt:103-123`), each tab
-owning its stack in one Circuit nav stack, reselect popping to the root
-(`ShellScreen.kt:82-88`). Divergence from Kazumi: the rail's destinations are
+the content clipped to a 16dp start radius (`ShellUi.kt:103-123`), all five
+tabs over one Circuit nav stack that always enters a tab at its root and
+reselect popping back to it (the owner's decision of 2026-12-20;
+`ShellPresenter.kt:63-73`). Divergence from Kazumi: the rail's destinations are
 top-aligned with no leading action; tab roots share one flat
 `SysAppBar` (`ShellUi.kt:91-141`), while Kazumi gives each tab page its own
 72dp bar (`timeline_page.dart:181`, `pages/my/my_page.dart:50-53`); and the

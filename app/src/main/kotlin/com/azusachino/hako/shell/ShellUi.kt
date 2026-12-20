@@ -45,8 +45,7 @@ import dev.zacsweers.metro.Inject
  * and the AC-37 tonal Sync pill; while a screen sits above the root, the shell draws no bar,
  * because that screen carries its own title and back arrow and nothing renders under another title
  * (the owner's decision of 2026-12-19). The content is Circuit's own [NavigableCircuitContent] over
- * the stack the presenter owns, so back presses, pop results and each tab's saved stack are
- * Circuit's, not a copy of them.
+ * the stack the presenter owns, so back presses and pop results are Circuit's, not a copy of them.
  */
 @CircuitInject(ShellScreen::class, AppScope::class)
 @Inject
