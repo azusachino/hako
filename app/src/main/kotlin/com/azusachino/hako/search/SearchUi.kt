@@ -1,5 +1,6 @@
 package com.azusachino.hako.search
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,34 +8,40 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,11 +69,16 @@ import dev.zacsweers.metro.Inject
 class SearchUi : Ui<SearchScreen.State> {
   @Composable
   override fun Content(state: SearchScreen.State, modifier: Modifier) {
-    Column(modifier = modifier.fillMaxSize().imePadding()) {
+    // The screen is pushed above the Explore root (the shell's top bar steps aside), so it starts
+    // at the window's very top: the status-bar padding here is what keeps the bar and everything
+    // below it off the clock and status icons.
+    Column(modifier = modifier.fillMaxSize().statusBarsPadding().imePadding()) {
       SearchField(state)
       KindChips(state)
       if (state.searching) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        LinearProgressIndicator(
+          modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("search.progress"),
+        )
       }
       state.failures.forEach { (tracker, message) ->
         Text(
@@ -99,33 +111,58 @@ class SearchUi : Ui<SearchScreen.State> {
 }
 
 /**
- * AC-59's pinned search bar: a `64dp` `surfaceContainerHigh` pill that stays above the results once
- * submitted. The keyboard rises over the screen (`Modifier.imePadding()`), the documented way to
- * keep a text field above the IME edge-to-edge. Source:
- * <https://developer.android.com/develop/ui/compose/system/insets>.
+ * AC-59's pinned search bar: the stock M3 `SearchBar` — a `SearchBarDefaults.InputField` in its
+ * collapsed state, the standard 56dp `surfaceContainerHigh` pill with no outline — that stays above
+ * the results once submitted. It replaces the hand-built outlined pill whose focused border ran
+ * under the status bar (the owner's phone review of 2026-12-20); the screen pads the status bar
+ * above, so the bar sits inside the insets. A leading search glyph, and a trailing clear once there
+ * is text to clear. The typed query lives in a [TextFieldState], the component's own store: every
+ * edit echoes to the presenter as `ChangeQuery` (the IME search reads it), and a query set outside
+ * the field — a recents tap — is written back into the field. The keyboard rises over the screen
+ * (`Modifier.imePadding()`), the documented way to keep a text field above the IME edge-to-edge.
+ * Sources: <https://developer.android.com/develop/ui/compose/components/search-bar>,
+ * <https://developer.android.com/reference/kotlin/androidx/compose/material3/SearchBarDefaults>.
  */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchField(state: SearchScreen.State) {
-  Surface(
-    shape = RoundedCornerShape(32.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-  ) {
-    OutlinedTextField(
-      value = state.query,
-      onValueChange = { state.eventSink(SearchScreen.Event.ChangeQuery(it)) },
-      modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-      placeholder = { Text("Search titles or ISBNs") },
-      singleLine = true,
-      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-      keyboardActions = KeyboardActions(onSearch = { state.eventSink(SearchScreen.Event.Search) }),
-      trailingIcon = {
-        IconButton(onClick = { state.eventSink(SearchScreen.Event.Search) }) {
-          Icon(painterResource(R.drawable.ic_nav_search), contentDescription = "Search")
-        }
-      },
-    )
+  val barState = rememberSearchBarState()
+  val fieldState = remember { TextFieldState(state.query) }
+  // A query the field did not type — a recents tap fills it — is written into the field.
+  LaunchedEffect(state.query) {
+    if (fieldState.text.toString() != state.query) {
+      fieldState.edit { replace(0, length, state.query) }
+    }
   }
+  // Every edit echoes to the presenter: the IME search action and the trailing clear both read
+  // `State.query`, and the presenter's own search reads the query it was last told.
+  LaunchedEffect(fieldState) {
+    snapshotFlow { fieldState.text.toString() }
+      .collect { state.eventSink(SearchScreen.Event.ChangeQuery(it)) }
+  }
+  SearchBar(
+    state = barState,
+    inputField = {
+      SearchBarDefaults.InputField(
+        textFieldState = fieldState,
+        searchBarState = barState,
+        onSearch = { state.eventSink(SearchScreen.Event.Search) },
+        placeholder = { Text("Search titles or ISBNs") },
+        leadingIcon = {
+          Icon(painterResource(R.drawable.ic_nav_search), contentDescription = "Search")
+        },
+        trailingIcon = {
+          if (state.query.isNotEmpty()) {
+            IconButton(onClick = { state.eventSink(SearchScreen.Event.ChangeQuery("")) }) {
+              Icon(Icons.Filled.Close, contentDescription = "Clear")
+            }
+          }
+        },
+        modifier = Modifier.testTag("search.field"),
+      )
+    },
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+  )
 }
 
 /** AC-59: the kind the pinned plugins are asked for. */

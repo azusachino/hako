@@ -369,6 +369,14 @@ and the season archive is a documented non-goal until asked for).
 more forever, so anything beneath it is unreachable — and the selected day
 renders as one horizontal row of the same 0.65 poster cards at a fixed ~120dp
 width, not a grid of timeline cards.)*
+*(Owner phone review 2026-12-20, as landed: the `ScrollableTabRow` centred the
+selected day and slid its neighbours under the rounded container's edge — a
+half-cut day read "hu" — so the selector is one snapped `LazyRow` of day
+pills instead, each day a quarter of the row's width with 4dp inner padding
+and a `rememberSnapFlingBehavior` rest: a cut can only ever land in padding,
+never a glyph. The selected day — *Today* — is scrolled into view on first
+layout and on every selection change; the pill still rides the selected day's
+own background, and a day keeps `Role.Tab` selection semantics.)*
 
 ### 5.3 AniList trending
 
@@ -390,6 +398,12 @@ AniList under the section title, Bangumi's keeping the tag menu, AniList's hidin
 titling the section "Trending on AniList"; switching source restarts paging, and a tap routes
 to the row's own tracker's flow. The per-card source chip goes with the second section it
 served.)*
+*(Owner phone review 2026-12-20, as landed: the switch's stock `icon` slot is
+emptied — `icon = {}` — because M3's default draws a ✓ in the selected segment
+and shoves its label off-centre; selection reads only from the container
+colour. The kind chips (FilterChip, material3 1.5) draw no selection mark by
+default, and hako's other selected surfaces — the connected button group, the
+pill tabs — already read from the container alone.)*
 
 ### 5.4 Search
 
@@ -410,18 +424,26 @@ Load-more triggers within 360px of the end (`search_page.dart:88-92`), the
 footer alternating a 32dp loading spinner, a *load more* button and an end
 note (`search_page.dart:302-325`, spinner `search_widgets.dart:203-220`).
 
-**hako today.** The search field is a hand-built 32dp-radius `Surface` around
-an `OutlinedTextField` at min 64dp on `surfaceContainerHigh`
-(`search/SearchUi.kt:105-130`) — not a stock `SearchBar`; results and recents
-exist (`SearchUi.kt:88-97,150-193`) and the bar already pins.
+**hako today.** The search field is the stock M3 `SearchBar` — a
+`SearchBarDefaults.InputField` in its collapsed state, the standard
+`surfaceContainerHigh` pill with a leading search glyph and a trailing clear
+(`search/SearchUi.kt`) — sitting inside the status-bar insets, which the
+screen pads itself (`statusBarsPadding()`): the shell's bar steps aside while
+this screen is pushed, so nothing crosses the clock. The typed query lives in
+a `TextFieldState` that echoes every edit to the presenter as `ChangeQuery`
+and is written back when a query is set outside the field (a recents tap).
+Results, recents, the failures and *Create local item* exist
+(`SearchUi.kt:88-97,150-193`) and the bar already pins.
+*(Owner phone review 2026-12-20, as landed: this replaces the hand-built
+32dp-radius `Surface` around an `OutlinedTextField` whose focused border ran
+under the status bar and crossed the clock — the last hand-built text-entry
+surface.)*
 
-**hako will.** Replace the hand-built field with the stock M3 `SearchBar`
-(64dp pill, `surfaceContainerHigh`, leading query icon, clear trailing icon)
-— this retires the last hand-built text-entry surface. Keep the recents and
-the pinned behavior; adopt Kazumi's 0.7 borderless result card and
-`max(2, width/180)` columns with 12/20dp gaps for the results grid (today's
-grid numbers come from the add flow, not this spec). The result count line
-moves under the bar as `bodySmall` `onSurfaceVariant`.
+**hako will.** Keep the recents and the pinned behavior; adopt Kazumi's 0.7
+borderless result card and `max(2, width/180)` columns with 12/20dp gaps for
+the results grid (today's grid numbers come from the add flow, not this
+spec). The result count line moves under the bar as `bodySmall`
+`onSurfaceVariant`.
 
 ## 6. Item detail
 
@@ -543,8 +565,7 @@ search resets scroll (`collect_library_view.dart:123-137`).
   unselected pill background goes away; selected label w700 `onPrimary`,
   unselected `onSurfaceVariant`, 48dp tabs. `TabBar.kt`'s `PillTab`/count
   contract stays (semantics + counts), only the drawing changes. The same
-  component serves the calendar day selector (§5.2) and Explore's section
-  tabs.
+  component serves Explore's section tabs.
 - The grid/list toggle becomes the stock M3 Expressive
   `ConnectedButtonGroup` (Compose material3 1.5, BOM 2026.09), which ships
   the exact tokens Kazumi's Flutter widget replicates — 40dp height, 2dp gap,

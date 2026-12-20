@@ -2,6 +2,7 @@ package com.azusachino.hako.explore
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +23,9 @@ import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -33,11 +37,9 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,11 +90,13 @@ import kotlinx.coroutines.flow.filter
  * `defaultAnimeTags` (`constants.dart:206-222`), where its app-bar title opens one
  * (`popular_page.dart:198-201`) — on Bangumi only, and slice 4's source switch: a stock M3
  * `SingleChoiceSegmentedButtonRow` of *Bangumi* | *AniList* under the section title (the lead's
- * placement: the grid loads more forever, so a second section beneath it would be unreachable). The
- * next page is asked within ~200px of the grid's end (`popular_page.dart:53-56`); §12's empty and
- * error states cover a fresh tab, a failed first page on either source, a failed calendar — whose
- * Retry alone — and an empty day. The shell's top bar titles the tab and carries its search glyph,
- * so this screen draws no bar of its own.
+ * placement: the grid loads more forever, so a second section beneath it would be unreachable) —
+ * the stock `icon` slot is emptied (`icon = {}`), the owner's phone review of 2026-12-20: M3's
+ * default draws a ✓ in the selected segment and pushes its label off-centre, and selection is
+ * already the container colour. The next page is asked within ~200px of the grid's end
+ * (`popular_page.dart:53-56`); §12's empty and error states cover a fresh tab, a failed first page
+ * on either source, a failed calendar — whose Retry alone — and an empty day. The shell's top bar
+ * titles the tab and carries its search glyph, so this screen draws no bar of its own.
  */
 @CircuitInject(ExploreScreen::class, AppScope::class)
 @Inject
@@ -209,6 +214,9 @@ private fun SourceSwitch(
       selected = selected == ExploreScreen.Source.BANGUMI,
       onClick = { onSelect(ExploreScreen.Source.BANGUMI) },
       shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+      // Selection reads only from the container colour: the stock icon slot would draw a ✓ in the
+      // selected segment and shove its label off-centre (owner phone review 2026-12-20).
+      icon = {},
       modifier = Modifier.testTag("explore.sourceBangumi"),
     ) {
       Text("Bangumi")
@@ -217,6 +225,7 @@ private fun SourceSwitch(
       selected = selected == ExploreScreen.Source.ANILIST,
       onClick = { onSelect(ExploreScreen.Source.ANILIST) },
       shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+      icon = {},
       modifier = Modifier.testTag("explore.sourceAniList"),
     ) {
       Text("AniList")
@@ -351,21 +360,25 @@ private fun CalendarSection(state: ExploreScreen.State) {
 
 /**
  * Kazumi's week selector (`timeline_week_selector.dart:28-66`): a 28dp-radius `surfaceContainerLow`
- * box with 4dp padding holding a stock `ScrollableTabRow` — divider removed — whose tabs read
- * Today/Mon..Sun with the day's airing count beneath, the selected label `onPrimary` bold, the
- * others `onSurfaceVariant`. The tab-filling `primary` pill rides on the selected tab's own
- * background rather than the `indicator` slot: material3 places that slot's content *above* the
- * tabs (`ScrollableTabRowWithSubcomposeImpl` places tabs, then divider, then the indicator — its
- * KDoc: the indicator is stacked on top of the entire TabRow), so a full pill there covered the
- * selected label (the lead's fix round on 12ed820). A composable's background modifier draws before
- * its own content, so the label renders over the pill; the trade is the pill snapping between days
- * instead of `tabIndicatorOffset`'s slide, which only exists in that above-the-tabs layer. The row
- * itself scrolls the selected day into view: `ScrollableTabData.onLaidOut` centers the selected tab
- * on first layout and on every selection change, so it is never clipped. Selecting a day is a local
- * redraw: the week was read once.
+ * box with 4dp padding holding one snapped `LazyRow` of day pills — the selected label `onPrimary`
+ * bold on a `primary` pill, the others `onSurfaceVariant` — each with the day's airing count
+ * beneath.
+ *
+ * A day is never cut mid-glyph (the owner's phone review of 2026-12-20, where M3's
+ * `ScrollableTabRow` centred the selected day and slid its neighbours under the rounded container's
+ * edge, leaving a half-cut "hu"): each day fills exactly a quarter of the row's width with 4dp
+ * inner padding, so a pill's glyphs sit 4dp inside the item's own edges, and the row's snap fling
+ * (`rememberSnapFlingBehavior`) settles every rest on whole-day boundaries — the only thing a cut
+ * can ever land in is padding. The selected day is scrolled into view (`animateScrollToItem`) on
+ * first layout and on every selection change, so *Today* is the pill on screen; selecting a day is
+ * a local redraw, the week was read once.
  */
 @Composable
 private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) -> Unit) {
+  val listState = rememberLazyListState()
+  LaunchedEffect(calendar.selectedDay) {
+    listState.animateScrollToItem((calendar.selectedDay - 1).coerceIn(0, DAYS_PER_WEEK - 1))
+  }
   Box(
     modifier =
       Modifier.fillMaxWidth()
@@ -374,51 +387,47 @@ private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) 
         .padding(4.dp)
         .testTag("explore.daySelector"),
   ) {
-    ScrollableTabRow(
-      selectedTabIndex = (calendar.selectedDay - 1).coerceIn(0, DAYS_PER_WEEK - 1),
-      containerColor = Color.Transparent,
-      edgePadding = 4.dp,
-      divider = {},
-      indicator = {},
+    LazyRow(
+      state = listState,
+      flingBehavior = rememberSnapFlingBehavior(lazyListState = listState),
+      modifier = Modifier.fillMaxWidth().testTag("explore.dayStrip"),
     ) {
-      (1..DAYS_PER_WEEK).forEach { day ->
+      items((1..DAYS_PER_WEEK).toList(), key = { it }) { day ->
         val selected = day == calendar.selectedDay
-        Tab(
-          selected = selected,
-          onClick = { onSelect(day) },
+        val label = if (day == calendar.today) "Today" else dayLabel(day)
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(2.dp),
           modifier =
-            Modifier.clip(RoundedCornerShape(24.dp))
+            Modifier.fillParentMaxWidth(1f / DAYS_PER_WEEK)
+              .padding(horizontal = 4.dp, vertical = 6.dp)
+              .clip(RoundedCornerShape(24.dp))
               .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-              .testTag("explore.dayTab." + dayLabel(day)),
-          text = {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-              Text(
-                text = if (day == calendar.today) "Today" else dayLabel(day),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color =
-                  if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
-                  } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                  },
-              )
-              Text(
-                text = calendar.days[day].orEmpty().size.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                color =
-                  if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
-                  } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                  },
-              )
-            }
-          },
-        )
+              .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(day) })
+              .testTag("explore.dayTab." + label),
+        ) {
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color =
+              if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+          )
+          Text(
+            text = calendar.days[day].orEmpty().size.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+          )
+        }
       }
     }
   }
