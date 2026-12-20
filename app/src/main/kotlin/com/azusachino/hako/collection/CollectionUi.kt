@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
@@ -337,11 +337,19 @@ private fun PosterCard(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // One meta row at a fixed height over the reserved title lines: nothing in the footer is
+        // content-driven, so a long progress label can wrap (and a tall meta line can stretch its
+        // card) no more — every card in a grid row measures the same.
+        Row(
+          modifier = Modifier.fillMaxWidth().height(MetaRowHeight),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Text(
             "${entry.kind.label()} · ${entry.progressLabel}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
           StatusMenu(entry, onSetStatus)
@@ -422,17 +430,18 @@ private fun Cover(entry: CollectionScreen.Entry) {
 }
 
 /**
- * A card with no art still reads as a card: the same stand-in the covers draw — one small icon on
- * the tonal surface, not the giant letter the owner's phone review (2026-12-20) called out.
+ * A card with no art still reads as a card: one small media glyph — the Material `image` symbol,
+ * not the list icon the owner's round-2 review called out — at ~40% of the cover's width, tinted
+ * `onSurfaceVariant` on the tonal surface (AC-29).
  */
 @Composable
 private fun Placeholder() {
   Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
     Icon(
-      imageVector = Icons.Filled.List,
+      painter = painterResource(R.drawable.ic_cover_placeholder),
       contentDescription = null,
       tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.size(32.dp).testTag(CoverImagePlaceholderTag),
+      modifier = Modifier.fillMaxWidth(0.4f).aspectRatio(1f).testTag(CoverImagePlaceholderTag),
     )
   }
 }
@@ -442,7 +451,7 @@ private fun Placeholder() {
 private fun StatusMenu(entry: CollectionScreen.Entry, onSetStatus: (Status) -> Unit) {
   Box {
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }) {
+    IconButton(onClick = { open = true }, modifier = Modifier.size(MetaRowHeight)) {
       Icon(Icons.Filled.MoreVert, contentDescription = "Status of ${entry.title}")
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -490,6 +499,9 @@ private fun Empty(state: CollectionScreen.State) {
 
 /** AC-65: the tabs in the owner's order — `All`, then the five statuses. */
 private val TABS: List<CollectionTab> = CollectionTab.entries.toList()
+
+/** The poster card footer's fixed meta row height, sized to its `40dp` status menu button. */
+private val MetaRowHeight = 40.dp
 
 /** AC-65: the statuses a menu offers, in the order the owner reads them. */
 private val STATUS_ORDER: List<Status> =

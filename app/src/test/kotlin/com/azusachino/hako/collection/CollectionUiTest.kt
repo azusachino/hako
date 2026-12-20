@@ -63,7 +63,10 @@ class CollectionUiTest {
       kind = Kind.BOOK,
       status = Status.PAUSED,
       progress = 21,
-      progressLabel = "21",
+      // One unbreakable token, far longer than the card: the footer's meta line wraps to many
+      // lines wherever the footer lets text drive height, so the fixed-footer invariant below has
+      // a real regression to catch.
+      progressLabel = "123456789012345678901234567890123456789012345678901234567890",
     )
 
   /** The presenter's answers, echoed mechanically: the layout follows the toggle and the tabs. */
@@ -204,6 +207,25 @@ class CollectionUiTest {
 
     compose.onNodeWithText("Nothing on the shelf yet").assertDoesNotExist()
     compose.onNodeWithText("Nothing in All").assertDoesNotExist()
+  }
+
+  /**
+   * The owner's round-2 phone review (2026-12-20): cards in one grid row stand at one height. The
+   * poster card's footer is fixed — two reserved title lines over one `40dp` meta row — so the
+   * stress label above, which wraps wherever text may drive height, cannot stretch its card past
+   * its row-mate's; the equality is read off the geometry.
+   */
+  @Test
+  fun theGridRowCardsStandAtOneHeight() {
+    show(state(viewMode = CollectionViewMode.GRID))
+
+    val heights =
+      compose
+        .onAllNodesWithTag("collection.posterCard", useUnmergedTree = true)
+        .fetchSemanticsNodes()
+        .map { it.boundsInRoot.height }
+    assertEquals(2, heights.size)
+    assertTrue("both cards in the row measure one height: $heights", heights.toSet().size == 1)
   }
 
   /** Every node that draws text — the titles, the metadata lines, the chips and pills. */
