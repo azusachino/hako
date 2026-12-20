@@ -11,16 +11,19 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.slack.circuit.foundation.animation.AnimatedNavDecorator
 import com.slack.circuit.foundation.animation.AnimatedNavEvent
 import com.slack.circuit.foundation.animation.AnimatedNavState
@@ -34,41 +37,73 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
 /**
- * design.md §2 (slice 10) at the speed the owner's phone review of 2026-12-20 asked for — fast and
- * not overlapping. A push slides the incoming screen over the full width, fully opaque, while the
- * outgoing parallaxes a quarter toward the start, also opaque; the pop reverses both. Neither side
- * fades: the fix round on 060eccf's frame strip (`ux/p2/fr/nav-roundtrip.png`) caught the outgoing
- * screen's 90ms fade-out ending 120ms before the incoming one's delayed fade-in began, so every
- * push and pop showed ~2 frames with neither screen. A tab switch stays the ~150ms crossfade — both
- * fades run over the same window from t=0, so that one never blanks. This runs through Circuit's
- * own decoration API — the `AnimatedNavDecorator.Factory` its docs name for customising
- * `NavigableCircuitContent` — so nothing here hand-rolls an `AnimatedContent`.
+ * design.md §2 — Material 3's own motion system, which the owner asked for on 2026-12-21 after the
+ * full-width opaque slide felt wrong on Settings ("plz follow best practice"). The patterns, values
+ * and choreography below are the M3 spec's (m3.material.io → Styles → Motion → Transitions) as the
+ * reference implementations define them (`MaterialSharedAxis`, `MaterialFadeThrough` and their
+ * `FadeThroughProvider` in Material Components Android): Compose ships no `MaterialSharedAxis`, so
+ * each is built from Compose's own enter/exit transitions.
  *
- * Predictive back on pushed screens drives *this* pop: the decorator holds the state a pop would
- * land on and, over Circuit's `PredictiveBackEventHandler` (the primitive its own
+ * **Shared axis X** — every hierarchical push and pop (Settings → a section, Collection → item
+ * detail, Search, any pushed screen). Both screens keep a relationship along the X axis: the
+ * arriving screen slides in from +30dp (M3's shared-axis distance) while fading in; the leaving one
+ * slides to −30dp while fading out — *not* the full-width slide this file used to make. The slide
+ * runs the M3 directional 300ms with the emphasized pair (the arriving screen decelerates into
+ * place on `EasingEmphasizedDecelerate`, the leaving one accelerates away on
+ * `EasingEmphasizedAccelerate`). The alphas follow M3's fade-through choreography
+ * (`FadeThroughProvider.FADE_THROUGH_THRESHOLD = 0.35`): the leaving screen fades out over the
+ * first 35% of the duration (105ms) and the arriving one fades in over the remaining 65% (195ms),
+ * so neither side fades for most of the move — the outgoing screen's earlier fade-in-delay blank
+ * frames (`ux/p2/fr/nav-roundtrip.png`, fixed opaque on 060eccf) are now filled by the arriving
+ * screen still sliding into place. Back reverses both sides exactly.
+ *
+ * **Fade through** — switching bottom-nav tabs, M3's guidance for top-level destinations: the
+ * outgoing screen fades out over 90ms; the incoming fades in with a slight scale from 0.92 to 1
+ * over the next 210ms, the scale on `EasingEmphasizedDecelerate` and the fades linear, matching
+ * `MaterialFadeThrough` (start scale 0.92, no scale on disappear). The brief surface showing
+ * between the two fades is the pattern's own design.
+ *
+ * **Predictive back** on pushed screens drives *the shared-axis pop*: the decorator holds the state
+ * a pop would land on and, over Circuit's `PredictiveBackEventHandler` (the primitive its own
  * `circuitx-gesture-navigation` builds on, wired to the activity's navigation-event dispatcher),
- * seeks a `SeekableTransitionState` toward it as the gesture progresses — the slide follows the
- * finger because the seek fraction drives the same enter/exit transforms the committed pop uses. A
- * completed gesture pops for real; Circuit then derives no nav event (the active screen is the one
- * the seek already showed) and settles the remainder without transforms. A cancelled gesture
- * settles back the same way. `circuitx-gesture-navigation`'s `GestureNavigationDecorationFactory`
- * was considered first and rejected: on SDK 34+ it *replaces* the transition spec with
- * `NavigatorDefaults.forward/backward` (the slow overlapping fades this lane exists to remove) and
- * its `fallback` factory is used only below SDK 34 — it composes with neither this decorator's spec
- * nor any other custom one. The system-level predictive animation needs the
+ * seeks a `SeekableTransitionState` toward it as the gesture progresses — the 30dp shift and the
+ * fade follow the finger because the seek fraction drives the same enter/exit transforms the
+ * committed pop uses. A completed gesture pops for real; Circuit then derives no nav event (the
+ * active screen is the one the seek already showed) and settles the remainder without transforms. A
+ * cancelled gesture settles back the same way. `circuitx-gesture-navigation`'s
+ * `GestureNavigationDecorationFactory` was considered first and rejected: on SDK 34+ it *replaces*
+ * the transition spec with `NavigatorDefaults .forward/backward` (the slow overlapping fades this
+ * lane exists to remove) and its `fallback` factory is used only below SDK 34 — it composes with
+ * neither this decorator's spec nor any other custom one. The system-level predictive preview (the
+ * screen shrinking and shifting at the gesture edge) needs the
  * `android:enableOnBackInvokedCallback` opt-in, set in the manifest.
  *
- * Screens draw in stack order — the transform's z-index is the target's stack depth — so on a push
- * the incoming screen covers the parallaxing one and on a pop the leaving screen slides away on
- * top; every frame of every transition shows at least one screen.
+ * This runs through Circuit's own decoration API — the `AnimatedNavDecorator.Factory` its docs name
+ * for customising `NavigableCircuitContent` — so nothing here hand-rolls an `AnimatedContent`, and
+ * the transform's z-index is the target's stack depth, so the moving screens draw in a fixed order
+ * with no flicker.
+ *
+ * Container transform (design §2's cover shared element, §14 slice 5) is deliberately absent:
+ * shared axis carries no scale and no shared-element coupling, so the later
+ * `SharedTransitionLayout` can wrap this content without fighting this spec.
  */
 object HakoNavDecoratorFactory : AnimatedNavDecorator.Factory {
   override fun <T : NavArgument> create(): AnimatedNavDecorator<T, *> = HakoNavDecorator()
 }
 
-/** The transition lengths: Material's 300ms directional move and the owner's ~150ms crossfade. */
-private const val SLIDE_MILLIS = 300
-private const val CROSSFADE_MILLIS = 150
+/**
+ * The M3 motion tokens this decorator implements: the shared-axis distance and durations, and
+ * fade-through's 90/210ms split with its 0.92 incoming start scale — the values m3.material.io's
+ * transitions page and the reference `MaterialSharedAxis`/`MaterialFadeThrough` ship.
+ */
+private const val AXIS_MILLIS = 300
+private val AXIS_DISTANCE = 30.dp
+private const val FADE_OUT_MILLIS = 90
+private const val FADE_IN_MILLIS = 210
+private const val FADE_IN_START_SCALE = 0.92f
+
+/** M3's fade-through threshold: the outgoing alpha reaches 0 at 35% of the transition. */
+private const val FADE_THRESHOLD = 0.35f
 
 /**
  * Material 3's emphasized easing pair for directional motion: the screen arriving decelerates into
@@ -89,6 +124,9 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
 
   /** The live back-gesture progress; a snapshot flow turns each value into a seek. */
   private var swipeProgress by mutableFloatStateOf(0f)
+
+  /** The shared-axis slide distance in px, read off the density at composition time. */
+  private var axisOffsetPx by mutableIntStateOf(0)
 
   override fun updateNavigator(navigator: Navigator) {
     this.navigator = navigator
@@ -112,6 +150,7 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
         } else null
       }
 
+    axisOffsetPx = with(LocalDensity.current) { AXIS_DISTANCE.roundToPx() }
     seekable = remember { SeekableTransitionState(current) }
 
     LaunchedEffect(current) { settle(current) }
@@ -151,35 +190,60 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
   ): ContentTransform =
     when (animatedNavEvent) {
       AnimatedNavEvent.GoTo,
-      AnimatedNavEvent.Forward -> slide(push = true)
+      AnimatedNavEvent.Forward -> sharedAxis(push = true)
       AnimatedNavEvent.Pop,
-      AnimatedNavEvent.Backward -> slide(push = false)
-      AnimatedNavEvent.RootReset ->
-        fadeIn(tween(CROSSFADE_MILLIS, easing = LinearEasing)) togetherWith
-          fadeOut(tween(CROSSFADE_MILLIS, easing = LinearEasing))
+      AnimatedNavEvent.Backward -> sharedAxis(push = false)
+      AnimatedNavEvent.RootReset -> fadeThrough()
     }
 
   /**
-   * The directional move, with no fade on either side: on a push the incoming screen slides from
-   * the end, fully opaque, over the outgoing screen parallaxing a quarter toward the start; the pop
-   * reverses both. The transform's z-index is the target's stack depth, so the sliding screen
-   * always draws over the one it covers — a push's incoming screen over the parallaxing one, a
-   * pop's leaving screen over the root it uncovers — and no frame of the transition is blank.
+   * M3 shared axis X: both screens keep the relationship along the X axis — the arriving one slides
+   * [AXIS_DISTANCE] toward its place while the leaving one slides [AXIS_DISTANCE] away in the same
+   * direction, over [AXIS_MILLIS] with the emphasized pair; the fades run M3's fade-through
+   * choreography inside that window, the outgoing gone at [FADE_THRESHOLD] and the incoming filling
+   * the rest. The transform's z-index is the target's stack depth, so the moving screens draw in a
+   * fixed order — a push's incoming screen over the leaving one, a pop's leaving screen over the
+   * root it uncovers.
    */
-  private fun AnimatedContentTransitionScope<AnimatedNavState>.slide(
+  private fun AnimatedContentTransitionScope<AnimatedNavState>.sharedAxis(
     push: Boolean,
   ): ContentTransform {
-    val (enter, exit) =
+    val outMillis = (AXIS_MILLIS * FADE_THRESHOLD).toInt()
+    val inMillis = AXIS_MILLIS - outMillis
+    val offset = axisOffsetPx
+    val (slideEnter, slideExit) =
       if (push) {
-        slideInHorizontally(tween(SLIDE_MILLIS, easing = Arriving)) { it } to
-          slideOutHorizontally(tween(SLIDE_MILLIS, easing = Leaving)) { -it / 4 }
+        slideInHorizontally(tween(AXIS_MILLIS, easing = Arriving)) { offset } to
+          slideOutHorizontally(tween(AXIS_MILLIS, easing = Leaving)) { -offset }
       } else {
-        slideInHorizontally(tween(SLIDE_MILLIS, easing = Arriving)) { -it / 4 } to
-          slideOutHorizontally(tween(SLIDE_MILLIS, easing = Leaving)) { it }
+        slideInHorizontally(tween(AXIS_MILLIS, easing = Arriving)) { -offset } to
+          slideOutHorizontally(tween(AXIS_MILLIS, easing = Leaving)) { offset }
       }
     val depth = targetState.navStack.count().toFloat()
-    return ContentTransform(enter, exit, depth, null)
+    return ContentTransform(
+      slideEnter + fadeIn(tween(inMillis, delayMillis = outMillis, easing = LinearEasing)),
+      slideExit + fadeOut(tween(outMillis, easing = LinearEasing)),
+      depth,
+      null,
+    )
   }
+
+  /**
+   * M3 fade through for top-level (bottom-nav) destinations: the outgoing screen fades out over
+   * [FADE_OUT_MILLIS]; the incoming fades in with a slight scale from [FADE_IN_START_SCALE] over
+   * the next [FADE_IN_MILLIS], the scale decelerating into place and the fades linear —
+   * `MaterialFadeThrough`'s choreography. The brief surface showing between the two fades is the
+   * pattern's own design.
+   */
+  private fun fadeThrough(): ContentTransform =
+    ContentTransform(
+      fadeIn(tween(FADE_IN_MILLIS, delayMillis = FADE_OUT_MILLIS, easing = LinearEasing)) +
+        scaleIn(
+          tween(FADE_IN_MILLIS, delayMillis = FADE_OUT_MILLIS, easing = Arriving),
+          initialScale = FADE_IN_START_SCALE,
+        ),
+      fadeOut(tween(FADE_OUT_MILLIS, easing = LinearEasing)),
+    )
 
   @Composable
   override fun AnimatedContentScope.Decoration(

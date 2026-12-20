@@ -108,23 +108,43 @@ image rendering through the flight
 Hero (`bean/card/bangumi_info_card.dart:140-159`). Covers fade in and out over
 120ms (`network_img_layer.dart:124-129`).
 
-**hako today.** Pushes and pops are Circuit's own animated `NavDecorator`
-(`shell/ShellTransitions.kt`, slice 10, at the speed the owner's phone review
-of 2026-12-20 asked for — fast and not overlapping): a push slides the
-incoming screen in from the end over 300ms, fully opaque, while the outgoing
-parallaxes a quarter toward the start, also opaque; the pop reverses both
-(`ShellTransitions.kt:70,147-183`). Neither side fades — an earlier cut let
-the outgoing screen fade out against the incoming fade-in and the review's
-phone frame strip caught pushes and pops passing through blank frames, so the
-landed slide keeps both screens opaque with the sliding one drawn on top by a
-stack-depth z-index (`ShellTransitions.kt:181-182`). Android predictive back
-on a pushed screen drives that same pop through Circuit's
-`PredictiveBackEventHandler` and a `SeekableTransitionState`: the slide
-follows the finger, a cancelled gesture settles back, a completed one pops
-(`ShellTransitions.kt:108-146`), on the system opt-in
-`android:enableOnBackInvokedCallback` (`AndroidManifest.xml:14`). Tab
-switches crossfade over ~150ms (`ShellTransitions.kt:71,157-160`).
-`CoverImage` uses Coil's `crossfade(true)` (`ui/CoverImage.kt`), and there is
+**hako today.** The shell's motion is Material 3's own, which the owner
+explicitly asked for on 2026-12-21 after the earlier full-width opaque slide
+felt wrong on Settings ("plz follow best practice"); Compose ships no
+`MaterialSharedAxis`, so each pattern is built from Compose's own enter/exit
+transitions on Circuit's animated `NavDecorator`
+(`shell/ShellTransitions.kt`, slice 10) with the values and choreography the
+M3 spec (m3.material.io → Styles → Motion → Transitions) and its reference
+implementations (`MaterialSharedAxis`, `MaterialFadeThrough`,
+`FadeThroughProvider` in Material Components Android) ship. **Shared axis X**
+carries every hierarchical push and pop (Settings → a section, Collection →
+item detail, Search, any pushed screen): the arriving screen slides in from
++30dp while fading in, the leaving one slides to −30dp while fading out —
+not a full-width slide — over 300ms with the emphasized pair (arriving on
+`EasingEmphasizedDecelerate` 0.05/0.7/0.1/1, leaving on
+`EasingEmphasizedAccelerate` 0.3/0/0.8/0.15), and the back reverses both
+sides (`ShellTransitions.kt:100,208-232`). The alphas follow M3's
+fade-through choreography (`FadeThroughProvider.FADE_THROUGH_THRESHOLD =
+0.35`): the leaving screen is fully faded at 35% of the duration (105ms) and
+the arriving one fades in over the remaining 65% (195ms), so the window the
+2026-12-20 frame strip (`ux/p2/fr/nav-roundtrip.png`) caught as blank is now
+filled by the arriving screen still sliding into place — the surfaces show
+through each other mid-move by the pattern's own design. **Fade through**
+carries bottom-nav tab switches, M3's guidance for top-level destinations:
+the outgoing screen fades out over 90ms, the incoming fades in with a slight
+scale 0.92 → 1 over the next 210ms, the scale decelerating into place and
+the fades linear (`ShellTransitions.kt:101-103,238-247`). Android predictive
+back on a pushed screen drives the shared-axis pop through Circuit's
+`PredictiveBackEventHandler` and a `SeekableTransitionState`: the 30dp shift
+and the fade follow the finger, a cancelled gesture settles back, a completed
+one pops (`ShellTransitions.kt:173-179`), on the system opt-in
+`android:enableOnBackInvokedCallback` (`AndroidManifest.xml:14`). The
+moving screens draw in a fixed stack-depth z-order
+(`ShellTransitions.kt:223-228`). Container transform (the cover shared
+element below, §14 slice 5) is deliberately absent here: shared axis carries
+no scale and no shared-element coupling, so the later `SharedTransitionLayout`
+wraps this content without fighting the spec. `CoverImage` uses Coil's
+`crossfade(true)` (`ui/CoverImage.kt`), and there is
 no shared-element yet: the detail page loads the same cover fresh
 (`item/ItemUi.kt:282-288`).
 
