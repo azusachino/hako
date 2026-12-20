@@ -75,13 +75,16 @@ interface SyncScheduler {
 
     /**
      * The delay until the earliest owed write a timer may retry, or `null` when no owed write waits
-     * on a timer. Rule 10: a write never attempted is due now; a transient or rate-limited failure
-     * retries at its `dueAt`. An unauthorized write waits for sign-in, a rejected one for a new log
-     * action and a transient failure past its backoff for the next pull, so none of those is put on
-     * a timer: scheduling them would re-enqueue the drain with no delay and spin. The same holds
-     * for a disabled plugin's owed write (AC-72): the pull and the drain skip it until the plugin
-     * is re-enabled, so it waits for that, not for a timer — callers pass the enabled set they ran
-     * with.
+     * on a timer. Rule 10: a transient or rate-limited failure retries at its `dueAt`. A write with
+     * neither a failure nor a due time is never put on the timer: this answers *after* a drain run,
+     * so such a write is one the run did not resolve, and reading it as due now re-enqueued the
+     * drain at delay zero in a loop (MissingEntryDrainLoopTest) — a log action's own immediate
+     * drain covers a fresh write's first attempt. An unauthorized write waits for sign-in, a
+     * rejected one for a new log action and a transient failure past its backoff for the next pull,
+     * so none of those is put on a timer either: scheduling them would re-enqueue the drain with no
+     * delay and spin. The same holds for a disabled plugin's owed write (AC-72): the pull and the
+     * drain skip it until the plugin is re-enabled, so it waits for that, not for a timer — callers
+     * pass the enabled set they ran with.
      */
     fun nextRetryDelay(
       state: SyncState,
@@ -96,7 +99,9 @@ interface SyncScheduler {
           .mapNotNull { it.owed }
           .filter { it.isTimerRetryable() }
       if (owed.isEmpty()) return null
-      val earliest = owed.minOf { it.dueAt ?: now }
+      // Only a write whose rule-10 backoff set a due time contributes; a retryable shape without
+      // one answers `null`, never a delay of zero.
+      val earliest = owed.mapNotNull { it.dueAt }.minOrNull() ?: return null
       return java.time.Duration.between(now, earliest)
         .toMillis()
         .milliseconds
@@ -106,7 +111,10 @@ interface SyncScheduler {
     /** Rule 10: the owed writes a timer retries, as opposed to sign-in or a new log action. */
     private fun OwedWrite.isTimerRetryable(): Boolean =
       when (failure) {
-        null -> true
+        // Neither failed nor scheduled: a write a drain run did not resolve. It waits for the log
+        // action's own immediate drain or the next pull — reading it as due *now* re-enqueued the
+        // drain at delay zero, forever (MissingEntryDrainLoopTest).
+        null -> false
         is TrackerFailure.Transient,
         is TrackerFailure.RateLimited -> dueAt != null
         TrackerFailure.Unauthorized,

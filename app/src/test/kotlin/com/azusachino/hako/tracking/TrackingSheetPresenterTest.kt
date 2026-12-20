@@ -35,7 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -383,7 +383,10 @@ class TrackingSheetPresenterTest {
 
   /**
    * AC-64: binding a remote the tracker does not know queues rule 2's initial write and drains it —
-   * the write waits, the entry reads as missing (rule 11, never deleted), and nothing is written.
+   * the write *creates* the entry the read could not find (rule 2): the link confirms what it wrote
+   * and settles synced, not missing. The old expectations here (the write waiting, the link marked
+   * missing, nothing written) encoded the pre-fix behavior that spun the drain
+   * (MissingEntryDrainLoopTest).
    */
   @Test
   fun bindingARemoteTheTrackerDoesNotKnowOwesTheInitialWriteAndDrains() = runTest {
@@ -395,22 +398,27 @@ class TrackingSheetPresenterTest {
 
       state.eventSink(TrackingSheet.Event.Bind(TrackerId.ANILIST, "anilist-9"))
 
-      // The bind lands bound-and-owing, and the drain's read then marks the entry missing — the
-      // settled frame is the missing one.
+      // The bind lands bound-and-owing, and the drain's create write settles the link synced —
+      // the tracker's write created the entry its read could not find. (An unbound row reads
+      // synced by default, so the frame is awaited on bound + synced together.)
       val bound = awaitState { state ->
-        state.rows.firstOrNull { it.tracker == TrackerId.ANILIST }?.sync == LinkSync.Missing
+        state.rows
+          .firstOrNull { it.tracker == TrackerId.ANILIST }
+          ?.let {
+            it.bound && it.sync == LinkSync.Synced
+          } == true
       }
 
       val link = repository.state().item(ITEM_ID)!!.link(TrackerId.ANILIST)!!
       assertEquals("anilist-9", link.remoteId)
-      // Rule 2's initial write went out with the drain; the tracker's answer was *no such entry*,
-      // so the write waits (rule 11 marks the entry missing, it does not drop the write).
-      assertNotNull(link.owed)
-      assertEquals(Status.CURRENT, link.owed!!.status)
-      assertEquals(5, link.owed!!.progress)
-      assertTrue(link.missing)
-      assertEquals(LinkSync.Missing, bound.rows.first { it.tracker == TrackerId.ANILIST }.sync)
-      assertTrue(aniList.writes.isEmpty())
+      // Rule 2's initial write went out with the drain and created the missing entry: the write
+      // confirms what it sent, the owed write clears, and the link is not marked missing.
+      assertNull(link.owed)
+      assertEquals(Status.CURRENT, link.confirmed!!.status)
+      assertEquals(5, link.confirmed!!.progress)
+      assertFalse(link.missing)
+      assertEquals(LinkSync.Synced, bound.rows.first { it.tracker == TrackerId.ANILIST }.sync)
+      assertEquals(Triple(TrackerId.ANILIST, Status.CURRENT, 5), aniList.writes.single())
       cancelAndIgnoreRemainingEvents()
     }
   }
