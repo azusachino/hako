@@ -10,8 +10,11 @@ import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -280,6 +283,29 @@ class AniListTrackerTest {
       )
       assertTrendingRequest(fake.requests.single(), """{"page": 1, "perPage": 24}""")
     }
+  }
+
+  /**
+   * The owner's rate limit (phone review 2026-12-20): a trending ask AniList answers 429 with
+   * `Retry-After: 32` surfaces the asked wait as [TrackerFailure.RateLimited]'s seconds, so the
+   * Explore screen can count them down and retry when they elapse
+   * (<https://docs.anilist.co/guide/rate-limiting>).
+   */
+  @Test
+  fun trendingSurfacesARateLimitRetryAfterSeconds() {
+    val fake =
+      FakeAniList(
+        Reply.Http(
+          HttpStatusCode.TooManyRequests,
+          headers = headersOf(HttpHeaders.RetryAfter, "32"),
+        ),
+      )
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.RateLimited(32.seconds)),
+      runBlocking { fake.tracker.trending(page = 1, perPage = 24) },
+    )
+    assertTrendingRequest(fake.requests.single(), """{"page": 1, "perPage": 24}""")
   }
 
   @Test

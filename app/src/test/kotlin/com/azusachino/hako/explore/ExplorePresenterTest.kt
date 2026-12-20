@@ -19,9 +19,9 @@ import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -52,7 +52,10 @@ import org.robolectric.RuntimeEnvironment
  * alone — the trending grid stays up. Slice 4 adds AniList trending as the grid's second source
  * (design.md §5.3): the source switch swaps to AniList's pages and its title, switching back keeps
  * the selected tag, a failed AniList page retries on AniList, and an AniList card's tap routes to
- * the AniList tracker's flow.
+ * the AniList tracker's flow. The owner's rate limit (phone review 2026-12-20) adds §12's wording:
+ * a 429's `Retry-After` counts down and ends in one automatic retry, a dead network says the owner
+ * is offline, and the session's pages come back across a source swap or a tab revisit without a
+ * second ask.
  */
 @RunWith(RobolectricTestRunner::class)
 class ExplorePresenterTest {
@@ -75,7 +78,8 @@ class ExplorePresenterTest {
     source: TrendingSource,
     repository: HakoRepository = repository(),
     clock: Clock = CLOCK,
-  ): ExplorePresenter = ExplorePresenter(navigator, source, repository, clock)
+    cache: ExploreSessionCache = ExploreSessionCache(),
+  ): ExplorePresenter = ExplorePresenter(navigator, source, repository, clock, cache)
 
   /**
    * Loading → content: the first page answers one page of 24 from offset 0 on the unauthenticated
@@ -135,7 +139,8 @@ class ExplorePresenterTest {
   }
 
   /**
-   * Error → Retry (§12): a failed first page is the error state, and Retry reloads from offset 0.
+   * Error → Retry (§12): a failed first page is the error state — rule 10's transient case reads as
+   * the owner being offline — and Retry reloads from offset 0.
    */
   @Test
   fun aFailedFirstPageShowsTheRetryStateAndRetryLoadsIt() = runTest {
@@ -147,6 +152,7 @@ class ExplorePresenterTest {
     presenter(source = fake.source).test(timeout = 60.seconds) {
       val failed = awaitState { it.failed && !it.loading }
       assertTrue(failed.cards.isEmpty())
+      assertEquals("You're offline", failed.error?.message)
 
       failed.eventSink(ExploreScreen.Event.Retry)
       val retried = awaitState { !it.failed && it.cards.size == 1 }
@@ -244,7 +250,6 @@ class ExplorePresenterTest {
       FakeTrending(
         OK to page(SUBJECT_ONE),
         OK to subjects(TAGGED_SUBJECT_ONE),
-        OK to page(SUBJECT_TWO),
       )
     presenter(source = fake.source).test(timeout = 60.seconds) {
       val loaded = awaitState { !it.loading && it.cards.size == 1 }
@@ -252,15 +257,16 @@ class ExplorePresenterTest {
       awaitState { it.selectedTag == "日常" && !it.loading }
 
       loaded.eventSink(ExploreScreen.Event.SelectTag(null))
+      // The session holds trending's page, so *Popular* restores it and asks for nothing (owner
+      // review 2026-12-20: don't spend the limit twice on pages already on screen).
       val popular = awaitState {
-        it.selectedTag == null && !it.loading && it.cards[0].remoteId == "1002"
+        it.selectedTag == null && !it.loading && it.cards[0].remoteId == "1001"
       }
       assertEquals(1, popular.cards.size)
       assertEquals(
         listOf(
           "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
           "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
-          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
         ),
         fake.requests,
       )
@@ -303,11 +309,13 @@ class ExplorePresenterTest {
   private suspend fun CircuitReceiveTurbine<ExploreScreen.State>.awaitState(
     predicate: (ExploreScreen.State) -> Boolean,
   ): ExploreScreen.State {
-    repeat(20) {
+    repeat(50) {
       val state = awaitItem()
       if (predicate(state)) return state
     }
-    throw AssertionError("No emitted state matched after 20 items")
+    // A rate limit's countdown writes one state a second; a 32s wait alone is 32 emissions, so the
+    // window clears the whole countdown and the reads behind it.
+    throw AssertionError("No emitted state matched after 50 items")
   }
 
   /**
@@ -359,14 +367,14 @@ class ExplorePresenterTest {
 
   /**
    * Slice 4: switching back to Bangumi keeps the selected tag — the tag menu is Bangumi's own
-   * control — and the grid restarts on the tagged source, the title reading the tag again.
+   * control — and the grid restores the tagged source's session snapshot, the title reading the tag
+   * again and no second ask going out for pages already on screen (owner review 2026-12-20).
    */
   @Test
   fun returningToBangumiKeepsTheSelectedTag() = runTest {
     val fake =
       FakeTrending(
         OK to page(SUBJECT_ONE),
-        OK to subjects(TAGGED_SUBJECT_ONE),
         OK to subjects(TAGGED_SUBJECT_ONE),
       )
     presenter(source = fake.source).test(timeout = 60.seconds) {
@@ -389,10 +397,10 @@ class ExplorePresenterTest {
           it.cards.size == 1
       }
       assertEquals("1001", back.cards[0].remoteId)
+      // The tagged page came from the session, not the wire.
       assertEquals(
         listOf(
           "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
-          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
           "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
         ),
         fake.requests,
@@ -587,6 +595,222 @@ class ExplorePresenterTest {
     }
   }
 
+  /**
+   * The owner's rate limit (phone review 2026-12-20): a Bangumi 429 naming `Retry-After: 32` puts
+   * the countdown sentence on screen, ticks its seconds down, and the grid loads on its own when
+   * they elapse — the one automatic retry, no Retry tap involved.
+   */
+  @Test
+  fun aRateLimitedFirstPageCountsDownAndRetriesItselfOnce() = runTest {
+    val fake =
+      FakeTrending(
+        Reply(HttpStatusCode.TooManyRequests, "", retryAfter = "32"),
+        OK to page(SUBJECT_ONE),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val failed = awaitState { it.failed && it.error != null && !it.loading }
+      // The countdown may tick before this emission is observed, so the seconds are read as a
+      // range; the sentence itself — tracker named, retrying — is exact.
+      val limit = requireNotNull(failed.error)
+      assertTrue(limit.message.startsWith("Bangumi is busy. Retrying in "))
+      assertTrue(limit.retryAfterSeconds in 1..32)
+      assertTrue(limit.autoRetrying)
+
+      // The countdown ticks one second at a time (the test scheduler's virtual time drives it).
+      val ticking = awaitState { (it.error?.retryAfterSeconds ?: 0) < 32 }
+      assertTrue(requireNotNull(ticking.error).retryAfterSeconds in 1..31)
+
+      val loaded = awaitState { !it.failed && it.cards.size == 1 }
+      assertNull(loaded.error)
+      assertEquals("1001", loaded.cards[0].remoteId)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The one automatic retry running into the same rate limit stops the countdown: the sentence
+   * names the way forward — the Retry button — and no second automatic retry is scheduled.
+   */
+  @Test
+  fun aSecondRateLimitLeavesTheRetryButtonAndNothingAutomatic() = runTest {
+    val fake =
+      FakeTrending(
+        Reply(HttpStatusCode.TooManyRequests, "", retryAfter = "32"),
+        Reply(HttpStatusCode.TooManyRequests, "", retryAfter = "32"),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      awaitState { it.failed && it.error?.autoRetrying == true }
+
+      val spent = awaitState { it.failed && it.error != null && it.error.autoRetrying == false }
+      assertEquals("Bangumi is busy. Try again shortly.", spent.error?.message)
+      assertEquals(0, spent.error?.retryAfterSeconds)
+      // Two asks went out — the first read and its one automatic retry — and nothing more.
+      assertEquals(2, fake.requests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** The rate-limit sentence names the tracker that sent it: AniList's own 429. */
+  @Test
+  fun aRateLimitedAniListPageNamesAniListAndRetriesItself() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        aniListReplies =
+          listOf(
+            Reply(HttpStatusCode.TooManyRequests, "", retryAfter = "32"),
+            OK to anilistPage(ANILIST_MEDIA_ONE),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val failed = awaitState {
+        it.failed &&
+          it.source == ExploreScreen.Source.ANILIST &&
+          it.cards.isEmpty() &&
+          it.error != null
+      }
+      // Conflation may tick the countdown before this emission lands; the exact seconds live in
+      // the Bangumi countdown test. The sentence names the tracker that answered 429.
+      val limit = requireNotNull(failed.error)
+      assertTrue(limit.message.startsWith("AniList is busy. Retrying in "))
+      assertTrue(limit.autoRetrying)
+
+      val retried = awaitState {
+        !it.failed && it.source == ExploreScreen.Source.ANILIST && it.cards.size == 1
+      }
+      assertEquals("3001", retried.cards[0].remoteId)
+      assertEquals(2, fake.aniListRequests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * §12's wording map: a dead network says the owner is offline; a request the tracker refused —
+   * neither offline nor rate-limited — says the section could not load. Neither schedules an
+   * automatic retry; Retry is the way forward for both.
+   */
+  @Test
+  fun anUnreachableNetworkSaysOfflineAndAnythingElseSaysItCouldNotLoad() = runTest {
+    val fake =
+      FakeTrending(
+        HttpStatusCode.InternalServerError to "",
+        HttpStatusCode.Forbidden to "",
+        OK to page(SUBJECT_ONE),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val offline = awaitState { it.failed && !it.loading }
+      assertEquals("You're offline", offline.error?.message)
+      assertEquals(0, offline.error?.retryAfterSeconds)
+
+      offline.eventSink(ExploreScreen.Event.Retry)
+      val rejected = awaitState { it.failed && it.error?.message == "Couldn't load trending" }
+      rejected.eventSink(ExploreScreen.Event.Retry)
+      val loaded = awaitState { !it.failed && it.cards.size == 1 }
+      assertEquals("1001", loaded.cards[0].remoteId)
+      assertEquals(3, fake.requests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** The calendar's rate limit counts down to its own one automatic retry, alone (§5.2, §12). */
+  @Test
+  fun aRateLimitedCalendarCountsDownAndRetriesItself() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        calendarReplies =
+          listOf(
+            Reply(HttpStatusCode.TooManyRequests, "", retryAfter = "32"),
+            OK to calendar(3 to calendarEntry(CAL_SUBJECT_WEDNESDAY)),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val failed = awaitState {
+        it.calendar.failed && !it.calendar.loading && !it.failed && it.cards.size == 1
+      }
+      assertTrue(
+        requireNotNull(failed.calendar.error).message.startsWith("Bangumi is busy. Retrying in "),
+      )
+
+      val retried = awaitState { !it.calendar.failed && it.calendar.days.isNotEmpty() }
+      assertEquals("1003", retried.calendar.days[3]?.single()?.remoteId)
+      assertEquals(
+        listOf("https://next.bgm.tv/p1/calendar", "https://next.bgm.tv/p1/calendar"),
+        fake.calendarRequests,
+      )
+      // The grid's page was answered once and never asked again.
+      assertEquals(1, fake.requests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The session is the app's, not the tab's: a second presenter — the way a tab revisit builds one
+   * — restores the grid's pages and the week from the cache it shares, asking for nothing.
+   */
+  @Test
+  fun aTabRevisitRestoresTheSessionInsteadOfRefetching() = runTest {
+    val cache = ExploreSessionCache()
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE, SUBJECT_TWO),
+        calendarReplies = listOf(OK to calendar(3 to calendarEntry(CAL_SUBJECT_WEDNESDAY))),
+      )
+    presenter(source = fake.source, cache = cache).test(timeout = 60.seconds) {
+      awaitState { !it.loading && it.cards.size == 2 && it.calendar.days.isNotEmpty() }
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    presenter(source = fake.source, cache = cache).test(timeout = 60.seconds) {
+      val restored = awaitState {
+        !it.loading && it.cards.size == 2 && it.calendar.days.isNotEmpty()
+      }
+      assertEquals("1001", restored.cards[0].remoteId)
+      assertEquals("1003", restored.calendar.days[3]?.single()?.remoteId)
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    // One trending ask, one calendar ask: the second visit spent nothing.
+    assertEquals(1, fake.requests.size)
+    assertEquals(1, fake.calendarRequests.size)
+  }
+
+  /** Retry is the one way a cached grid refreshes: it asks the network even when pages are held. */
+  @Test
+  fun retryBypassesTheSessionAndAsksAgain() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        OK to page(SUBJECT_TWO),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+
+      loaded.eventSink(ExploreScreen.Event.Retry)
+      val refreshed = awaitState {
+        !it.loading && it.cards.size == 1 && it.cards[0].remoteId == "1002"
+      }
+      assertEquals("1002", refreshed.cards[0].remoteId)
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private companion object {
     val OK = HttpStatusCode.OK
 
@@ -667,9 +891,9 @@ class ExplorePresenterTest {
  * are the real clients' to read — this is the network, faked, not a stubbed port.
  */
 private class FakeTrending(
-  vararg replies: Pair<HttpStatusCode, String>,
-  calendarReplies: List<Pair<HttpStatusCode, String>> = listOf(HttpStatusCode.OK to "{}"),
-  aniListReplies: List<Pair<HttpStatusCode, String>> =
+  vararg replies: Reply,
+  calendarReplies: List<Reply> = listOf(HttpStatusCode.OK to "{}"),
+  aniListReplies: List<Reply> =
     listOf(HttpStatusCode.OK to """{"data": {"Page": {"media": []}}}"""),
 ) {
   private val queue = ArrayDeque(replies.toList())
@@ -700,14 +924,19 @@ private class FakeTrending(
       Host.ANILIST -> aniListRequests += url
     }
     gate?.await()
-    val (status, body) =
+    val reply =
       (when (host) {
           Host.BANGUMI -> queue
           Host.CALENDAR -> calendarQueue
           Host.ANILIST -> aniListQueue
         })
         .removeFirstOrNull() ?: error("unexpected explore ask $url")
-    respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
+    val headers =
+      HeadersBuilder().apply {
+        append(HttpHeaders.ContentType, "application/json")
+        reply.retryAfter?.let { append(HttpHeaders.RetryAfter, it) }
+      }
+    respond(reply.body, reply.status, headers.build())
   }
 
   private val bangumi = BangumiTracker(engine)
@@ -735,3 +964,11 @@ private class FakeTrending(
     gate?.complete(Unit)
   }
 }
+
+/**
+ * One queued answer: the status, the body, and the `Retry-After` header when the tracker sent one.
+ */
+private class Reply(val status: HttpStatusCode, val body: String, val retryAfter: String? = null)
+
+/** The `(status to body)` every existing answer is written as; `Reply(...)` adds the header. */
+private infix fun HttpStatusCode.to(body: String): Reply = Reply(this, body)

@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
@@ -118,6 +119,11 @@ private val WIDE_TABLET = 840.dp
 
 /** §5.2's calendar header, the one that names the section above the trending grid. */
 private const val CALENDAR_TITLE = "This week"
+
+/** The grid's every-other-failure sentence when the presenter sent none (§12's old line). */
+private const val TRENDING_FAILED = "Couldn't load trending"
+
+private const val CALENDAR_FAILED = "Couldn't load the calendar"
 
 /** The calendar row's fixed card width (the lead's slice-3 call: ~120dp posters in one row). */
 private val DAY_CARD_WIDTH = 120.dp
@@ -332,7 +338,8 @@ private fun CalendarSection(state: ExploreScreen.State) {
     }
     DaySelector(calendar) { state.eventSink(ExploreScreen.Event.SelectDay(it)) }
     when {
-      calendar.failed -> CalendarError { state.eventSink(ExploreScreen.Event.RetryCalendar) }
+      calendar.failed ->
+        CalendarError(calendar.error) { state.eventSink(ExploreScreen.Event.RetryCalendar) }
       calendar.loading -> Unit
       else ->
         DayRow(calendar) { row ->
@@ -444,19 +451,22 @@ private fun DayRow(calendar: ExploreScreen.State.Calendar, onOpen: (SearchScreen
   }
 }
 
-/** §12's error state for the calendar alone: the line and Retry; the trending grid stays up. */
+/**
+ * §12's error state for the section's failed read (owner phone review 2026-12-20): a centered
+ * sentence — why it failed, a rate limit's countdown among them, the presenter ticking the seconds
+ * — with a text Retry, not a lone icon.
+ */
 @Composable
-private fun CalendarError(onRetry: () -> Unit) {
-  Row(
+private fun CalendarError(error: ExploreScreen.Error?, onRetry: () -> Unit) {
+  Column(
     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("explore.calendarError"),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Text(
-      text = "The calendar did not load",
+      text = error?.message ?: CALENDAR_FAILED,
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.weight(1f),
     )
     FilledTonalButton(onClick = onRetry, modifier = Modifier.testTag("explore.calendarRetry")) {
       Text("Retry")
@@ -569,24 +579,24 @@ private fun EmptyState() {
   }
 }
 
-/** §12's error state: the badge, the line, and the one way forward — Retry. */
+/**
+ * §12's error state (owner phone review 2026-12-20): the centered sentence the presenter mapped the
+ * failure to — a rate limit's ticking countdown among them — and the one way forward, a text Retry.
+ * No icon: the words say why.
+ */
 @Composable
 private fun ErrorState(state: ExploreScreen.State) {
   Column(
-    modifier = Modifier.fillMaxWidth().padding(top = 96.dp),
+    modifier = Modifier.fillMaxWidth().padding(top = 96.dp).testTag("explore.error"),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    StateBadge(icon = R.drawable.ic_nav_sync, description = "Trending failed to load")
     Text(
-      text = "Trending did not load",
-      style = MaterialTheme.typography.titleMedium,
-      fontWeight = FontWeight.Bold,
-    )
-    Text(
-      text = "The trending source could not be reached just now.",
-      style = MaterialTheme.typography.bodySmall,
+      text = state.error?.message ?: TRENDING_FAILED,
+      style = MaterialTheme.typography.bodyLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.padding(horizontal = 24.dp),
     )
     FilledTonalButton(
       onClick = { state.eventSink(ExploreScreen.Event.Retry) },
