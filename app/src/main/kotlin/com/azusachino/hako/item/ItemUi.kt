@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -130,6 +131,7 @@ class ItemUi : Ui<ItemScreen.State> {
           item(key = "gone") { Gone() }
         } else {
           item(key = "actions") { ActionRow(state) }
+          item(key = "status") { StatusRow(current = state.status, sink = state.eventSink) }
           item(key = "tracking") { TrackingButton(state, onOpen = { trackingOpen = true }) }
           if (state.total != null) {
             item(key = "progress") { ProgressBar(state.progress, state.total) }
@@ -191,22 +193,28 @@ class ItemUi : Ui<ItemScreen.State> {
 
 /**
  * AC-63's `Tracking` summary button — `Tracking · N trackers · Synced`, or `Tracking · Local only`
- * — opening AC-64's sheet, one `40dp`-high line like the page's other controls: the owner's phone
- * review (2026-12-20) caught the two-line button sitting taller and wider than the status button
- * beside it, so the summary is one label on the same grid now.
+ * — opening AC-64's sheet. One full-width `40dp` row, start-aligned like the status row above it:
+ * the owner's phone review (2026-12-20, round 2) asked for the status and tracking controls on one
+ * grid — same height, same start edge.
  */
 @Composable
 private fun TrackingButton(state: ItemScreen.State, onOpen: () -> Unit) {
   OutlinedButton(
     onClick = onOpen,
-    modifier = Modifier.padding(horizontal = 16.dp).testTag("item.tracking"),
+    modifier =
+      Modifier.padding(horizontal = 16.dp)
+        .fillMaxWidth()
+        .height(ControlHeight)
+        .testTag("item.tracking"),
   ) {
-    Text(
-      text = "Tracking · ${state.trackingSummary}",
-      style = MaterialTheme.typography.labelLarge,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        text = "Tracking · ${state.trackingSummary}",
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 
@@ -382,20 +390,20 @@ private fun Chip(text: String, container: Color) {
 }
 
 /**
- * AC-10's three actions on one consistent grid: the status menu, the progress label, which opens
- * *correct progress* (rule 4), and the progress stepper — a `40dp` circular + control with its
- * icon, the height the status button carries. The owner's phone review (2026-12-20) caught the old
- * `+1` pill clipped to a blank sliver on the row's end; fixed sizes on this row cannot clip.
+ * AC-10's progress on one full-width row: the label, which opens *correct progress* (rule 4),
+ * centered with the + control after it, both on the page's `40dp` grid. The lone pill jammed
+ * against the row's end was the owner's phone review's round-2 catch (2026-12-20). `ItemScreen` has
+ * no decrement or set-progress event — rule 4's correction dialog is the one way down — so no −
+ * control is invented; the + centers after the text instead. At a known total the + disables: the
+ * count has nowhere to go.
  */
 @Composable
 private fun ActionRow(state: ItemScreen.State) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.Center,
   ) {
-    StatusMenu(current = state.status, sink = state.eventSink)
-    Spacer(Modifier.weight(1f))
     Text(
       text = state.progressLine(),
       style = MaterialTheme.typography.titleLarge,
@@ -406,8 +414,10 @@ private fun ActionRow(state: ItemScreen.State) {
           }
           .padding(horizontal = 8.dp, vertical = 4.dp),
     )
+    Spacer(Modifier.width(8.dp))
     FilledTonalIconButton(
       onClick = { state.eventSink(ItemScreen.Event.Increment) },
+      enabled = state.total?.let { total -> state.progress < total } ?: true,
       modifier = Modifier.size(ControlHeight).testTag("item.increment"),
     ) {
       Icon(Icons.Filled.Add, contentDescription = "Add one")
@@ -416,13 +426,34 @@ private fun ActionRow(state: ItemScreen.State) {
 }
 
 /**
- * AC-10: the local status, one menu entry each; a change owes every link its new target (rule 2).
+ * AC-10's status control, the page's second full-width row: one `40dp` `Status: <label> ▾` line
+ * opening the menu, aligned with the Tracking row below it — same height, same start edge. The
+ * header's chip stays the status *display*; this row is the control that changes it, owed to every
+ * link at once (rule 2). The old bare outlined button repeated the chip's word with no function of
+ * its own, the owner's round-2 review's catch.
  */
 @Composable
-private fun StatusMenu(current: Status, sink: (ItemScreen.Event) -> Unit) {
-  var open by remember { mutableStateOf(false) }
-  Box {
-    OutlinedButton(onClick = { open = true }) { Text(current.label()) }
+private fun StatusRow(current: Status, sink: (ItemScreen.Event) -> Unit) {
+  Box(Modifier.padding(horizontal = 16.dp)) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(
+      onClick = { open = true },
+      modifier = Modifier.fillMaxWidth().height(ControlHeight).testTag("item.status"),
+    ) {
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Status: ${current.label()}",
+          style = MaterialTheme.typography.labelLarge,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+      }
+    }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       Status.entries.forEach { status ->
         DropdownMenuItem(

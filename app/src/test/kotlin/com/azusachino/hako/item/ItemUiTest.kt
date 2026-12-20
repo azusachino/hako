@@ -2,6 +2,8 @@ package com.azusachino.hako.item
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,6 +14,8 @@ import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.tracking.TrackingSheet
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -208,8 +212,69 @@ class ItemUiTest {
     compose.onNodeWithText("Pulled").assertIsDisplayed()
   }
 
+  /**
+   * The owner's round-2 phone review (2026-12-20): the + control sits after the centered progress
+   * label and sends AC-10's one event below a known total. `ItemScreen` carries no decrement event,
+   * so there is no − control to drive.
+   */
+  @Test
+  fun thePlusControlSendsIncrementBelowTheTotal() {
+    val events = mutableListOf<ItemScreen.Event>()
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(progress = 27, total = 28).copy(eventSink = events::add),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithTag("item.increment").assertIsEnabled().performClick()
+
+    assertEquals(listOf<ItemScreen.Event>(ItemScreen.Event.Increment), events)
+  }
+
+  /** At a known total the + disables: the count has nowhere to go. */
+  @Test
+  fun thePlusControlDisablesAtTheKnownTotal() {
+    compose.setContent {
+      ItemUi().Content(state(progress = 28, total = 28), Modifier)
+    }
+
+    compose.onNodeWithTag("item.increment").assertIsNotEnabled()
+  }
+
+  /**
+   * The owner's round-2 phone review (2026-12-20): the status control is one full-width `Status:
+   * <label>` row on the same grid as the Tracking row below it — one height, one start edge — while
+   * the header's chip stays the status display.
+   */
+  @Test
+  fun theStatusRowAndTheTrackingRowShareOneHeightAndStartEdge() {
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(status = Status.COMPLETED, trackingSummary = "2 trackers · Synced"),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("Status: Completed").assertIsDisplayed()
+    compose.onNodeWithText("Tracking · 2 trackers · Synced").assertIsDisplayed()
+
+    val status = compose.onNodeWithTag("item.status").fetchSemanticsNode().boundsInRoot
+    val tracking = compose.onNodeWithTag("item.tracking").fetchSemanticsNode().boundsInRoot
+    assertEquals(status.left, tracking.left, 0.5f)
+    assertTrue(
+      "status row ${status.height} and tracking row ${tracking.height} stand at one height",
+      kotlin.math.abs(status.height - tracking.height) < 0.5f,
+    )
+  }
+
   private fun state(
     vararg trackers: ItemScreen.TrackerRow,
+    status: Status = Status.CURRENT,
+    progress: Int = 4,
+    total: Int = 28,
     related: ItemScreen.Related = ItemScreen.Related(),
     otherTitles: List<String> = emptyList(),
     trackingSummary: String = "Local only",
@@ -243,9 +308,9 @@ class ItemUiTest {
       coverUrl = null,
       otherTitles = otherTitles,
       kind = Kind.ANIME,
-      status = Status.CURRENT,
-      progress = 4,
-      total = 28,
+      status = status,
+      progress = progress,
+      total = total,
       trackers = trackers.toList(),
       trackingSummary = trackingSummary,
       tracking = tracking,
