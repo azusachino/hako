@@ -54,7 +54,14 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
     return SyncEngine.mergePull(next, readings, now)
   }
 
-  private suspend fun readAll(
+  /**
+   * The pull's readings, with the state carrying whatever rule 10's 401 marked on the way — one
+   * tracker read per link, so the caller keeps it outside any database transaction: held inside
+   * one, the reads (minutes under the phone's 429s) hold the write lock the screens read behind
+   * (the pullstall report of 2026-12-20). What the readings decide is merged later, onto the state
+   * as it stands at commit time ([SyncEngine.mergePull] is pure).
+   */
+  suspend fun readAll(
     state: SyncState,
     tokens: Map<TrackerId, String>,
   ): Pair<SyncState, List<PullReading>> {

@@ -31,6 +31,13 @@ data object HomeScreen : Screen {
     val triage: TriageSheet.State?,
     /** AC-14 and AC-38: a pull-to-refresh is running; the desk updates when the merge lands. */
     val refreshing: Boolean,
+    /**
+     * The library's first emission has landed, so an empty desk is the truth and may draw its empty
+     * state; before it the desk is unknown and draws nothing — never "Nothing in progress" over a
+     * load in flight (the pullstall report of 2026-12-20; the same gate Collection's `loaded`
+     * holds). Defaults true, so a state built by hand reads as settled.
+     */
+    val loaded: Boolean = true,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 

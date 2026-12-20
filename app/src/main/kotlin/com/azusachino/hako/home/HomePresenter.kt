@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -57,7 +58,11 @@ class HomePresenter(
 
   @Composable
   override fun present(): HomeScreen.State {
-    val library by repository.library().collectAsState(Library())
+    // The library's first emission gates the empty state (the pullstall report of 2026-12-20):
+    // before it the desk is unknown, not empty, so a read still waiting behind a pull can never
+    // draw "Nothing in progress" — the same gate CollectionPresenter holds. Room always emits
+    // the current table first, so the first non-null value here is that first real load.
+    val library by produceState<Library?>(null) { repository.library().collect { value = it } }
     // AC-69: the DAO's inbox query already leaves the ignored entries out, so the count is the
     // open one — the banner's own number.
     val inbox by repository.inbox().collectAsState(emptyList())
@@ -82,10 +87,11 @@ class HomePresenter(
     }
 
     return HomeScreen.State(
-      cards = library.desk(),
+      cards = (library ?: Library()).desk(),
       inboxCount = inbox.size,
       triage = triage,
       refreshing = refreshing,
+      loaded = library != null,
       eventSink = { event ->
         when (event) {
           is HomeScreen.Event.Increment -> scope.launch { repository.increment(event.itemId) }
@@ -94,7 +100,7 @@ class HomePresenter(
           is HomeScreen.Event.Finish ->
             // US-1: `Finish` is COMPLETED at the known total — at the progress read, when the
             // total is unknown. One log action, so one owed write per link and one activity row.
-            library.item(event.itemId)?.let { item ->
+            (library ?: Library()).item(event.itemId)?.let { item ->
               scope.launch {
                 repository.log(event.itemId, progress = item.total, status = Status.COMPLETED)
               }

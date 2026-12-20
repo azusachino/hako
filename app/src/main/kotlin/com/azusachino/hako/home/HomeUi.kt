@@ -100,18 +100,22 @@ class HomeUi : Ui<HomeScreen.State> {
             onRefresh = { state.eventSink(HomeScreen.Event.Refresh) },
             modifier = Modifier.weight(1f).fillMaxWidth(),
           ) {
-            if (state.cards.isEmpty()) {
-              EmptyDesk(state)
-            } else {
-              DeskList(
-                state,
-                snackbar,
-                scope,
-                onKeypad = { id ->
-                  keypadFor = id
-                  keypadEntry = ""
-                },
-              )
+            when {
+              // Before the library's first emission the desk is unknown, not empty: drawing
+              // nothing keeps a read still waiting behind a pull from reading as "Nothing in
+              // progress" (the pullstall report of 2026-12-20).
+              !state.loaded -> {}
+              state.cards.isEmpty() -> EmptyDesk(state)
+              else ->
+                DeskList(
+                  state,
+                  snackbar,
+                  scope,
+                  onKeypad = { id ->
+                    keypadFor = id
+                    keypadEntry = ""
+                  },
+                )
             }
           }
         }

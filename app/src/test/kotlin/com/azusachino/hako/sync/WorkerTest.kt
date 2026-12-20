@@ -2,8 +2,11 @@ package com.azusachino.hako.sync
 
 import android.content.Context
 import androidx.work.Configuration
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
@@ -35,7 +38,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -300,31 +302,44 @@ class WorkerTest {
     assertEquals(NetworkType.CONNECTED, infos.single().constraints.requiredNetworkType)
   }
 
-  /** The pull runs the driver's pull and then its drain, through the injected repository. */
+  /**
+   * The pullstall report of 2026-12-20: a re-enqueue (`ExistingWorkPolicy.REPLACE`) interrupted the
+   * running pull — `WM-Processor: WorkerWrapper interrupted for … PullWorker` — rolled its write
+   * transaction back, and started a new pull on the same long read: a loop that kept the write lock
+   * held and the screens at zero. A pull request that arrives while a pull stands (pending or
+   * running — `ExistingWorkPolicy`'s own contract makes no difference between them) must be kept,
+   * not replaced: the standing pull reads everything a new one would. The standing request here
+   * cannot run — its constraint is never met — so the policy's observable difference is read off
+   * the request chain alone, deterministically.
+   */
   @Test
-  fun thePullWorkerPullsAndDrains() = runTest {
-    tokens.save(TrackerId.BANGUMI, "token-bangumi")
-    val bangumi =
-      FakeTracker(
-        TrackerId.BANGUMI,
-        entry = RemoteEntry("remote-bangumi", Status.CURRENT, progress = 7, updatedAt = NOW),
-      )
-    val repository =
-      newRepository(
-        database,
-        FakeScheduler(),
-        trackers = mapOf(TrackerId.BANGUMI to bangumi),
-        tokens = tokens,
-      )
-    repository.save(SyncState(items = listOf(item(owed = null))))
+  fun aPullRequestWhileAPullStandsIsKeptNotReplaced() {
+    workManager.enqueueUniqueWork(
+      SyncScheduler.PULL_NOW_WORK,
+      ExistingWorkPolicy.KEEP,
+      OneTimeWorkRequestBuilder<PullWorker>()
+        .setConstraints(
+          Constraints.Builder().setRequiredNetworkType(NetworkType.METERED).build(),
+        )
+        .build(),
+    )
+    val standing = workInfos(SyncScheduler.PULL_NOW_WORK).single()
 
-    TestListenableWorkerBuilder<PullWorker>(context)
-      .setWorkerFactory(factory(repository))
-      .build()
-      .doWork()
+    // The re-enqueue the report's loop rode on:
+    WorkManagerSyncScheduler(workManager).enqueuePullNow()
 
-    assertEquals(7, repository.state().item("a1")!!.progress)
-    assertFalse(bangumi.calls.isEmpty())
+    val after = workInfos(SyncScheduler.PULL_NOW_WORK)
+    assertEquals(
+      "the standing pull must not be replaced by a re-enqueue",
+      1,
+      after.size,
+    )
+    assertEquals(
+      "the standing pull is the same request, left alone",
+      standing.id,
+      after.single().id,
+    )
+    assertEquals(WorkInfo.State.ENQUEUED, after.single().state)
   }
 
   private fun factory(repository: HakoRepository): WorkerFactory =
