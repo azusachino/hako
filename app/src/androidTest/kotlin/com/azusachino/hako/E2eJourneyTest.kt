@@ -71,7 +71,9 @@ import org.junit.runners.model.Statement
  * 3. Home, offline: `+1` logs at once and leaves the write owed; reconnecting drains it into the
  *    fake (rules 1 and 2).
  * 4. A pull silently auto-links one collection entry onto the owner's old shelf item (rule 14, zero
- *    activity rows, no echo) and raises the triage banner for the one it cannot place (AC-69).
+ *    activity rows, no echo) and raises the triage banner for the stray entry the guards cannot
+ *    place — the owner's auto-import founds an item for an unmatched entry, so what stays for
+ *    review is the ambiguity: the anthology the owner keeps twice (AC-68, AC-69).
  * 5. Stats reads the journey back: Completed, Active, This month, and the two Local rows (AC-70,
  *    AC-71).
  *
@@ -409,9 +411,11 @@ class E2eJourneyTest {
       }
 
     /**
-     * One planning book the owner keeps from before, with the per-language names a restore writes
-     * and no Hardcover link — exactly the item a tracker's own collection can merge onto silently.
-     * Its clock is an hour behind the pull, so rule 7 adopts the tracker's newer status.
+     * The old shelf items the pull plans against: the one the collection's matching entry merges
+     * onto silently, and the two copies of the stray title — the owner kept the anthology twice —
+     * whose entry therefore has no unique target and stays triage. Both are seeded the door a
+     * restore writes (the add journey fills no app-owned `titles`, which the fourth guard reads).
+     * Their clock is an hour behind the pull, so rule 7 adopts the tracker's newer status.
      */
     private fun seedTheOwnersOldShelf(application: HakoApplication) {
       val database =
@@ -434,6 +438,31 @@ class E2eJourneyTest {
                     total = SILENT_TOTAL,
                     statusChangedAt = SHELF_TIME,
                     titles = Titles(original = SILENT_TITLE),
+                    updatedAt = SHELF_TIME,
+                  ),
+                  // The stray anthology, kept twice: the collection's entry for it matches both
+                  // copies, so the owner's auto-import leaves it for triage instead of founding a
+                  // third — the banner's one open row.
+                  ItemEntity(
+                    id = STRAY_ITEM_1,
+                    title = STRAY_TITLE,
+                    kind = Kind.BOOK,
+                    status = Status.PLANNING,
+                    progress = 0,
+                    total = null,
+                    statusChangedAt = SHELF_TIME,
+                    titles = Titles(original = STRAY_TITLE),
+                    updatedAt = SHELF_TIME,
+                  ),
+                  ItemEntity(
+                    id = STRAY_ITEM_2,
+                    title = STRAY_TITLE,
+                    kind = Kind.BOOK,
+                    status = Status.PLANNING,
+                    progress = 0,
+                    total = null,
+                    statusChangedAt = SHELF_TIME,
+                    titles = Titles(original = STRAY_TITLE),
                     updatedAt = SHELF_TIME,
                   ),
                 ),
@@ -564,6 +593,11 @@ class E2eJourneyTest {
     const val STRAY_REMOTE: String = "hc-4"
 
     const val STRAY_TITLE: String = "Stray Anthology"
+
+    /** The stray anthology's two shelf copies — the ambiguity that keeps it in triage. */
+    const val STRAY_ITEM_1: String = "seed-stray-1"
+
+    const val STRAY_ITEM_2: String = "seed-stray-2"
 
     /** The old shelf item's clock: an hour before the pull, so rule 7 adopts the newer status. */
     val SHELF_TIME: Instant = Instant.now().minusSeconds(3600)

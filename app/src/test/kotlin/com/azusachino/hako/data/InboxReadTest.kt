@@ -1,6 +1,7 @@
 package com.azusachino.hako.data
 
 import android.content.Context
+import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -16,11 +17,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-69's read half: the cover and names the pull stores with an unmatched inbox row (slice 4b's
- * storage half is `Rule14PullTest`) are what the repository's inbox read model carries back, so
- * TriageSheet draws the row the tracker sent, not a placeholder for it. The pull is a fake
- * tracker's collection; the read is the `Flow` the sheet observes, with the ignored rows the DAO's
- * query already leaves out.
+ * AC-69's read half: the cover and names the pull stores with an inbox row (slice 4b's storage half
+ * is `Rule14PullTest`) are what the repository's inbox read model carries back, so TriageSheet
+ * draws the row the tracker sent, not a placeholder for it. The rows are what the owner's
+ * auto-import still leaves the pull: ambiguous entries — two shelf items already carry the name —
+ * and the read is the `Flow` the sheet observes, with the ignored rows the DAO's query leaves out.
  */
 @RunWith(RobolectricTestRunner::class)
 class InboxReadTest {
@@ -40,7 +41,39 @@ class InboxReadTest {
     database.close()
   }
 
-  /** No item exists, so the entry matches nothing and every rule 14 guard fails — it inboxes. */
+  /**
+   * Two items the entry matches, so guard 5 finds no unique target — the ambiguity that still
+   * inboxes, with everything the entry carried stored on the row.
+   */
+  private suspend fun seedTheTwins(title: String) {
+    database
+      .hakoDao()
+      .insertItems(
+        listOf(
+          ItemEntity(
+            id = "twin-1",
+            title = title,
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW,
+            titles = Titles(original = title),
+          ),
+          ItemEntity(
+            id = "twin-2",
+            title = title,
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW,
+            titles = Titles(original = title),
+          ),
+        ),
+      )
+  }
+
   private suspend fun pulledRepository(): HakoRepository {
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.ANILIST, "anilist-token")
@@ -67,6 +100,7 @@ class InboxReadTest {
           ),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
+    seedTheTwins("Stray Entry")
     repository.pull()
     return repository
   }
@@ -107,6 +141,7 @@ class InboxReadTest {
           listOf(RemoteEntry("2003", Status.PLANNING, 0, NOW, title = "Bare Entry")),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
+    seedTheTwins("Bare Entry")
     repository.pull()
 
     val row = repository.inbox().first().single()

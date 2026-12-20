@@ -46,13 +46,14 @@ class Rule14PullTest {
   }
 
   /**
-   * One pull, two entries, two answers: `b1` matches the owner's item by exact normalized title
-   * with a compatible total and auto-links, adopting the tracker's ahead progress and fanning the
-   * merge out onto the item's other tracker — silently, whatever the advance; `b2` matches nothing
-   * and lands in the inbox with the cover and names triage shows.
+   * One pull, three answers: `b1` matches the owner's item by exact normalized title with a
+   * compatible total and auto-links, adopting the tracker's ahead progress and fanning the merge
+   * out onto the item's other tracker — silently, whatever the advance; `b2` matches nothing, so
+   * the owner's auto-import founds its own item from the entry — linked born confirmed, owing the
+   * tracker it came from nothing — and the inbox stays empty, because nothing is ambiguous.
    */
   @Test
-  fun aPullAutoLinksThePassingEntrySilentlyAndInboxesTheUnmatchedOne() = runTest {
+  fun aPullAutoLinksThePassingEntrySilentlyAndCreatesTheUnmatchedOne() = runTest {
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.ANILIST, "token-anilist")
     tokens.save(TrackerId.BANGUMI, "token-bangumi")
@@ -153,18 +154,31 @@ class Rule14PullTest {
       listOf(Triple<TrackerId, Status?, Int?>(TrackerId.ANILIST, null, 5)),
       anilist.writes,
     )
-    // Rule 13: a silent hydration appends zero rows, however far it advances the item.
-    assertEquals(0, database.hakoDao().activityLog().size)
 
-    // Guard fail: the unmatched entry persists with what triage shows (AC-69).
-    val inbox = repository.inbox().first()
-    assertEquals(listOf("b2"), inbox.map { it.remoteId })
-    val row = database.hakoDao().inbox().single { it.remoteId == "b2" }
-    assertEquals(TrackerId.BANGUMI, row.tracker)
-    assertEquals(Kind.ANIME, row.kind)
-    assertEquals("Brand New Show", row.title)
-    assertEquals("https://example.test/b2.jpg", row.coverUrl)
-    assertEquals("Brand New Show", row.titles?.original)
+    // The unmatched entry founded its own item: the entry's kind, status and progress, linked born
+    // confirmed from the entry it came from — rule 9 owes the tracker that holds it nothing, so
+    // the source tracker hears nothing at all (no owed write, no drain).
+    val founded = repository.state().items.single { it.id != "silent" }
+    assertEquals(Kind.ANIME, founded.kind)
+    assertEquals(Status.PLANNING, founded.status)
+    assertEquals(0, founded.progress)
+    assertEquals("https://example.test/b2.jpg", founded.coverUrl)
+    assertEquals(Titles(original = "Brand New Show"), founded.titles)
+    val foundedLink = founded.link(TrackerId.BANGUMI)!!
+    assertEquals("b2", foundedLink.remoteId)
+    assertEquals("b2", foundedLink.confirmed!!.remoteId)
+    assertNull("rule 9: the entry's own tracker already holds the founded state", foundedLink.owed)
+    assertEquals(
+      "nothing is owed anywhere, so no write reached either tracker",
+      0,
+      bangumi.writes.size,
+    )
+    // Rule 13: a silent hydration and a founded item append zero rows, however far they advance.
+    assertEquals(0, database.hakoDao().activityLog().size)
+    // Nothing was ambiguous, so the pull asks for no review (AC-69).
+    assertEquals(0, repository.inbox().first().size)
+    // AC-9 and AC-58: the founded item displays the tracker's stored title at once.
+    assertEquals("Brand New Show", repository.library().first().title(founded.id))
   }
 
   /**
@@ -223,6 +237,148 @@ class Rule14PullTest {
   }
 
   /**
+   * The owner's auto-import on the pair it exists for: the same work sits on both trackers' shelves
+   * and no local item holds it. The collections are planned Bangumi first, then AniList — so the
+   * Bangumi entry founds the item and the AniList entry, planned against what the planning already
+   * built, links onto it (guard 4 matches the shared title both ways): one item, two links, the
+   * ahead progress adopted, the behind source written once by the fan-out's drain, and the tracker
+   * each entry came from owing nothing back to itself. Rule 13 keeps the whole pull silent.
+   */
+  @Test
+  fun aWorkOnBothTrackersEndsAsOneItemWithTwoLinks() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b1",
+              Status.CURRENT,
+              progress = 2,
+              updatedAt = NOW.plusSeconds(60),
+              title = "One Work",
+              total = 12,
+              titles = Titles(original = "One Work"),
+            ),
+          ),
+      )
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "a1",
+              Status.CURRENT,
+              progress = 5,
+              updatedAt = NOW.plusSeconds(60),
+              title = "One Work",
+              total = 12,
+              titles = Titles(romaji = "One Work"),
+            ),
+          ),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist, TrackerId.BANGUMI to bangumi),
+        tokens = tokens,
+      )
+
+    repository.pull(NOW.plusSeconds(120))
+
+    // One item, not two: the AniList entry linked onto the item the Bangumi entry founded.
+    val items = repository.state().items
+    assertEquals(1, items.size)
+    val item = items.single()
+    assertEquals(setOf(TrackerId.BANGUMI, TrackerId.ANILIST), item.links.map { it.tracker }.toSet())
+    assertEquals("b1", item.link(TrackerId.BANGUMI)!!.remoteId)
+    assertEquals("a1", item.link(TrackerId.ANILIST)!!.remoteId)
+    // Rule 6: the merge adopted the ahead progress; rule 9 owes each source nothing for its own
+    // entry — the only owed write is the fan-out onto the behind link, written once.
+    assertEquals(5, item.progress)
+    assertNull(item.link(TrackerId.ANILIST)!!.owed)
+    assertEquals(
+      listOf(Triple<TrackerId, Status?, Int?>(TrackerId.BANGUMI, Status.CURRENT, 5)),
+      bangumi.writes,
+    )
+    assertEquals(0, anilist.writes.size)
+    // Rule 13: founding and hydrating are silent; nothing is ambiguous, so no review is asked.
+    assertEquals(0, database.hakoDao().activityLog().size)
+    assertEquals(0, repository.inbox().first().size)
+  }
+
+  /**
+   * The open inbox rows an older install (or a restore) left behind drain once, by the same rule: a
+   * pull whose collection still carries the row's entry founds its item from it — the entry's
+   * state, not the stale row's — and the row leaves the inbox. Only the ambiguous stay.
+   */
+  @Test
+  fun anOpenInboxRowDrainsIntoItsCreatedItemOnTheNextPull() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b1",
+              Status.CURRENT,
+              progress = 7,
+              updatedAt = NOW.plusSeconds(60),
+              title = "An Old Stray",
+              coverUrl = "https://example.test/b1.jpg",
+              total = 12,
+              titles = Titles(original = "An Old Stray"),
+            ),
+          ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    // The row a pull left open before the owner's auto-import, with what that pull read then.
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertInbox(
+          listOf(
+            InboxEntity(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b1",
+              title = "An Old Stray",
+              kind = Kind.ANIME,
+              status = Status.PLANNING,
+              progress = 0,
+              updatedAt = NOW,
+              ignored = false,
+            ),
+          ),
+        )
+    }
+
+    repository.pull(NOW.plusSeconds(120))
+
+    // The row drained into the item the entry founds — the entry's own state, cover and names.
+    assertEquals(0, repository.inbox().first().size)
+    val founded = repository.state().items.single()
+    assertEquals(Kind.ANIME, founded.kind)
+    assertEquals(Status.CURRENT, founded.status)
+    assertEquals(7, founded.progress)
+    assertEquals(12, founded.total)
+    assertEquals("https://example.test/b1.jpg", founded.coverUrl)
+    assertEquals("b1", founded.link(TrackerId.BANGUMI)!!.remoteId)
+    assertNull(
+      "rule 9: the source tracker already holds the founded state",
+      founded.link(TrackerId.BANGUMI)!!.owed,
+    )
+    assertEquals("An Old Stray", repository.library().first().title(founded.id))
+    assertEquals(0, database.hakoDao().activityLog().size)
+  }
+
+  /**
    * Guard 3 through the wiring: an entry the owner ignored never auto-links, even once a matching
    * item exists for it — the pull keeps it triaged and the row stays marked.
    */
@@ -246,12 +402,27 @@ class Rule14PullTest {
           ),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
-    // No item yet: the entry has no local target, so the first pull triages it.
-    repository.pull()
-    assertEquals(listOf("b1"), repository.inbox().first().map { it.remoteId })
-    repository.ignoreInboxEntry(TrackerId.BANGUMI, "b1")
+    // The ignored row, as a restore or an older install carries it.
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertInbox(
+          listOf(
+            InboxEntity(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b1",
+              title = "Silent Target",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 5,
+              updatedAt = NOW,
+              ignored = true,
+            ),
+          ),
+        )
+    }
 
-    // The owner then adds exactly the title the entry names — every other guard now holds.
+    // The owner has exactly the title the entry names — every other guard now holds.
     database.withWriteTransaction {
       database
         .hakoDao()
@@ -273,8 +444,10 @@ class Rule14PullTest {
 
     repository.pull(NOW.plusSeconds(120))
 
-    // Guard 3 wins: the entry stays triage, the item stays unlinked, the row stays ignored.
+    // Guard 3 wins: the entry stays triage, the item stays unlinked, the row stays ignored — and
+    // nothing is founded for it either, though the create branch is exactly what it would pass.
     assertTrue(repository.state().item("silent")!!.links.isEmpty())
+    assertEquals(1, repository.state().items.size)
     assertEquals(0, repository.inbox().first().size)
     val row = database.hakoDao().inbox().single()
     assertEquals("b1", row.remoteId)
@@ -283,11 +456,13 @@ class Rule14PullTest {
   }
 
   /**
-   * AC-22 on the other collection it names: a Hardcover shelf row no link matches lands in the
-   * inbox with the book's own title, and links to a book item the same way.
+   * AC-22 and AC-69 on the other collection it names: two Hardcover shelf rows matching the same
+   * book item are the ambiguity the owner's auto-import still leaves to triage (guard 6 — the batch
+   * carries one work twice), each row landing with its own title, and `Link to…` places the chosen
+   * one on the book item the same way it always has.
    */
   @Test
-  fun aHardcoverPullInboxesTheEntryNoLinkMatches() = runTest {
+  fun aHardcoverPullInboxesTheEntriesNoRuleCanPlace() = runTest {
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.HARDCOVER, "token-hardcover")
     val hardcover =
@@ -302,6 +477,13 @@ class Rule14PullTest {
               updatedAt = NOW.plusSeconds(60),
               title = "A Shelf Book",
             ),
+            RemoteEntry(
+              "3003",
+              Status.PLANNING,
+              progress = 0,
+              updatedAt = NOW.plusSeconds(60),
+              title = "A Shelf Book",
+            ),
           ),
       )
     val repository =
@@ -312,16 +494,18 @@ class Rule14PullTest {
       kind = Kind.BOOK,
       status = Status.CURRENT,
       total = null,
-      // Linked on Bangumi, so the item's Hardcover slot is free for the pulled entry (AC-8).
+      // Linked on Bangumi, so the item's Hardcover slot is free for the pulled entries (AC-8).
       links = listOf(Link(TrackerId.BANGUMI, "3001")),
     )
 
     repository.pull(NOW.plusSeconds(120))
 
-    val entry = repository.inbox().first().single()
-    assertEquals(TrackerId.HARDCOVER, entry.tracker)
-    assertEquals("A Shelf Book", entry.label)
-    assertEquals(Kind.BOOK, entry.kind)
+    // Both entries match the same one item, so neither links and neither founds: they are triage.
+    val open = repository.inbox().first()
+    assertEquals(listOf("3002", "3003"), open.map { it.remoteId })
+    assertEquals(listOf(TrackerId.HARDCOVER, TrackerId.HARDCOVER), open.map { it.tracker })
+    assertEquals("A Shelf Book", open.first().label)
+    assertEquals(listOf(Kind.BOOK, Kind.BOOK), open.map { it.kind })
 
     val linked = repository.linkInboxEntry(TrackerId.HARDCOVER, "3002", "item-book")
 
@@ -330,6 +514,7 @@ class Rule14PullTest {
       setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER),
       linked.links.map { it.tracker }.toSet(),
     )
-    assertEquals(emptyList<String>(), repository.inbox().first().map { it.remoteId })
+    // The placed entry's row went; its twin — still one work twice — waits for the owner.
+    assertEquals(listOf("3003"), repository.inbox().first().map { it.remoteId })
   }
 }

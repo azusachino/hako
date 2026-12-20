@@ -25,10 +25,11 @@ class AutoMergeTest {
   private val items = listOf(book(progress = 0, isbn = "9784041010000"))
 
   // Guard 1: exact Kind match — a pulled Book entry never merges into an Anime item of the same
-  // name. The item carries the entry's title and no conflicting ISBN, so guards 2, 4, 5 and 6 all
-  // hold and the kind alone decides: remove it and this asserts Link instead of Triage.
+  // name. The item carries the entry's title and no conflicting ISBN, so the kind alone decides;
+  // under the owner's auto-import the decision is no longer triage but the entry's own new item —
+  // what the guard pins is that no link onto the mismatched item is ever made.
   @Test
-  fun guard01_aKindMismatchFallsToTriage() {
+  fun guard01_aKindMismatchNeverLinksAndTheEntryCreatesItsOwnItem() {
     val anime =
       listOf(
         Item(
@@ -43,10 +44,13 @@ class AutoMergeTest {
     val decisions =
       AutoMerge.plan(anime, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry), ignored = emptySet())
 
-    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+    val created = decisions.single() as AutoMergeDecision.Create
+    assertEquals("remote-3", created.entry.remoteId)
   }
 
-  // Guard 2: the item has no existing link for that plugin.
+  // Guard 2: the item has no existing link for that plugin — and its create form keeps the entry
+  // from duplicating a work the pulling plugin already tracks: with the slot taken and the entry
+  // matching by ISBN, the entry is that tracker's own second entry for a tracked work, so triage.
   @Test
   fun guard02_aTakenPluginSlotFallsToTriage() {
     val linked =
@@ -71,21 +75,22 @@ class AutoMergeTest {
   }
 
   // Guard 4a: both sides carry ISBNs, and different ISBNs disqualify title matching, so Volume 1
-  // and Volume 2 of the same name never merge.
+  // and Volume 2 of the same name never merge — under the owner's auto-import the second volume
+  // is not triage either but its own item, which is what a second volume is.
   @Test
-  fun guard04_conflictingIsbnsFallToTriage() {
+  fun guard04_conflictingIsbnsNeverLinkAndTheOtherVolumeCreatesItsOwnItem() {
     val otherVolume = entry(isbn = "9784049999999", title = "Placeholder Novel")
 
     val decisions =
       AutoMerge.plan(items, TrackerId.HARDCOVER, Kind.BOOK, listOf(otherVolume), emptySet())
 
-    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+    assertTrue(decisions.single() is AutoMergeDecision.Create)
   }
 
   // Guard 4b: title matching also requires a compatible total, so a 12-episode TV series never
-  // auto-merges with a 1-episode OVA sharing a base alias.
+  // auto-merges with a 1-episode OVA sharing a base alias — the OVA founds its own item instead.
   @Test
-  fun guard04_anIncompatibleTotalFallsToTriage() {
+  fun guard04_anIncompatibleTotalNeverLinksAndTheOvaCreatesItsOwnItem() {
     val tv =
       listOf(
         Item(
@@ -108,7 +113,7 @@ class AutoMergeTest {
 
     val decisions = AutoMerge.plan(tv, TrackerId.ANILIST, Kind.ANIME, listOf(ova), emptySet())
 
-    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+    assertTrue(decisions.single() is AutoMergeDecision.Create)
   }
 
   // Guard 5: exactly one local item may match.
@@ -122,6 +127,27 @@ class AutoMergeTest {
 
     val decisions =
       AutoMerge.plan(twins, TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
+  }
+
+  // Guard 2's create form, in the shape a pull really delivers it: the owner's item already links
+  // this plugin at another entry of the same work (ISBN decides), so this entry — which the batch
+  // filter cannot have removed, its remote id differing — creates no duplicate; it is triage.
+  @Test
+  fun rule14_anEntryForAWorkAlreadyTrackedOnItsPluginNeverCreates() {
+    val tracked =
+      listOf(
+        book(
+          progress = 0,
+          isbn = "9784041010000",
+          links = listOf(Link(TrackerId.HARDCOVER, "remote-1")),
+        ),
+      )
+    val secondEntry = entry(remoteId = "remote-7")
+
+    val decisions =
+      AutoMerge.plan(tracked, TrackerId.HARDCOVER, Kind.BOOK, listOf(secondEntry), emptySet())
 
     assertTrue(decisions.single() is AutoMergeDecision.Triage)
   }
@@ -145,6 +171,59 @@ class AutoMergeTest {
     val linked = decisions.single() as AutoMergeDecision.Link
     assertEquals("remote-3", linked.entry.remoteId)
     assertEquals("b1", linked.item.id)
+  }
+
+  // The owner's auto-import rule: an entry failing guard 5 with *zero* local candidates is not
+  // triage any more — it becomes its own local item (linked, born confirmed), so only the truly
+  // ambiguous entries ask for review.
+  @Test
+  fun rule14_anEntryMatchingNoLocalItemCreatesItsOwnItem() {
+    val decisions =
+      AutoMerge.plan(emptyList(), TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), emptySet())
+
+    val created = decisions.single() as AutoMergeDecision.Create
+    assertEquals("remote-3", created.entry.remoteId)
+  }
+
+  // Guard 6's create form: two entries of one batch matching each other are one work twice, and
+  // creating both would duplicate it — both fall to triage instead.
+  @Test
+  fun rule14_twoBatchEntriesOfOneWorkFallToTriageInsteadOfCreatingTwice() {
+    val batch =
+      listOf(
+        entry(remoteId = "remote-3", isbn = null),
+        entry(remoteId = "remote-4", isbn = null),
+      )
+
+    val decisions = AutoMerge.plan(emptyList(), TrackerId.HARDCOVER, Kind.BOOK, batch, emptySet())
+
+    assertTrue(decisions.all { it is AutoMergeDecision.Triage })
+  }
+
+  // Two unrelated works in one batch are not ambiguity: each creates its own item.
+  @Test
+  fun rule14_twoDistinctWorksInTheBatchEachCreateTheirOwnItem() {
+    val batch =
+      listOf(
+        entry(remoteId = "remote-3", isbn = null, title = "Placeholder Novel"),
+        entry(remoteId = "remote-4", isbn = null, title = "Another Novel Entirely"),
+      )
+
+    val decisions = AutoMerge.plan(emptyList(), TrackerId.HARDCOVER, Kind.BOOK, batch, emptySet())
+
+    assertEquals(2, decisions.size)
+    assertTrue(decisions.all { it is AutoMergeDecision.Create })
+  }
+
+  // Guard 3 guards the create branch too: an ignored entry with no local match stays triage.
+  @Test
+  fun rule14_anIgnoredEntryNeverCreatesItsOwnItem() {
+    val ignored = setOf(TrackerId.HARDCOVER to "remote-3")
+
+    val decisions =
+      AutoMerge.plan(emptyList(), TrackerId.HARDCOVER, Kind.BOOK, listOf(entry()), ignored)
+
+    assertTrue(decisions.single() is AutoMergeDecision.Triage)
   }
 
   @Test

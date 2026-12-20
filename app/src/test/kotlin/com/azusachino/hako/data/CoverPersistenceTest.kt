@@ -133,10 +133,13 @@ class CoverPersistenceTest {
 
   /**
    * AC-58 and AC-69: an item born from an inbox row stores the row's own cover and names at once —
-   * a triage add displays its data without waiting for a pull to re-read the entry.
+   * a triage add displays its data without waiting for a pull to re-read the entry. The row is what
+   * the owner's auto-import still leaves a pull: the entry matches two shelf items (guard 5), which
+   * is the ambiguity that stays open for the owner.
    */
   @Test
   fun anItemBornFromTheInboxStoresTheRowCoverAndTitles() = runTest {
+    seedTheTwins("葬送のフリーレン")
     bangumi.collectionEntries =
       listOf(
         RemoteEntry(
@@ -174,6 +177,36 @@ class CoverPersistenceTest {
     val stored = repository.state().item(A1)!!.link(TrackerId.BANGUMI)!!.confirmed!!
     assertNull(stored.coverUrl)
     assertEquals(Titles(), stored.titles)
+  }
+
+  /** Two shelf items the pulled entry matches: guard 5's ambiguity, which still inboxes. */
+  private suspend fun seedTheTwins(title: String) {
+    database
+      .hakoDao()
+      .insertItems(
+        listOf(
+          ItemEntity(
+            id = "twin-1",
+            title = title,
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW,
+            titles = Titles(original = title),
+          ),
+          ItemEntity(
+            id = "twin-2",
+            title = title,
+            kind = Kind.ANIME,
+            status = Status.PLANNING,
+            progress = 0,
+            total = null,
+            statusChangedAt = NOW,
+            titles = Titles(original = title),
+          ),
+        ),
+      )
   }
 
   /** A stored item at [progress] — 4 matches what the tracker already had — and one link. */
@@ -243,10 +276,12 @@ class CoverPersistenceTest {
 
   /**
    * AC-22 and AC-29: an item born from the inbox starts from the collection entry, which carries no
-   * cover; the first pull whose read has one gives the Library a cover to draw.
+   * cover; the first pull whose read has one gives the Library a cover to draw. The row is the
+   * ambiguity a pull still leaves — the entry matches two shelf items (guard 5).
    */
   @Test
   fun anItemBornFromTheInboxGetsTheCoverTheNextPullReads() = runTest {
+    seedTheTwins("葬送のフリーレン")
     bangumi.collectionEntries = listOf(COVERLESS_READ)
     val repository =
       newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)

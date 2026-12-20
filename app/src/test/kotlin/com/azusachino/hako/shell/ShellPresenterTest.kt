@@ -9,12 +9,14 @@ import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
+import com.azusachino.hako.data.ItemEntity
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
@@ -427,8 +429,10 @@ class ShellPresenterTest {
 
   /**
    * AC-37 (the Sync surface): the sheet's *Sync now* — the event the pill's tap now opens into —
-   * runs pull + outbox drain now: the pull is the one the repository runs, and its unmatched entry
-   * landing in the inbox is the proof it ran.
+   * runs pull + outbox drain now: the pull is the one the repository runs, and its ambiguous entry
+   * landing in the inbox is the proof it ran. Two shelf items carry the entry's name — with the
+   * owner's auto-import, a merely-unmatched entry would found an item and the inbox would stay
+   * empty, which is exactly what the twins here rule out.
    */
   @Test
   fun tappingThePillPullsAndDrainsNow() {
@@ -437,11 +441,41 @@ class ShellPresenterTest {
     val aniList =
       FakeTracker(
         TrackerId.ANILIST,
-        collectionEntries = listOf(RemoteEntry("2002", Status.PLANNING, 0, NOW)),
+        collectionEntries =
+          listOf(RemoteEntry("2002", Status.PLANNING, 0, NOW, title = "Stray Entry")),
       )
     val repository = newRepository(database, scheduler, mapOf(TrackerId.ANILIST to aniList), tokens)
 
     presenterTest(repository) {
+      // Two shelf items carry the entry's name, so the pull's decision is triage, not a founding.
+      val titles = Titles(original = "Stray Entry")
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "twin-1",
+              title = "Stray Entry",
+              kind = Kind.ANIME,
+              status = Status.PLANNING,
+              progress = 0,
+              total = null,
+              statusChangedAt = NOW,
+              titles = titles,
+            ),
+            ItemEntity(
+              id = "twin-2",
+              title = "Stray Entry",
+              kind = Kind.ANIME,
+              status = Status.PLANNING,
+              progress = 0,
+              total = null,
+              statusChangedAt = NOW,
+              titles = titles,
+            ),
+          ),
+        )
+
       val state = awaitItem()
       coroutineScope {
         val pulled = async { repository.inbox().first { it.isNotEmpty() } }
