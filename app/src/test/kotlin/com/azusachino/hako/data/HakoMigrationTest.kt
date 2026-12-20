@@ -155,6 +155,37 @@ class HakoMigrationTest {
     }
   }
 
+  /**
+   * v6 → v7: a Rule 13 row gains the stored display title beside its names (AC-67); a row written
+   * before the change survives with it empty, its stored names read back unchanged, and a row
+   * written now sets the snapshot and reads it back.
+   */
+  @Test
+  fun v6GivesEveryActivityRowRoomForItsStoredTitle() = runTest {
+    helper.createDatabase(6).use { connection ->
+      connection.execSQL(
+        "INSERT INTO activity_log (timestamp, itemId, itemTitles, kind, source, " +
+          "previousStatus, previousProgress, newStatus, newProgress, delta) " +
+          "VALUES (0, 'a1', '|||', 'ANIME', 'LOCAL', 'CURRENT', 1, 'CURRENT', 2, 1)",
+      )
+    }
+
+    helper.runMigrationsAndValidate(7, listOf(HakoMigrations.MIGRATION_6_7)).use { migrated ->
+      migrated.prepare("SELECT itemTitles, itemTitle FROM activity_log WHERE itemId = 'a1'").use {
+        row ->
+        assertTrue(row.step())
+        // The names blob a v6 row carried reads back as the empty Titles it was stored as.
+        assertEquals(Titles(), HakoConverters.titlesOf(row.getText(0)))
+        assertTrue(row.isNull(1))
+      }
+      migrated.execSQL("UPDATE activity_log SET itemTitle = 'Frieren' WHERE itemId = 'a1'")
+      migrated.prepare("SELECT itemTitle FROM activity_log").use { row ->
+        assertTrue(row.step())
+        assertEquals("Frieren", row.getText(0))
+      }
+    }
+  }
+
   private companion object {
     /** The helper deletes and recreates this file per test. */
     const val TEST_DATABASE: String = "hako-migration-test.db"

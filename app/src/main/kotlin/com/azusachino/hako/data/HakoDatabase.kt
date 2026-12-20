@@ -228,6 +228,8 @@ data class ActivityEventEntity(
   val timestamp: Instant,
   val itemId: String,
   val itemTitles: Titles,
+  /** AC-9's stored display title, as it was when the row was written (rule 13's `itemTitle`). */
+  val itemTitle: String? = null,
   val kind: Kind,
   val source: ActivitySource,
   val previousStatus: Status,
@@ -577,9 +579,23 @@ object HakoMigrations {
       }
     }
 
+  /**
+   * v7 gives Rule 13's rows the stored display title rule 13's text always promised beside the
+   * names (AC-67): a row snapshots `title` too, so it still names a removed item whose titles the
+   * action never learned — the owner's 02:00 add read *(untitled)* once the item was gone. Existing
+   * rows arrive with it empty, exactly as the column starts; their `itemTitles` snapshots stay
+   * untouched.
+   */
+  val MIGRATION_6_7: Migration =
+    object : Migration(6, 7) {
+      override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE activity_log ADD COLUMN itemTitle TEXT")
+      }
+    }
+
   /** Every migration an existing install may need, oldest first. */
   val ALL: List<Migration> =
-    listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+    listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 }
 
 @Database(
@@ -592,7 +608,7 @@ object HakoMigrations {
       InboxEntity::class,
       ActivityEventEntity::class,
     ],
-  version = 6,
+  version = 7,
 )
 @ColumnTypeConverters(HakoConverters::class)
 abstract class HakoDatabase : RoomDatabase() {
@@ -637,6 +653,7 @@ fun ActivityEvent.row(): ActivityEventEntity =
     timestamp = timestamp,
     itemId = itemId,
     itemTitles = itemTitles,
+    itemTitle = itemTitle,
     kind = kind,
     source = source,
     previousStatus = previousStatus,
@@ -652,6 +669,7 @@ fun ActivityEventEntity.toModel(): ActivityEvent =
     timestamp = timestamp,
     itemId = itemId,
     itemTitles = itemTitles,
+    itemTitle = itemTitle,
     kind = kind,
     source = source,
     previousStatus = previousStatus,

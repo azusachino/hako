@@ -209,6 +209,8 @@ data class BackupActivityEvent(
   @Serializable(with = InstantIso8601Serializer::class) val timestamp: Instant,
   val itemId: String,
   val itemTitles: BackupTitles,
+  /** Rule 13's stored-title snapshot; a file written before it arrived reads as `null`. */
+  val itemTitle: String? = null,
   val kind: Kind,
   val source: ActivitySource,
   val previousStatus: Status,

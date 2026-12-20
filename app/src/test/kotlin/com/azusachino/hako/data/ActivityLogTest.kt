@@ -6,6 +6,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -72,6 +73,56 @@ class ActivityLogTest {
     assertEquals(1, plusOne.newProgress)
     assertEquals(1, plusOne.delta)
     assertEquals(Status.CURRENT, plusOne.newStatus)
+  }
+
+  /**
+   * Rule 13's title snapshots through the wiring: the rows a repository action appends carry the
+   * names and the stored display title the item had when the action ran — read from the rows the
+   * same transaction wrote, because an add's display data is written beside the save, after the
+   * engine's state was built. A row keeps naming the work once the item is renamed, removed, or
+   * lost (the owner's 02:00 add read "(untitled)" while its row carried no names at all).
+   */
+  @Test
+  fun anAddAppendsItsRowWithTheNamesAndStoredTitleTheItemHadWhenItRan() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.addItem(
+      itemId = "an-item",
+      title = "Frieren",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = null,
+      links = emptyList(),
+      titles = Titles(original = "葬送のフリーレン", english = "Frieren: Beyond Journey's End"),
+    )
+
+    val row = database.hakoDao().activityLog().single()
+    assertEquals(
+      Titles(original = "葬送のフリーレン", english = "Frieren: Beyond Journey's End"),
+      row.itemTitles,
+    )
+    assertEquals("Frieren", row.itemTitle)
+  }
+
+  /** An imported item carries no names per language; its row still names it by its stored title. */
+  @Test
+  fun aLogOnAnImportedItemNamesItFromItsStoredTitle() = runTest {
+    val repository = newRepository(database, scheduler)
+    repository.importItem(
+      itemId = "an-import",
+      title = "Imported Work",
+      kind = Kind.BOOK,
+      status = Status.CURRENT,
+      progress = 10,
+      total = null,
+      links = emptyList(),
+    )
+
+    repository.increment("an-import")
+
+    // The import itself appends nothing (rule 13), so the increment's row is the only one.
+    val row = database.hakoDao().activityLog().single()
+    assertEquals("an-import", row.itemId)
+    assertEquals("Imported Work", row.itemTitle)
   }
 
   /** A pull appends its `REMOTE_PULL` row only where local state actually advanced (rule 13). */
