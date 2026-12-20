@@ -411,6 +411,46 @@ class ExplorePresenterTest {
   }
 
   /**
+   * The session keys each source by its own dimension — AniList's trending read has no tag — so a
+   * Bangumi tag picked while away never misses AniList's snapshot: the grid AniList already sent
+   * comes back on the swap, and the limit is not spent on pages already on screen.
+   */
+  @Test
+  fun aTagPickedBetweenAniListVisitsDoesNotRefetchAniList() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+        aniListReplies = listOf(OK to anilistPage(ANILIST_MEDIA_ONE)),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val aniList = awaitState {
+        it.source == ExploreScreen.Source.ANILIST && !it.loading && it.cards.size == 1
+      }
+      assertEquals("3001", aniList.cards[0].remoteId)
+
+      aniList.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.BANGUMI))
+      val bangumi = awaitState {
+        it.source == ExploreScreen.Source.BANGUMI && !it.loading && it.cards.size == 1
+      }
+      bangumi.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      val tagged = awaitState { it.selectedTag == "日常" && !it.loading && it.cards.size == 1 }
+      assertEquals("1001", tagged.cards[0].remoteId)
+
+      tagged.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      val again = awaitState {
+        it.source == ExploreScreen.Source.ANILIST && !it.loading && it.cards.size == 1
+      }
+      assertEquals("3001", again.cards[0].remoteId)
+      // AniList was asked for its first page only: the tag kept across the swaps never keyed it.
+      assertEquals(1, fake.aniListRequests.size)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * Slice 4, §12: a failed AniList page is the error state, and Retry reloads the source on screen
    * — AniList's trending, not Bangumi's.
    */

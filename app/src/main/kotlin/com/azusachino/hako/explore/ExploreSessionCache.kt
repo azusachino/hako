@@ -33,10 +33,15 @@ class ExploreSessionCache {
   private val grids = mutableMapOf<Pair<ExploreScreen.Source, String?>, Grid>()
   private var calendar: Calendar? = null
 
-  fun grid(source: ExploreScreen.Source, tag: String?): Grid? = grids[source to tag]
+  /** The key's tag: Bangumi's own dimension; AniList's trending read has none. */
+  private fun keyTag(source: ExploreScreen.Source, tag: String?): String? = tag.takeIf {
+    source == ExploreScreen.Source.BANGUMI
+  }
+
+  fun grid(source: ExploreScreen.Source, tag: String?): Grid? = grids[source to keyTag(source, tag)]
 
   fun putGrid(source: ExploreScreen.Source, tag: String?, grid: Grid) {
-    grids[source to tag] = grid
+    grids[source to keyTag(source, tag)] = grid
   }
 
   fun calendar(): Calendar? = calendar
