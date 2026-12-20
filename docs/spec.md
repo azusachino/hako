@@ -78,6 +78,7 @@ The mapping is one pure function per tracker in `:core`, tested in both directio
     5. **Unique local target**: `matchingItems.size == 1`.
     6. **Unique remote candidate in batch**: `matchingRemoteEntries.size == 1`.
     Any entry failing guards 1–6 is persisted in `inbox` with its `coverUrl` and `titles` for manual triage in `TriageSheet`.
+A pull applies its result to the state current at commit time: the reads take the network (minutes under 429s), so inside the pull's write transaction the repository re-reads what the database holds and applies only the hydrations, links and inbox rows the guards chose — skipping a hydration whose target item went away or was linked meanwhile — and a title the owner adds, edits or links while a collection read runs is never overwritten by the snapshot the reads planned against. Named test: `MidPullChangeTest.anItemAddedOrEditedWhileARule14CollectionReadIsSuspendedSurvivesThePull`.
 
 ## Acceptance criteria
 

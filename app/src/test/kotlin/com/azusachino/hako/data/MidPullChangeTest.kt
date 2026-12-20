@@ -1,0 +1,158 @@
+package com.azusachino.hako.data
+
+import android.content.Context
+import androidx.room3.withWriteTransaction
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+/**
+ * The owner's 02:00 add (the report behind this slice): a title logged on the phone while a pull
+ * was reading a 429-limited collection read vanished — no item row, no links, no owed writes —
+ * while its activity row stayed. [HakoRepository.rule14] read its state snapshot before the reads
+ * and [HakoDao.save] rewrote every table from it, so anything committed while the reads ran was
+ * overwritten: a lost update. These tests hold one collection read suspended, change the library
+ * behind it, and require every change to survive the pull — the add with its link and owed write,
+ * and an edit's progress against the hydration that merges the same item.
+ */
+@RunWith(RobolectricTestRunner::class)
+class MidPullChangeTest {
+  private lateinit var context: Context
+  private lateinit var database: HakoDatabase
+  private lateinit var scheduler: FakeScheduler
+
+  @Before
+  fun setUp() {
+    context = RuntimeEnvironment.getApplication()
+    database = newDatabase(context)
+    scheduler = FakeScheduler()
+  }
+
+  @After
+  fun tearDown() {
+    database.close()
+  }
+
+  /**
+   * A tracker whose collection read suspends until the test releases it — the tracker answering
+   * slowly (the phone's once-a-minute 429s) that opens the lost-update window. Everything else
+   * answers from the wrapped [FakeTracker].
+   */
+  private class GatedTracker(private val inner: FakeTracker) : Tracker by inner {
+    /** Completed once a collection read has entered, so the test knows the pull is inside it. */
+    val entered = CompletableDeferred<Unit>()
+
+    /** The test completes this to let the suspended collection read answer. */
+    val release = CompletableDeferred<Unit>()
+
+    override suspend fun collection(
+      token: String,
+      kind: Kind,
+    ): TrackerResult<List<RemoteEntry>> {
+      entered.complete(Unit)
+      release.await()
+      return inner.collection(token, kind)
+    }
+  }
+
+  /**
+   * The pull's collection read is suspended; behind it the owner adds a title (with its link) and
+   * logs progress on the item the suspended read is about to auto-link. When the read answers, the
+   * pull must apply its result to the state as it stands at commit time: the add keeps its item,
+   * link and owed write, and the edit keeps its progress — the hydration merges max(edit, remote).
+   */
+  @Test
+  fun anItemAddedOrEditedWhileARule14CollectionReadIsSuspendedSurvivesThePull() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      GatedTracker(
+        FakeTracker(
+          TrackerId.BANGUMI,
+          // Reads answer nothing anywhere (rule 11 marks a drained link missing), so the assertions
+          // below see exactly what the pull itself wrote and nothing a fake read added.
+          collectionEntries =
+            listOf(
+              RemoteEntry(
+                "b1",
+                Status.CURRENT,
+                progress = 5,
+                updatedAt = NOW.plusSeconds(60),
+                title = "Silent Target",
+                total = 12,
+              ),
+            ),
+        ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    // The item the suspended read will auto-link (rule 14's guards 1, 2 and 4 hold for it),
+    // seeded the door a restore uses, as Rule14PullTest does.
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "silent",
+              title = "Silent Target",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW,
+              titles = Titles(original = "Silent Target"),
+            ),
+          ),
+        )
+    }
+
+    val pull = launch { repository.pull(NOW.plusSeconds(120)) }
+    // The pull is now inside rule14's collection read — the minutes the 429s opened on the phone.
+    bangumi.entered.await()
+
+    // The owner adds a title on the phone while the pull reads…
+    repository.addItem(
+      itemId = "fresh",
+      title = "Fresh Add",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = null,
+      // The link owes its initial write (the read answered nothing), which the pull's own final
+      // drain must also leave standing.
+      links = listOf(Link(TrackerId.BANGUMI, "fresh-remote")),
+    )
+    // …and logs +4 on the very item the hydration is about to merge.
+    repository.log("silent", progress = 6)
+
+    bangumi.release.complete(Unit)
+    pull.join()
+
+    // The add survives with its link and owed write…
+    val fresh = repository.state().item("fresh")
+    assertNotNull("the item added during the pull's collection reads survives it", fresh)
+    val freshLink = fresh!!.link(TrackerId.BANGUMI)!!
+    assertEquals("fresh-remote", freshLink.remoteId)
+    assertNotNull("the add's owed write survives the pull too", freshLink.owed)
+    // …and the mid-pull edit stands: the hydration merged max(edit 6, remote 5) and kept 6.
+    val silent = repository.state().item("silent")!!
+    assertEquals("the progress logged during the pull survives its merge", 6, silent.progress)
+    // The pull's own work landed on the same item: b1 linked, born confirmed from its entry.
+    assertEquals("b1", silent.link(TrackerId.BANGUMI)!!.confirmed!!.remoteId)
+  }
+}
