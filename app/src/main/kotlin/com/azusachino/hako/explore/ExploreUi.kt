@@ -366,12 +366,13 @@ private fun CalendarSection(state: ExploreScreen.State) {
  *
  * A day is never cut mid-glyph (the owner's phone review of 2026-12-20, where M3's
  * `ScrollableTabRow` centred the selected day and slid its neighbours under the rounded container's
- * edge, leaving a half-cut "hu"): each day fills exactly a quarter of the row's width with 4dp
- * inner padding, so a pill's glyphs sit 4dp inside the item's own edges, and the row's snap fling
- * (`rememberSnapFlingBehavior`) settles every rest on whole-day boundaries — the only thing a cut
- * can ever land in is padding. The selected day is scrolled into view (`animateScrollToItem`) on
- * first layout and on every selection change, so *Today* is the pill on screen; selecting a day is
- * a local redraw, the week was read once.
+ * edge, leaving a half-cut "hu"): each day fills exactly a seventh of the row's width (`1f /
+ * DAYS_PER_WEEK`, one per day, all seven on screen) with 4dp inner padding, so a pill's glyphs sit
+ * 4dp inside the item's own edges, and the row's snap fling (`rememberSnapFlingBehavior`) settles
+ * every rest on whole-day boundaries — the only thing a cut can ever land in is padding. The
+ * selected day is scrolled into view (`animateScrollToItem`) on first layout and on every selection
+ * change, so *Today* is the pill on screen; selecting a day is a local redraw, the week was read
+ * once.
  */
 @Composable
 private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) -> Unit) {

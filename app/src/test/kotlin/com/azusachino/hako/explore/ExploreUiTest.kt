@@ -77,8 +77,8 @@ class ExploreUiTest {
         label to it.boundsInRoot
       }
     }
-    // The quarter-width days put four on screen at this width — Today scrolled into view among
-    // them.
+    // The seventh-width days (`1f / DAYS_PER_WEEK`) put all seven on screen at this width — Today
+    // scrolled into view among them.
     assertTrue("expected days on screen", onScreen.size >= 2)
     assertTrue("expected Today on screen", onScreen.any { it.first == "Today" })
     val tolerance = with(density) { 1.dp.toPx() }

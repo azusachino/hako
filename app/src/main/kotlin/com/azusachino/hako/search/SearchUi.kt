@@ -57,12 +57,12 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-59's screen, the root of AC-57's Explore tab: the shell's top bar titles the tab, so the
- * screen draws no bar of its own. Below it a pinned `64dp` `surfaceContainerHigh` pill SearchBar
- * (Kazumi token), the kind chips, and — pre-search — the recent queries and *Create local item*. A
- * query's answers stream in per pinned plugin: each result row carries its plugin, its total when
- * the tracker sent one and, when the collection already links it, the `In Collection` badge that
- * opens the item instead of the Add & Track sheet. A later slice adds the popular and calendar
- * sections around the bar.
+ * screen draws no bar of its own. Below it the stock M3 `SearchBar` at its standard height (the
+ * default `surfaceContainerHigh` pill — see [SearchField]), the kind chips, and — pre-search — the
+ * recent queries and *Create local item*. A query's answers stream in per pinned plugin: each
+ * result row carries its plugin, its total when the tracker sent one and, when the collection
+ * already links it, the `In Collection` badge that opens the item instead of the Add & Track sheet.
+ * A later slice adds the popular and calendar sections around the bar.
  */
 @CircuitInject(SearchScreen::class, AppScope::class)
 @Inject

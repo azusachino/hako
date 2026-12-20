@@ -372,10 +372,11 @@ width, not a grid of timeline cards.)*
 *(Owner phone review 2026-12-20, as landed: the `ScrollableTabRow` centred the
 selected day and slid its neighbours under the rounded container's edge — a
 half-cut day read "hu" — so the selector is one snapped `LazyRow` of day
-pills instead, each day a quarter of the row's width with 4dp inner padding
-and a `rememberSnapFlingBehavior` rest: a cut can only ever land in padding,
-never a glyph. The selected day — *Today* — is scrolled into view on first
-layout and on every selection change; the pill still rides the selected day's
+pills instead, each day a seventh of the row's width (one per day, all seven
+on screen) with 4dp inner padding and a `rememberSnapFlingBehavior` rest: a
+cut can only ever land in padding, never a glyph. The selected day — *Today*
+— is scrolled into view on first layout and on every selection change; the
+pill still rides the selected day's
 own background, and a day keeps `Role.Tab` selection semantics.)*
 
 ### 5.3 AniList trending
