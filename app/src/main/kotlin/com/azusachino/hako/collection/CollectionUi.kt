@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +56,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,8 +74,6 @@ import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.shell.CollectionScreen
 import com.azusachino.hako.shell.CollectionScreen.Event
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
-import com.azusachino.hako.ui.components.ConnectedButtonGroup
-import com.azusachino.hako.ui.components.ConnectedOption
 import com.azusachino.hako.ui.components.PillTab
 import com.azusachino.hako.ui.components.TabBar
 import com.azusachino.hako.ui.components.TonalCard
@@ -80,7 +84,7 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-65 and AC-66's full shelf: the pill status tabs with their live counts, the kind chips, the
- * count + Sort menu + inline expandable search + `ConnectedButtonGroup` Grid/List row, and the
+ * count + Sort menu + inline expandable search + the stock segmented Grid/List toggle, and the
  * entries themselves — AC-66's clean-cover poster cards (metadata in a footer below the art, never
  * over it) or horizontal tonal list tiles. The shell's own flat top bar titles the tab, so this
  * screen draws no bar of its own. AC-38's pull-to-refresh wraps the shelf, over the same one-shot
@@ -153,17 +157,44 @@ private fun FilterRow(
         contentDescription = if (searching) "Close search" else "Search",
       )
     }
-    ConnectedButtonGroup(
-      options =
-        listOf(
-          ConnectedOption(CollectionViewMode.GRID, "Grid"),
-          ConnectedOption(CollectionViewMode.LIST, "List"),
-        ),
-      selected = state.viewMode,
-      onSelect = { mode -> state.eventSink(Event.SelectView(mode)) },
-    )
+    ViewToggle(state)
   }
 }
+
+/**
+ * AC-66's Grid/List toggle, the stock M3 `SingleChoiceSegmentedButtonRow` with icon-only segments:
+ * the owner's phone review (2026-12-20) caught the text labels wrapping to "Gri d" when the row
+ * squeezed the toggle, and an icon sized to its content cannot wrap. The label rides the segment as
+ * its content description, so the toggle is still the node the tests and a screen reader read.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ViewToggle(state: CollectionScreen.State) {
+  val options =
+    listOf(
+      CollectionViewMode.GRID to R.drawable.ic_nav_grid_view,
+      CollectionViewMode.LIST to R.drawable.ic_nav_list,
+    )
+  SingleChoiceSegmentedButtonRow {
+    options.forEachIndexed { index, (mode, icon) ->
+      SegmentedButton(
+        selected = state.viewMode == mode,
+        onClick = { state.eventSink(Event.SelectView(mode)) },
+        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        modifier = Modifier.semantics { contentDescription = viewModeLabel(mode) },
+        label = { Icon(painterResource(icon), contentDescription = null) },
+      )
+    }
+  }
+}
+
+/** The toggle segments' names, as the screen reader and the tests read them. */
+private fun viewModeLabel(mode: CollectionViewMode): String =
+  when (mode) {
+    CollectionViewMode.GRID -> "Grid"
+    CollectionViewMode.LIST -> "List"
+  }
 
 /** AC-65: the sort menu, the three orders the spec names. */
 @Composable
@@ -238,9 +269,7 @@ private fun Shelf(state: CollectionScreen.State) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (state.entries.isEmpty()) {
-          item(span = { GridItemSpan(maxLineSpan) }) { Empty(state) }
-        } else {
+        if (!state.entries.isEmpty()) {
           items(state.entries, key = { it.id }) { entry ->
             PosterCard(
               entry = entry,
@@ -248,6 +277,10 @@ private fun Shelf(state: CollectionScreen.State) {
               onSetStatus = { status -> state.eventSink(Event.SetStatus(entry.id, status)) },
             )
           }
+        } else if (state.loaded) {
+          // An empty shelf draws its state only once the library's first load has landed; before
+          // it, the shelf is unknown and draws nothing (the return-to-Collection ghost).
+          item(span = { GridItemSpan(maxLineSpan) }) { Empty(state) }
         }
       }
     CollectionViewMode.LIST ->
@@ -256,9 +289,7 @@ private fun Shelf(state: CollectionScreen.State) {
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (state.entries.isEmpty()) {
-          item { Empty(state) }
-        } else {
+        if (!state.entries.isEmpty()) {
           items(state.entries, key = { it.id }) { entry ->
             ListTile(
               entry = entry,
@@ -266,6 +297,8 @@ private fun Shelf(state: CollectionScreen.State) {
               onSetStatus = { status -> state.eventSink(Event.SetStatus(entry.id, status)) },
             )
           }
+        } else if (state.loaded) {
+          item { Empty(state) }
         }
       }
   }
@@ -298,14 +331,25 @@ private fun PosterCard(
           entry.title,
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.SemiBold,
+          // The fixed two-line footer keeps every card in a row one height, the way Explore's
+          // poster card does; a one-line title no longer shortens its card.
+          minLines = 2,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // One meta row at a fixed height over the reserved title lines: nothing in the footer is
+        // content-driven, so a long progress label can wrap (and a tall meta line can stretch its
+        // card) no more — every card in a grid row measures the same.
+        Row(
+          modifier = Modifier.fillMaxWidth().height(MetaRowHeight),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Text(
             "${entry.kind.label()} · ${entry.progressLabel}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
           StatusMenu(entry, onSetStatus)
@@ -367,33 +411,37 @@ private fun ListTile(
   }
 }
 
-/** The cover art, or the title's first letter where no cover was confirmed (AC-29). */
+/** The cover art, or one small media icon on the tonal surface where none was confirmed (AC-29). */
 @Composable
 private fun Cover(entry: CollectionScreen.Entry) {
   val context = LocalContext.current
   if (entry.coverUrl.isNullOrBlank()) {
-    Placeholder(entry.title)
+    Placeholder()
   } else {
     SubcomposeAsyncImage(
       model = ImageRequest.Builder(context).data(entry.coverUrl).crossfade(true).build(),
       contentDescription = null,
       contentScale = ContentScale.Crop,
       modifier = Modifier.fillMaxSize(),
-      loading = { Placeholder(entry.title) },
-      error = { Placeholder(entry.title) },
+      loading = { Placeholder() },
+      error = { Placeholder() },
     )
   }
 }
 
-/** A card with no art still reads as a card: the work's first letter on its own surface. */
+/**
+ * A card with no art still reads as a card: one small media glyph — the Material `image` symbol,
+ * not the list icon the owner's round-2 review called out — at ~40% of the cover's width, tinted
+ * `onSurfaceVariant` on the tonal surface (AC-29).
+ */
 @Composable
-private fun Placeholder(title: String) {
+private fun Placeholder() {
   Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-    Text(
-      text = title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
-      style = MaterialTheme.typography.displaySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.testTag(CoverImagePlaceholderTag),
+    Icon(
+      painter = painterResource(R.drawable.ic_cover_placeholder),
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.fillMaxWidth(0.4f).aspectRatio(1f).testTag(CoverImagePlaceholderTag),
     )
   }
 }
@@ -403,7 +451,7 @@ private fun Placeholder(title: String) {
 private fun StatusMenu(entry: CollectionScreen.Entry, onSetStatus: (Status) -> Unit) {
   Box {
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }) {
+    IconButton(onClick = { open = true }, modifier = Modifier.size(MetaRowHeight)) {
       Icon(Icons.Filled.MoreVert, contentDescription = "Status of ${entry.title}")
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -451,6 +499,9 @@ private fun Empty(state: CollectionScreen.State) {
 
 /** AC-65: the tabs in the owner's order — `All`, then the five statuses. */
 private val TABS: List<CollectionTab> = CollectionTab.entries.toList()
+
+/** The poster card footer's fixed meta row height, sized to its `40dp` status menu button. */
+private val MetaRowHeight = 40.dp
 
 /** AC-65: the statuses a menu offers, in the order the owner reads them. */
 private val STATUS_ORDER: List<Status> =

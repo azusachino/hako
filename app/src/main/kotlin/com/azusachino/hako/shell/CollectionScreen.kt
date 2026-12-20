@@ -41,6 +41,13 @@ data object CollectionScreen : Screen {
     val entries: List<Entry>,
     /** AC-38: a pull-to-refresh is running; the shelf updates when the merge lands. */
     val refreshing: Boolean,
+    /**
+     * The library's first emission has landed, so an empty shelf is the truth and may draw its
+     * empty state; before it, the shelf is unknown and draws nothing — the owner's
+     * return-to-Collection ghost (review of 2026-12-20) was the pre-load frame reading as "Nothing
+     * on the shelf yet". Defaults true, so a state built by hand reads as settled.
+     */
+    val loaded: Boolean = true,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState {
     /** The library holds nothing at all, so the empty state can offer the way to start one. */

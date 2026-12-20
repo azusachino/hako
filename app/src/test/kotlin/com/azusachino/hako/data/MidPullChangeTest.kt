@@ -135,8 +135,8 @@ class MidPullChangeTest {
       kind = Kind.ANIME,
       status = Status.CURRENT,
       total = null,
-      // The link owes its initial write (the read answered nothing), which the pull's own final
-      // drain must also leave standing.
+      // The link owes its initial write (the read answered nothing): the pull's own final drain
+      // settles it — under main's missing-entry fix the absent entry is created by that write.
       links = listOf(Link(TrackerId.BANGUMI, "fresh-remote")),
     )
     // …and logs +4 on the very item the hydration is about to merge.
@@ -145,12 +145,15 @@ class MidPullChangeTest {
     bangumi.release.complete(Unit)
     pull.join()
 
-    // The add survives with its link and owed write…
+    // The add survives with its link, and its initial write is not dropped: the final drain
+    // created the absent entry with it (the tracker answers the create), so nothing stays owed
+    // and the write is on its way — neither a lost write nor a stuck one.
     val fresh = repository.state().item("fresh")
     assertNotNull("the item added during the pull's collection reads survives it", fresh)
     val freshLink = fresh!!.link(TrackerId.BANGUMI)!!
     assertEquals("fresh-remote", freshLink.remoteId)
-    assertNotNull("the add's owed write survives the pull too", freshLink.owed)
+    assertEquals("the add's initial write was delivered, not dropped", null, freshLink.owed)
+    assertEquals("fresh-remote", freshLink.confirmed!!.remoteId)
     // …and the mid-pull edit stands: the hydration merged max(edit 6, remote 5) and kept 6.
     val silent = repository.state().item("silent")!!
     assertEquals("the progress logged during the pull survives its merge", 6, silent.progress)

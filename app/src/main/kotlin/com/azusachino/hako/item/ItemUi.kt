@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -40,7 +42,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -125,10 +127,14 @@ class ItemUi : Ui<ItemScreen.State> {
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         item(key = "header") { Header(state) }
-        if (state.gone) {
+        if (state.loaded && state.gone) {
           item(key = "gone") { Gone() }
-        } else {
+        } else if (state.loaded) {
+          // The item is unknown until the library's first emission: nothing draws but the empty
+          // header frame — not the "(untitled)" headline, not the *gone* ghost (the owner's phone
+          // review of 2026-12-20, round 3).
           item(key = "actions") { ActionRow(state) }
+          item(key = "status") { StatusRow(current = state.status, sink = state.eventSink) }
           item(key = "tracking") { TrackingButton(state, onOpen = { trackingOpen = true }) }
           if (state.total != null) {
             item(key = "progress") { ProgressBar(state.progress, state.total) }
@@ -189,21 +195,27 @@ class ItemUi : Ui<ItemScreen.State> {
 }
 
 /**
- * AC-63's `Tracking` summary button — `N trackers · Synced`, or `Local only` — opening AC-64's
- * sheet; the sheet itself is the page's own view state.
+ * AC-63's `Tracking` summary button — `Tracking · N trackers · Synced`, or `Tracking · Local only`
+ * — opening AC-64's sheet. One full-width `40dp` row, start-aligned like the status row above it:
+ * the owner's phone review (2026-12-20, round 2) asked for the status and tracking controls on one
+ * grid — same height, same start edge.
  */
 @Composable
 private fun TrackingButton(state: ItemScreen.State, onOpen: () -> Unit) {
   OutlinedButton(
     onClick = onOpen,
-    modifier = Modifier.padding(horizontal = 16.dp).testTag("item.tracking"),
+    modifier =
+      Modifier.padding(horizontal = 16.dp)
+        .fillMaxWidth()
+        .height(ControlHeight)
+        .testTag("item.tracking"),
   ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text("Tracking", style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
       Text(
-        text = state.trackingSummary,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        text = "Tracking · ${state.trackingSummary}",
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -300,35 +312,40 @@ private fun Header(state: ItemScreen.State) {
           ),
       )
     }
-    Row(
-      modifier =
-        Modifier.align(Alignment.BottomStart)
-          .fillMaxWidth()
-          .windowInsetsPadding(WindowInsets.statusBars)
-          .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp),
-      horizontalArrangement = Arrangement.spacedBy(16.dp),
-      verticalAlignment = Alignment.Bottom,
-    ) {
-      Cover(coverUrl = state.coverUrl, title = state.title)
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-        Text(
-          text = state.title,
-          style = MaterialTheme.typography.headlineSmall,
-          maxLines = 3,
-          overflow = TextOverflow.Ellipsis,
-        )
-        state.otherTitles.forEach { other ->
+    // Before the library's first emission the item is unknown: the frame draws its backdrop alone
+    // — no title, no poster, no names, never the "(untitled)" placeholder (the owner's phone
+    // review of 2026-12-20, round 3; Collection's `loaded` gate for the same pre-load ghost).
+    if (state.loaded) {
+      Row(
+        modifier =
+          Modifier.align(Alignment.BottomStart)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Bottom,
+      ) {
+        Cover(coverUrl = state.coverUrl, title = state.title)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
           Text(
-            text = other,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            text = state.title,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
           )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Chip(state.kind.label(), MaterialTheme.colorScheme.secondaryContainer)
-          Chip(state.status.label(), MaterialTheme.colorScheme.tertiaryContainer)
+          state.otherTitles.forEach { other ->
+            Text(
+              text = other,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip(state.kind.label(), MaterialTheme.colorScheme.secondaryContainer)
+            Chip(state.status.label(), MaterialTheme.colorScheme.tertiaryContainer)
+          }
         }
       }
     }
@@ -381,18 +398,20 @@ private fun Chip(text: String, container: Color) {
 }
 
 /**
- * AC-10's three actions in one row: the status menu (the same five statuses the old chips offered),
- * the progress label, which opens *correct progress* (rule 4), and a large +1.
+ * AC-10's progress on one full-width row: the label, which opens *correct progress* (rule 4),
+ * centered with the + control after it, both on the page's `40dp` grid. The lone pill jammed
+ * against the row's end was the owner's phone review's round-2 catch (2026-12-20). `ItemScreen` has
+ * no decrement or set-progress event — rule 4's correction dialog is the one way down — so no −
+ * control is invented; the + centers after the text instead. At a known total the + disables: the
+ * count has nowhere to go.
  */
 @Composable
 private fun ActionRow(state: ItemScreen.State) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.Center,
   ) {
-    StatusMenu(current = state.status, sink = state.eventSink)
-    Spacer(Modifier.weight(1f))
     Text(
       text = state.progressLine(),
       style = MaterialTheme.typography.titleLarge,
@@ -403,24 +422,46 @@ private fun ActionRow(state: ItemScreen.State) {
           }
           .padding(horizontal = 8.dp, vertical = 4.dp),
     )
-    FilledTonalButton(
+    Spacer(Modifier.width(8.dp))
+    FilledTonalIconButton(
       onClick = { state.eventSink(ItemScreen.Event.Increment) },
-      modifier = Modifier.height(52.dp),
-      contentPadding = PaddingValues(horizontal = 24.dp),
+      enabled = state.total?.let { total -> state.progress < total } ?: true,
+      modifier = Modifier.size(ControlHeight).testTag("item.increment"),
     ) {
-      Text(text = "+1", style = MaterialTheme.typography.titleMedium)
+      Icon(Icons.Filled.Add, contentDescription = "Add one")
     }
   }
 }
 
 /**
- * AC-10: the local status, one menu entry each; a change owes every link its new target (rule 2).
+ * AC-10's status control, the page's second full-width row: one `40dp` `Status: <label> ▾` line
+ * opening the menu, aligned with the Tracking row below it — same height, same start edge. The
+ * header's chip stays the status *display*; this row is the control that changes it, owed to every
+ * link at once (rule 2). The old bare outlined button repeated the chip's word with no function of
+ * its own, the owner's round-2 review's catch.
  */
 @Composable
-private fun StatusMenu(current: Status, sink: (ItemScreen.Event) -> Unit) {
-  var open by remember { mutableStateOf(false) }
-  Box {
-    OutlinedButton(onClick = { open = true }) { Text(current.label()) }
+private fun StatusRow(current: Status, sink: (ItemScreen.Event) -> Unit) {
+  Box(Modifier.padding(horizontal = 16.dp)) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(
+      onClick = { open = true },
+      modifier = Modifier.fillMaxWidth().height(ControlHeight).testTag("item.status"),
+    ) {
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Status: ${current.label()}",
+          style = MaterialTheme.typography.labelLarge,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+      }
+    }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       Status.entries.forEach { status ->
         DropdownMenuItem(
@@ -711,6 +752,9 @@ private fun Status.label(): String =
 
 private val HeaderHeight: Dp = 260.dp
 private val CoverWidth: Dp = 120.dp
+
+/** The detail page's control grid: the height the status, tracking and stepper controls share. */
+private val ControlHeight: Dp = 40.dp
 private val RelatedCardWidth: Dp = 110.dp
 private const val COVER_ASPECT_RATIO = 1.5f
 

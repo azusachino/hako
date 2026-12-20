@@ -25,11 +25,19 @@ import kotlinx.serialization.Serializable
 data class ItemScreen(val itemId: String) : Screen {
   data class State(
     val gone: Boolean,
+    /**
+     * The library's first emission has landed, so the header may draw its title and cover and
+     * *gone* is the truth; before it the item is unknown and the page draws an empty header frame —
+     * never the "(untitled)" placeholder or the *gone* ghost (the owner's phone review of
+     * 2026-12-20, round 3). Defaults true, so a state built by hand reads as settled.
+     */
+    val loaded: Boolean = true,
     val title: String,
     /**
      * AC-31: the cover the header draws large and, blurred, behind it, read off the item's links in
-     * the trackers' own order; `null` when no link confirmed one, and the header draws a
-     * placeholder with [title]'s first letter instead.
+     * the trackers' own order and falling back to the item's own app-owned cover when no link
+     * confirmed one; `null` when neither has one, and the header draws a placeholder with [title]'s
+     * first letter instead.
      */
     val coverUrl: String?,
     /**

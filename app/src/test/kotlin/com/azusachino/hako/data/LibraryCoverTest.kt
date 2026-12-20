@@ -40,6 +40,66 @@ class LibraryCoverTest {
     assertEquals("https://example.test/anilist.jpg", library.cover(ITEM))
   }
 
+  /**
+   * Bangumi and AniList both confirmed: Bangumi's cover wins, whichever order the links were stored
+   * in — [theCoverFollowsTheTrackerOrder] holds this read in display order.
+   */
+  @Test
+  fun bangumiWinsWhenBothItAndAniListAreConfirmed() {
+    val library =
+      libraryOf(
+        Link(TrackerId.BANGUMI, "1001", confirmed = entry(TrackerId.BANGUMI)),
+        Link(TrackerId.ANILIST, "2001", confirmed = entry(TrackerId.ANILIST)),
+      )
+
+    assertEquals("https://example.test/bangumi.jpg", library.cover(ITEM))
+  }
+
+  /**
+   * The owner's phone review (2026-12-20, round 3): a link whose entry the tracker no longer holds
+   * (*missing*, rule 11) keeps no confirmed cover, and the item's own app-owned cover — the art the
+   * add flow stored and Home shows — answers instead of the placeholder.
+   */
+  @Test
+  fun aMissingLinkFallsBackToTheItemsOwnCover() {
+    val library =
+      Library(
+        items =
+          listOf(
+            item(
+              links = listOf(Link(TrackerId.BANGUMI, "1001", missing = true)),
+              coverUrl = "https://example.test/local.jpg",
+            ),
+          ),
+      )
+
+    assertEquals("https://example.test/local.jpg", library.cover(ITEM))
+  }
+
+  /** A blank confirmed cover is not a cover: the item's own app-owned art answers instead. */
+  @Test
+  fun aBlankConfirmedCoverFallsBackToTheItemsOwnCover() {
+    val library =
+      Library(
+        items =
+          listOf(
+            item(
+              links =
+                listOf(
+                  Link(
+                    TrackerId.BANGUMI,
+                    "1001",
+                    confirmed = entry(TrackerId.BANGUMI).copy(coverUrl = "  "),
+                  ),
+                ),
+              coverUrl = "https://example.test/local.jpg",
+            ),
+          ),
+      )
+
+    assertEquals("https://example.test/local.jpg", library.cover(ITEM))
+  }
+
   /** AC-29: an item with no links has nothing to show, so the grid draws its placeholder. */
   @Test
   fun anItemWithoutLinksHasNoCover() {
@@ -95,7 +155,7 @@ class LibraryCoverTest {
 
   private fun libraryOf(vararg links: Link): Library = Library(items = listOf(item(links.toList())))
 
-  private fun item(links: List<Link>): Item =
+  private fun item(links: List<Link>, coverUrl: String? = null): Item =
     Item(
       id = ITEM,
       kind = Kind.ANIME,
@@ -104,6 +164,7 @@ class LibraryCoverTest {
       total = 12,
       statusChangedAt = NOW,
       links = links,
+      coverUrl = coverUrl,
     )
 
   private fun entry(tracker: TrackerId): RemoteEntry =

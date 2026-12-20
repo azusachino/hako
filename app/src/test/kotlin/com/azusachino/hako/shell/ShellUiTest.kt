@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
@@ -61,7 +62,7 @@ class ShellUiTest {
       else -> "OTHER_CONTENT"
     }
 
-  private fun show() {
+  private fun show(signedIn: Set<TrackerId> = setOf(TrackerId.ANILIST)) {
     val circuit =
       Circuit.Builder()
         .addPresenterFactory { _, _, _ ->
@@ -91,6 +92,7 @@ class ShellUiTest {
               ShellScreen.State(
                 selected = Destination.HOME,
                 sync = SyncPill.SYNCED,
+                signedIn = signedIn,
                 navStack = navStack,
                 eventSink = events::add,
               ),
@@ -156,7 +158,34 @@ class ShellUiTest {
   }
 
   /**
-   * AC-57: the bar and the Sync pill send the presenter their events, and nothing navigates itself.
+   * AC-37 (2026-12-20): the pill's tap opens the per-tracker sheet, whose *Sync now* is what sends
+   * the pull-and-drain event the tap itself used to send.
+   */
+  @Test
+  fun thePillOpensTheSheetWhoseSyncNowSendsTheSync() {
+    show()
+
+    compose.onNodeWithTag("shell.syncPill").performClick()
+
+    compose.onNodeWithText("Sync status").assertIsDisplayed()
+    compose.onNodeWithText("AniList — synced").assertIsDisplayed()
+    compose.onNodeWithText("Sync now").performClick()
+
+    assertEquals(listOf(ShellScreen.Event.Sync), events)
+  }
+
+  /** AC-37 (2026-12-20): with no tracker signed in, the bar carries no pill at all. */
+  @Test
+  fun thePillHidesWhenNoTrackerIsSignedIn() {
+    show(signedIn = emptySet())
+
+    compose.onNodeWithTag("shell.topBar").assertIsDisplayed()
+    compose.onNodeWithTag("shell.syncPill").assertDoesNotExist()
+  }
+
+  /**
+   * AC-57: the bar and the pill sheet send the presenter their events, and nothing navigates
+   * itself.
    */
   @Test
   fun theBarAndThePillSendTheirEvents() {
@@ -172,7 +201,6 @@ class ShellUiTest {
         ShellScreen.Event.Select(Destination.COLLECTION),
         ShellScreen.Event.Select(Destination.EXPLORE),
         ShellScreen.Event.Select(Destination.SETTINGS),
-        ShellScreen.Event.Sync,
       ),
       events,
     )

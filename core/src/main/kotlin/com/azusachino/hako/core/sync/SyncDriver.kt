@@ -89,10 +89,48 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
       is TrackerResult.Failed -> link.copy(owed = failed(owed, read.failure, now))
       is TrackerResult.Ok -> {
         val entry = read.value
-        if (entry == null) link.copy(missing = true) // rule 11
+        // Rule 2: an owed write is meant to make the remote entry match the item, so an entry the
+        // read cannot find is created by the write (AniList's SaveMediaListEntry and Bangumi's
+        // collection POST create it); on success the write confirms and the missing flag clears.
+        // Rule 11 keeps holding where nothing is owed: a drain never reaches a link without an
+        // owed write, and a pull marks such a link missing, writing nothing.
+        if (entry == null) create(item, link, owed, tracker, token, now)
         else write(item, link, owed, entry, tracker, token, now)
       }
     }
+
+  /**
+   * Rule 2's create: with no entry to compare against (rules 3 and 4), the whole target is written.
+   */
+  private suspend fun create(
+    item: Item,
+    link: Link,
+    owed: OwedWrite,
+    tracker: Tracker,
+    token: String,
+    now: Instant,
+  ): Link {
+    val status = owed.status ?: item.status
+    val progress =
+      ProgressMapping.toRemote(link.tracker, item.kind, owed.progress ?: item.progress, link.offset)
+    return when (val written = tracker.write(token, link.remoteId, item.kind, status, progress)) {
+      is TrackerResult.Failed ->
+        // The entry is still absent remotely; rule 10 books the attempt and its next due time.
+        link.copy(missing = true, owed = failed(owed, written.failure, now))
+      is TrackerResult.Ok ->
+        link.copy(
+          owed = null,
+          missing = false,
+          confirmed =
+            RemoteEntry(
+              remoteId = link.remoteId,
+              status = status,
+              progress = progress,
+              updatedAt = now,
+            ),
+        )
+    }
+  }
 
   private suspend fun write(
     item: Item,

@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,6 +26,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,8 +53,10 @@ import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
@@ -68,6 +73,10 @@ class StatsUi : Ui<StatsScreen.State> {
   override fun Content(state: StatsScreen.State, modifier: Modifier) {
     Column(modifier.fillMaxSize()) {
       LazyColumn(
+        // The list's position is this visit's: the hero leads the tab, and returning to the tab
+        // opens on it fully visible — a restored mid-scroll frame clipped the hero under the app
+        // bar (the owner's phone review of 2026-12-20), so the state does not survive the tab.
+        state = remember { LazyListState() },
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -170,7 +179,7 @@ private fun ActivityOverTime(state: StatsScreen.State) {
         Chart.HEATMAP -> Heatmap(state.weeks)
       }
       Text(
-        "Net units per UTC day — same-day corrections net out, and a day never reads below zero.",
+        "Net units logged per day",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -178,32 +187,57 @@ private fun ActivityOverTime(state: StatsScreen.State) {
   }
 }
 
-/** AC-70's 14-day bar chart: one bottom-aligned bar per UTC day, in day order. */
+/**
+ * AC-70's 14-day bar chart, on a baseline with day labels: one bottom-aligned bar per UTC day in
+ * day order, the window's first and last days named — the owner's phone review (2026-12-20) read a
+ * single bar as a floating green block, and the baseline and labels give it its frame.
+ */
 @Composable
 private fun Bars(days: List<StatsScreen.DayUnits>) {
   val tallest = days.maxOfOrNull { it.units }?.coerceAtLeast(1) ?: 1
-  Row(
-    modifier = Modifier.fillMaxWidth().height(96.dp),
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
-    verticalAlignment = Alignment.Bottom,
-  ) {
-    days.forEach { day ->
-      Box(
-        modifier =
-          Modifier.weight(1f)
-            .fillMaxHeight(day.units / tallest.toFloat())
-            .clip(RoundedCornerShape(3.dp))
-            .background(
-              if (day.units > 0) {
-                MaterialTheme.colorScheme.primary
-              } else {
-                MaterialTheme.colorScheme.surfaceContainerHighest
-              },
-            ),
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth().height(96.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.Bottom,
+    ) {
+      days.forEach { day ->
+        Box(
+          modifier =
+            Modifier.weight(1f)
+              .fillMaxHeight(day.units / tallest.toFloat())
+              .clip(RoundedCornerShape(3.dp))
+              .background(
+                if (day.units > 0) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+              ),
+        )
+      }
+    }
+    // The line every bar stands on: a zero day is a gap on it, not the absence of a chart.
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth()) {
+      Text(
+        dayLabel(days.first().day),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(Modifier.weight(1f))
+      Text(
+        dayLabel(days.last().day),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }
 }
+
+/** The chart's day labels: the locale's own short numeric date — a position, not prose. */
+private fun dayLabel(day: LocalDate): String =
+  day.format(DateTimeFormatter.ofPattern("M/d", Locale.getDefault()))
 
 /** AC-70's 12-week heatmap: seven rows of twelve cells, one cell per UTC day, oldest week left. */
 @Composable
@@ -274,7 +308,9 @@ private fun InProgress(state: StatsScreen.State) {
 /** AC-71's Recent log: the newest rows, each opening its item on a tap. */
 @Composable
 private fun Recent(state: StatsScreen.State) {
-  TonalCard {
+  // Full width like the section cards beside it, so an empty log cannot leave the card at half
+  // the row (the earlier review's finding).
+  TonalCard(modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(
         "Recent log",
@@ -373,9 +409,15 @@ private fun PlaceholderLetter(title: String) {
   }
 }
 
-/** The row's timestamp, read in UTC — the same days the charts and the aggregator count by. */
+/**
+ * The row's timestamp, the locale's own short date-time, read in UTC — the same days the charts and
+ * the aggregator count by. The pattern the review replaced built `M12 20, 01:05` on the owner's
+ * phone, a `Locale.ROOT` artifact no reader could parse.
+ */
 private fun timestamp(at: Instant): String =
-  DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ROOT).format(at.atZone(ZoneOffset.UTC))
+  DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+    .withLocale(Locale.getDefault())
+    .format(at.atZone(ZoneOffset.UTC))
 
 /** The Activity-over-time card's two drawings. */
 private enum class Chart {
