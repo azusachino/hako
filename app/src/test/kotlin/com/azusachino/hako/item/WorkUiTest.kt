@@ -9,7 +9,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.TrackerId
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +56,20 @@ class WorkUiTest {
     assertEquals(listOf<WorkScreen.Event>(WorkScreen.Event.Add), events)
   }
 
+  /**
+   * The owner's round-2 review: the pushed sheet drew a blank grey screen over the work — the add
+   * sheet draws over the still-visible page instead.
+   */
+  @Test
+  fun theAddSheetDrawsOverTheStillVisiblePage() {
+    compose.setContent { WorkUi().Content(state().copy(add = ADD_STATE), Modifier) }
+
+    compose.onNodeWithText("Add to Collection").assertIsDisplayed()
+    compose.onNodeWithText("Mark Finished").assertIsDisplayed()
+    // The page is still there behind the sheet.
+    compose.onAllNodesWithText("SAKAMOTO DAYS").onFirst().assertIsDisplayed()
+  }
+
   private fun state() =
     WorkScreen.State(
       title = "SAKAMOTO DAYS",
@@ -65,4 +81,25 @@ class WorkUiTest {
       bangumiId = "496617",
       eventSink = {},
     )
+
+  private companion object {
+    /** The sheet's state as an open hosted sheet carries it. */
+    val ADD_STATE =
+      AddScreen.State(
+        kind = Kind.ANIME,
+        picked =
+          AddScreen.Row(
+            tracker = TrackerId.BANGUMI,
+            remoteId = "496617",
+            title = "SAKAMOTO DAYS",
+            alternateTitle = "坂本日常",
+          ),
+        total = 11,
+        counterparts = emptyList(),
+        loading = false,
+        saving = false,
+        message = null,
+        eventSink = {},
+      )
+  }
 }

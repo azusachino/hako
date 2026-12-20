@@ -39,4 +39,5 @@ internal fun SubjectDetail.drawn(): ItemScreen.Subject =
     date = date?.takeIf { it.isNotBlank() },
     platform = platform?.takeIf { it.isNotBlank() },
     score = score,
+    totalEpisodes = totalEpisodes,
   )

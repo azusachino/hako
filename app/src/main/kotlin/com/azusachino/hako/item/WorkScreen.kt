@@ -42,6 +42,11 @@ data class WorkScreen(
     /** docs/spec.md's subject display data; a Bangumi work only, `null` until it lands. */
     val subject: ItemScreen.Subject? = null,
     val bangumiId: String? = null,
+    /**
+     * The add sheet while it is open over this page (the owner's round-2 review: the pushed sheet
+     * drew a blank screen over the work) — `null` closed, so the page stays the one thing drawn.
+     */
+    val add: AddScreen.State? = null,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 

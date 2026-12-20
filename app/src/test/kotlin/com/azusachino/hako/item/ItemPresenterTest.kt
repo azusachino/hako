@@ -909,7 +909,8 @@ class ItemPresenterTest {
 
   /**
    * docs/spec.md's subject display data: the page's one Bangumi read feeds the description and the
-   * header's info rows — the summary, the tags, the air date, the platform and the rating, kept
+   * header's info rows — the summary, the tags, the air date, the platform, the rating and the
+   * episode count (the airing anime's list takes it when the item's own total is still null) — kept
    * under the Bangumi link's own id.
    */
   @Test
@@ -927,6 +928,50 @@ class ItemPresenterTest {
       assertEquals("2025-01-11", state.subject!!.date)
       assertEquals("TV", state.subject!!.platform)
       assertEquals(5.8, state.subject!!.score)
+      assertEquals(12, state.subject!!.totalEpisodes)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The owner's round-2 review: the item page shows the same names the work's page showed — a name
+   * the add flow stored that no link ever confirmed still sits under the title.
+   */
+  @Test
+  fun theHeaderCarriesTheStoredNamesNoLinkConfirmed() = runTest {
+    val repository = repository()
+    repository.addItem(
+      itemId = ITEM_ID,
+      title = "フールナイト",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = null,
+      // The link confirmed the native name only; the localized one never reached an entry.
+      links =
+        listOf(
+          Link(
+            TrackerId.BANGUMI,
+            REMOTE_ID,
+            confirmed =
+              RemoteEntry(
+                remoteId = REMOTE_ID,
+                status = Status.CURRENT,
+                progress = 0,
+                updatedAt = NOW,
+                titles = Titles(original = "フールナイト"),
+              ),
+          ),
+        ),
+      // AC-58: the pick's own names the add flow recorded, both of them.
+      titles = Titles(original = "フールナイト", localized = "愚者之夜"),
+      now = NOW,
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.loaded && !it.gone }
+
+      assertEquals("フールナイト", state.title)
+      assertEquals(listOf("愚者之夜"), state.otherTitles)
       cancelAndIgnoreRemainingEvents()
     }
   }

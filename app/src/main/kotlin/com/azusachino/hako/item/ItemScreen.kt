@@ -91,6 +91,11 @@ data class ItemScreen(val itemId: String) : Screen {
     val date: String?,
     val platform: String?,
     val score: Double?,
+    /**
+     * The subject's own episode count, when it knows one: the episode list of the airing anime
+     * whose item total is still null takes it from here (the owner's round-2 review).
+     */
+    val totalEpisodes: Int? = null,
   ) {
     /** Whether the description section draws at all: a summary or a tag to show. */
     val describable: Boolean

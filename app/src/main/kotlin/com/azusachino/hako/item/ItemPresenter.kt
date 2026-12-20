@@ -83,9 +83,22 @@ class ItemPresenter(
     val settled = library ?: Library()
     val item = settled.item(screen.itemId)
     val title = settled.title(screen.itemId)
-    // AC-12's per-link states keep their own order; a row joins on its tracker, never on position.
+    // AC-31's per-link states keep their own order; a row joins on its tracker, never on position.
     val syncs =
       item?.let { settled.trackers(it) }.orEmpty().associate { row -> row.tracker to row.state }
+    // The header's names: the links' confirmed names merged field by field with the item's own
+    // stored ones — the names the add flow recorded (AC-58) — so a link that never confirmed a
+    // name (or confirmed fewer) does not drop what the work's own page showed (the owner's
+    // round-2 review: 愚者之夜 missing on the item page).
+    val confirmedNames = settled.titles(screen.itemId)
+    val ownNames = item?.titles ?: Titles()
+    val names =
+      Titles(
+        original = confirmedNames.original ?: ownNames.original,
+        localized = confirmedNames.localized ?: ownNames.localized,
+        romaji = confirmedNames.romaji ?: ownNames.romaji,
+        english = confirmedNames.english ?: ownNames.english,
+      )
 
     // AC-32: one read per screen, and once more each time Retry asks. The item's first emission is
     // what makes the links known, so the read waits for it instead of racing the library.
@@ -130,7 +143,7 @@ class ItemPresenter(
       loaded = library != null,
       title = title,
       coverUrl = settled.cover(screen.itemId),
-      otherTitles = settled.titles(screen.itemId).otherThan(title),
+      otherTitles = names.otherThan(title),
       kind = item?.kind ?: Kind.ANIME,
       status = item?.status ?: Status.PLANNING,
       progress = item?.progress ?: 0,

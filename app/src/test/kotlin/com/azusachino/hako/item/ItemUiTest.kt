@@ -126,6 +126,92 @@ class ItemUiTest {
     compose.onNodeWithText("漫画改").assertIsDisplayed()
   }
 
+  /**
+   * The owner's round-2 review: the brand mark tinted as a mask drew a grey square — the action is
+   * Mihon's web action, an outlined public icon, the label carrying the name.
+   */
+  @Test
+  fun theBangumiActionIsTheWebActionNotTheBrandMark() {
+    compose.setContent { ItemUi().Content(state(bangumiId = "496617"), Modifier) }
+
+    compose.onNodeWithContentDescription("Open in browser").assertIsDisplayed()
+    compose.onNodeWithText("Bangumi").assertIsDisplayed()
+  }
+
+  /** The owner's round-2 review: one linked tracker reads "1 tracker", never "1 trackers". */
+  @Test
+  fun theTrackingActionReadsOneTrackerSingular() {
+    compose.setContent { ItemUi().Content(state(*oneRow().toTypedArray()), Modifier) }
+
+    compose.onNodeWithText("1 tracker").assertIsDisplayed()
+    compose.onNodeWithText("1 trackers").assertDoesNotExist()
+  }
+
+  /**
+   * The owner's round-2 review: the expand chevron sat on the third line's glyphs — Mihon's
+   * `MangaSummary` has it below the text, the gradient fading the cut.
+   */
+  @Test
+  fun theCollapsedChevronSitsBelowTheTextNeverOnAGlyph() {
+    val summary =
+      "First line of the summary.\nSecond line of the summary.\nThird line of the summary.\n" +
+        "Fourth line of the summary.\nFifth line of the summary."
+    compose.setContent {
+      ItemUi().Content(state(subject = SUBJECT.copy(summary = summary)), Modifier)
+    }
+
+    val text =
+      compose.onNodeWithText(summary, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val chevron =
+      compose
+        .onNodeWithContentDescription("Expand", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .boundsInRoot
+
+    assertTrue(
+      "the chevron's top ${chevron.top} must sit at or below the third line's bottom " +
+        "${text.bottom}, less the text node's own line-box padding (8px)",
+      chevron.top >= text.bottom - 8f,
+    )
+  }
+
+  /**
+   * The owner's round-2 review: the airing anime whose item total is still null takes the episode
+   * count docs/spec.md's subject carries, and the episode list replaces the compact stepper.
+   */
+  @Test
+  fun anAiringAnimeWithoutAnItemTotalDrawsTheEpisodesTheSubjectKnows() {
+    compose.setContent {
+      ItemUi()
+        .Content(
+          state(
+            kind = Kind.ANIME,
+            progress = 0,
+            total = null,
+            subject = SUBJECT.copy(totalEpisodes = 12),
+          ),
+          Modifier,
+        )
+    }
+
+    compose.onNodeWithText("12 episodes").assertIsDisplayed()
+    compose.onNodeWithText("Episode 1").assertIsDisplayed()
+    compose.onNodeWithTag("item.increment").assertDoesNotExist()
+  }
+
+  /** Neither count known — the item's or the subject's — keeps the compact stepper. */
+  @Test
+  fun anAnimeWithNeitherCountKnownKeepsTheStepper() {
+    compose.setContent {
+      ItemUi()
+        .Content(state(kind = Kind.ANIME, progress = 0, total = null, subject = null), Modifier)
+    }
+
+    compose.onNodeWithText("Episode 0").assertIsDisplayed()
+    compose.onNodeWithTag("item.increment").assertIsDisplayed()
+    compose.onNodeWithText("0 episodes").assertDoesNotExist()
+  }
+
   /** The action row: equal-width buttons whose taps open the status menu and the sheet. */
   @Test
   fun theActionRowOpensTheStatusMenuAndTheTrackingSheet() {
@@ -435,6 +521,9 @@ class ItemUiTest {
         state = LinkSync.Pending,
       ),
     )
+
+  /** One linked tracker — the singular the Tracking button reads. */
+  private fun oneRow(): List<ItemScreen.TrackerRow> = twoRows().take(1)
 
   private companion object {
     /** docs/spec.md's subject display data, as the page draws it. */

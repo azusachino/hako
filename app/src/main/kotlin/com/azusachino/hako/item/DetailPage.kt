@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -76,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -209,10 +212,13 @@ internal fun DetailPage(model: DetailPageModel, modifier: Modifier = Modifier) {
         // not the "(untitled)" headline, not the *gone* ghost (the owner's phone review of
         // 2026-12-20, round 3).
         item(key = "actions") { ActionRow(model, onOpenTracking = { trackingOpen = true }) }
-        // The episode list carries progress for an anime with a known total; the item's page
-        // keeps the compact control for every other shape (manga and books always do), and a
-        // remote work's page has no progress to control at all.
-        val episodes = model.kind == Kind.ANIME && model.total != null
+        // The episode list carries progress for an anime with a known total — the item's own
+        // first, docs/spec.md's subject count answering for the airing anime whose item total is
+        // still null (the owner's round-2 review: "Episode 0 +" instead of the list); the item's
+        // page keeps the compact control for every other shape (manga and books always do, and an
+        // anime only while neither count is known), and a remote work's page has no control at all.
+        val total = model.total ?: model.subject?.totalEpisodes
+        val episodes = model.kind == Kind.ANIME && total != null
         if (item != null && !episodes) {
           item(key = "progress") { CompactProgress(model, item) }
         }
@@ -220,8 +226,9 @@ internal fun DetailPage(model: DetailPageModel, modifier: Modifier = Modifier) {
           item(key = "description") { Description(model.subject) }
         }
         if (episodes) {
-          item(key = "episodes-header") { EpisodesHeader(model.total!!) }
-          items(count = model.total!!, key = { k -> "episode:$k" }) { k ->
+          val episodeTotal = total ?: 0
+          item(key = "episodes-header") { EpisodesHeader(episodeTotal) }
+          items(count = episodeTotal, key = { k -> "episode:$k" }) { k ->
             EpisodeRow(
               number = k + 1,
               watched = item != null && k < item.progress,
@@ -453,7 +460,12 @@ private fun ActionRow(model: DetailPageModel, onOpenTracking: () -> Unit) {
         }
       }
       ActionButton(
-        title = if (item.trackers == 0) "Tracking" else "${item.trackers} trackers",
+        title =
+          if (item.trackers == 0) {
+            "Tracking"
+          } else {
+            pluralStringResource(R.plurals.item_trackers, item.trackers, item.trackers)
+          },
         color =
           if (item.trackers == 0) {
             MaterialTheme.colorScheme.onSurface.restingAction()
@@ -481,13 +493,16 @@ private fun ActionRow(model: DetailPageModel, onOpenTracking: () -> Unit) {
       }
     }
     if (model.bangumiId != null) {
+      // Mihon's web action: an outlined public icon tinted like the other actions, the brand mark
+      // staying on the sheet's logos — the tinted brand square read as a grey box (the owner's
+      // round-2 review).
       ActionButton(
         title = "Bangumi",
         color = MaterialTheme.colorScheme.onSurface.restingAction(),
         onClick = { uriHandler.openUri("https://bgm.tv/subject/${model.bangumiId}") },
         modifier = Modifier.weight(1f).fillMaxWidth(),
       ) {
-        Icon(painterResource(R.drawable.brand_bangumi), null, Modifier.size(20.dp), it)
+        Icon(painterResource(R.drawable.ic_action_web), "Open in browser", Modifier.size(20.dp), it)
       }
     }
   }
@@ -564,9 +579,11 @@ private fun CompactProgress(model: DetailPageModel, item: ItemPage) {
 
 /**
  * docs/spec.md's description section (`ExpandableMangaDescription`): the subject's summary — 3
- * lines collapsed under a gradient and a chevron, tap to expand — and the tags as `bodySmall`
- * chips, a scrolling row collapsed and a flow expanded. Drawn only once the subject read landed: no
- * section, no placeholder, until its first data.
+ * lines collapsed, the cut faded under a gradient and a chevron in its own row *below* the text
+ * (Mihon's `MangaSummary`; the owner's round-2 review had the chevron sitting on the third line's
+ * glyphs), tap to expand — and the tags as `bodySmall` chips, a scrolling row collapsed and a flow
+ * expanded. Drawn only once the subject read landed: no section, no placeholder, until its first
+ * data.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -577,34 +594,41 @@ private fun Description(subject: ItemScreen.Subject) {
       Modifier.padding(top = 8.dp).animateContentSize().fillMaxWidth().padding(horizontal = 16.dp),
   ) {
     if (subject.summary.isNotBlank()) {
-      Box(modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
+      Column(modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
         Text(
           text = subject.summary,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurface.copy(alpha = SecondaryAlpha),
           maxLines = if (expanded) Int.MAX_VALUE else CollapsedLines,
-          overflow = TextOverflow.Ellipsis,
+          overflow = TextOverflow.Clip,
           modifier = Modifier.fillMaxWidth(),
         )
         if (!expanded) {
-          Box(
-            modifier =
-              Modifier.align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(ChevronScrim)
-                .background(
-                  Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    1f to MaterialTheme.colorScheme.background,
+          // The cut, Mihon's way: the gradient fades the third line's tail into the page while the
+          // chevron keeps to the reserved row under it — never on a glyph.
+          Box(modifier = Modifier.height(ChevronRow)) {
+            Box(
+              modifier =
+                Modifier.offset(y = -ChevronFade)
+                  .fillMaxWidth()
+                  // `required`, not plain: the row's own 24dp cap would clamp this band and ride
+                  // the chevron back onto the text's last line.
+                  .requiredHeight(ChevronRow + ChevronFade)
+                  .background(
+                    Brush.verticalGradient(
+                      0f to Color.Transparent,
+                      FadeFraction to MaterialTheme.colorScheme.background,
+                      1f to MaterialTheme.colorScheme.background,
+                    ),
                   ),
-                ),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Filled.KeyboardArrowDown,
-              contentDescription = "Expand",
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
+              contentAlignment = Alignment.BottomCenter,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Expand",
+                tint = MaterialTheme.colorScheme.onSurface,
+              )
+            }
           }
         }
       }
@@ -962,6 +986,12 @@ private const val BackdropAlpha = 0.2f
 private const val SecondaryAlpha = 0.62f
 private const val DisabledAlpha = 0.38f
 
-/** The description's collapsed shape: three lines under one chevron-high gradient. */
+/** The description's collapsed shape: three lines, then the chevron's own row under the cut. */
 private const val CollapsedLines = 3
-private val ChevronScrim: Dp = 24.dp
+private val ChevronRow: Dp = 24.dp
+
+/** How much of the chevron band rides up onto the text's tail, fading it into the page. */
+private val ChevronFade: Dp = 12.dp
+
+/** Where the fade reaches full `background` inside the chevron band, as a gradient stop. */
+private val FadeFraction = ChevronFade.value / (ChevronRow + ChevronFade).value
