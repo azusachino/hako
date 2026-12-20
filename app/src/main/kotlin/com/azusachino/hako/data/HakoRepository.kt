@@ -81,8 +81,9 @@ class HakoRepository(
   /**
    * AC-74 (#1): the list the screens read — the engine's items, the app-owned display title and
    * rule 10's signed-out trackers. The items, their links and their owed writes arrive from one
-   * `@Transaction` query, so a multi-table write is one emission, never a half-applied frame; the
-   * sign-in state is the one other table, and a sign-in flips no item.
+   * joined SQL statement, a plain read that needs no writer connection; statement-level atomicity
+   * gives the observer the post-commit state whole — a multi-table write is one emission, never a
+   * half-applied frame. The sign-in state is the one other table, and a sign-in flips no item.
    */
   fun library(): Flow<Library> =
     combine(dao.observeItemsWithRelations(), dao.observeSignInState()) { rows, signIn ->

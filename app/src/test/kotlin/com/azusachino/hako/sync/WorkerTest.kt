@@ -38,6 +38,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -300,6 +301,33 @@ class WorkerTest {
     val infos = workInfos(SyncScheduler.PULL_NOW_WORK)
     assertEquals(1, infos.size)
     assertEquals(NetworkType.CONNECTED, infos.single().constraints.requiredNetworkType)
+  }
+
+  /** The pull runs the driver's pull and then its drain, through the injected repository. */
+  @Test
+  fun thePullWorkerPullsAndDrains() = runTest {
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        entry = RemoteEntry("remote-bangumi", Status.CURRENT, progress = 7, updatedAt = NOW),
+      )
+    val repository =
+      newRepository(
+        database,
+        FakeScheduler(),
+        trackers = mapOf(TrackerId.BANGUMI to bangumi),
+        tokens = tokens,
+      )
+    repository.save(SyncState(items = listOf(item(owed = null))))
+
+    TestListenableWorkerBuilder<PullWorker>(context)
+      .setWorkerFactory(factory(repository))
+      .build()
+      .doWork()
+
+    assertEquals(7, repository.state().item("a1")!!.progress)
+    assertFalse(bangumi.calls.isEmpty())
   }
 
   /**
