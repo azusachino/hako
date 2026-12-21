@@ -446,6 +446,24 @@ the results grid (today's grid numbers come from the add flow, not this
 spec). The result count line moves under the bar as `bodySmall`
 `onSurfaceVariant`.
 
+**hako will — search as you type.** Results appear while the owner types,
+without waiting for the IME search key. Every edit to the query — and a kind
+change — restarts a 400 ms quiet window over one `snapshotFlow` on the query
+and the kind (`debounce`'s shape by hand: `collectLatest` + `delay`, so the
+blank case clears *now* rather than after the wait), and the settled query
+asks the pinned plugins once; a keystroke stream asks nothing until it rests.
+The **minimum-query rule**: blank or whitespace clears the results and asks
+nothing; two characters are needed, one when the text carries CJK (Han,
+Hiragana, Katakana or Hangul — one such character already carries a word);
+below the minimum no request is made and no *No results* is shown, because
+AniList rate-limits and a half-typed word is not a question. The IME search
+action searches at once, with no wait, and never repeats the query already in
+flight or done. Recent queries record only on the IME submit or on a result's
+tap — a stream of typing fills nothing. The trailing clear empties the query
+and the results and keeps the focus in the field. Old results stay on screen
+until the new search's first answer replaces them, and *No results* shows
+only after a completed search for the current query.
+
 ## 6. Item detail
 
 **Kazumi does.** The info page is a `NestedScrollView` over a

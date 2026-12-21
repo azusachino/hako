@@ -35,6 +35,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -529,6 +531,332 @@ class SearchPresenterTest {
     }
   }
 
+  /**
+   * Search as you type (design.md §5.4): a stream of keystrokes asks the trackers exactly once —
+   * 400 ms after the last edit, not per keystroke. The ask is on screen as a normal answer.
+   */
+  @Test
+  fun typingQuicklyMakesExactlyOneRequestAfterTheDebounce() = runTest {
+    bangumi.answers = mapOf("frieren" to listOf(Candidate("1001", "Frieren")))
+    aniList.answers = mapOf("frieren" to listOf(Candidate("21", "AniList Frieren")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery("f"))
+      events(SearchScreen.Event.ChangeQuery("fr"))
+      events(SearchScreen.Event.ChangeQuery("fri"))
+      events(SearchScreen.Event.ChangeQuery("frie"))
+      events(SearchScreen.Event.ChangeQuery("frier"))
+      events(SearchScreen.Event.ChangeQuery("frieren"))
+
+      // Not one keystroke's worth of requests: one virtual millisecond short of the debounce,
+      // nothing has been asked.
+      advanceTimeBy(DEBOUNCE_MS - 1)
+      assertTrue(bangumi.searches.isEmpty())
+
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val done = awaitState { it.searched }
+      assertEquals(listOf("frieren"), bangumi.searches)
+      assertEquals(listOf("frieren"), aniList.searches)
+      assertEquals(listOf(TrackerId.BANGUMI, TrackerId.ANILIST), done.results.map { it.tracker })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The minimum-query rule (design.md §5.4): blank or below-minimum clears the results and asks
+   * nothing — no *No results* either — while a single CJK character carries the minimum and asks.
+   */
+  @Test
+  fun belowMinimumMakesNoRequestAndClearsWhileASingleCjkCharacterSearches() = runTest {
+    bangumi.answers =
+      mapOf(
+        QUERY to listOf(Candidate("1001", "Frieren")),
+        "葬" to listOf(Candidate("1002", "葬送のフリーレン")),
+      )
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+      val answered = awaitState { it.searched && it.results.isNotEmpty() }
+
+      // Blank or whitespace clears the results at once and asks nothing.
+      answered.eventSink(SearchScreen.Event.ChangeQuery(" "))
+      val cleared = awaitState { !it.searched && it.results.isEmpty() }
+
+      // One ASCII character stays below the minimum: still cleared, still no ask.
+      cleared.eventSink(SearchScreen.Event.ChangeQuery("f"))
+      val below = awaitState { it.query == "f" && !it.searched && it.results.isEmpty() }
+      advanceTimeBy(2 * DEBOUNCE_MS)
+      runCurrent()
+      assertEquals(listOf(QUERY), bangumi.searches)
+
+      // One CJK character carries the minimum: it asks.
+      below.eventSink(SearchScreen.Event.ChangeQuery("葬"))
+      awaitState {
+        it.searched && it.results.map { row -> row.remoteId } == listOf("1002")
+      }
+      assertEquals(listOf(QUERY, "葬"), bangumi.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The IME submit asks with no debounce — the trackers were asked at the same virtual instant —
+   * and the same query again, already in flight or done, is not asked a second time.
+   */
+  @Test
+  fun submitSearchesAtOnceAndDoesNotRepeatADoneQuery() = runTest {
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "Frieren")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+
+      runCurrent()
+      assertEquals(listOf(QUERY), bangumi.searches)
+      val done = awaitState { it.searched }
+
+      done.eventSink(SearchScreen.Event.Search)
+      advanceTimeBy(2 * DEBOUNCE_MS)
+      runCurrent()
+      assertEquals("the same query asked once", listOf(QUERY), bangumi.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Recents are the submit's and the open's alone: a debounced search is typing, and typing fills
+   * no recents; opening a result records the query the way a submit does.
+   */
+  @Test
+  fun recentsAreRecordedOnlyOnSubmitOrOpen() = runTest {
+    bangumi.answers =
+      mapOf(
+        "frieren" to listOf(Candidate("1001", "Frieren")),
+        QUERY to listOf(Candidate("1002", "AniList One")),
+      )
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery("frieren"))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val done = awaitState { it.searched }
+      assertTrue("the debounced search filled no recents", done.recents.isEmpty())
+
+      done.eventSink(SearchScreen.Event.Open(TrackerId.BANGUMI, "1001"))
+      val opened = awaitState { it.recents == listOf("frieren") }
+
+      opened.eventSink(SearchScreen.Event.ChangeQuery(QUERY))
+      opened.eventSink(SearchScreen.Event.Search)
+      awaitState { it.searched && it.recents == listOf(QUERY, "frieren") }
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * A kind change cancels and re-runs the search for the new kind: the old kind's outstanding ask —
+   * held behind a gate — writes nothing into the new kind's answer, and both plugins are asked
+   * again for the kind that was chosen.
+   */
+  @Test
+  fun aKindChangeCancelsAndRerunsTheSearch() = runTest {
+    bangumi.gate = CompletableDeferred()
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "Bangumi Anime")))
+    aniList.answers = mapOf(QUERY to listOf(Candidate("21", "AniList One")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+      val partial = awaitState { it.searching && it.results.isNotEmpty() }
+      assertEquals(listOf(TrackerId.ANILIST), partial.results.map { it.tracker })
+
+      events(SearchScreen.Event.ChooseKind(Kind.MANGA))
+      bangumi.gate?.complete(Unit)
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val rerun = awaitState {
+        it.searched && it.results.isNotEmpty() && it.results.all { row -> row.kind == Kind.MANGA }
+      }
+      assertEquals(listOf(Kind.MANGA, Kind.MANGA), rerun.results.map { it.kind })
+      assertEquals(listOf(QUERY, QUERY), bangumi.searches)
+      assertEquals(listOf(QUERY, QUERY), aniList.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * A newer query cancels the standing search *before* its 400 ms wait, not after it: the old
+   * query's answer, released while the newer query is still in its quiet window, writes nothing —
+   * the wait ends and only the newer query's own answer stands. (A kind change rides the same
+   * snapshot flow and cancels the same way.)
+   */
+  @Test
+  fun aNewerQueryCancelsTheStandingSearchBeforeItsDebounceWait() = runTest {
+    bangumi.gate = CompletableDeferred()
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一")))
+    aniList.answers =
+      mapOf(
+        QUERY to listOf(Candidate("21", "AniList One")),
+        SECOND to listOf(Candidate("22", "AniList Two")),
+      )
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      events(SearchScreen.Event.Search)
+      val partial = awaitState { it.searching && it.results.isNotEmpty() }
+      assertEquals(listOf(TrackerId.ANILIST), partial.results.map { it.tracker })
+
+      events(SearchScreen.Event.ChangeQuery(SECOND))
+      // The stale answer is released while SECOND is still waiting out its debounce.
+      bangumi.gate?.complete(Unit)
+      runCurrent()
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+
+      val done = awaitState { it.query == SECOND && it.searched }
+      assertEquals(
+        "the stale answer wrote nothing during the wait",
+        listOf("22"),
+        done.results.map { it.remoteId },
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * *No results* waits for the query's own search: a completed empty search for one query leaves
+   * the screen without *No results* the moment a newer query is typed — through its whole debounce
+   * wait — and the state says searched only again when the newer query's own search has completed.
+   */
+  @Test
+  fun noResultsWaitsForTheQuerysOwnSearch() = runTest {
+    bangumi.answers = mapOf("abc" to listOf(Candidate("1001", "Frieren")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery("ab"))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val empty = awaitState { it.query == "ab" && it.searched }
+      assertTrue("ab completed empty, so No results is its own answer", empty.results.isEmpty())
+
+      events(SearchScreen.Event.ChangeQuery("abc"))
+      advanceTimeBy(DEBOUNCE_MS - 1)
+      runCurrent()
+      val waiting = awaitState { it.query == "abc" }
+      assertFalse("abc has not run yet, so it cannot be searched", waiting.searched)
+
+      advanceTimeBy(1)
+      runCurrent()
+      val done = awaitState { it.query == "abc" && it.searched }
+      assertEquals(listOf("1001"), done.results.map { it.remoteId })
+      assertEquals(listOf("ab", "abc"), bangumi.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * Old results survive a restarted search whose predecessor is still in flight: QUERY answered,
+   * SECOND's search started and never settled, and retyping QUERY restarts the search — the held
+   * rows are the ones on screen when it starts, so they stay on screen through the restart, until
+   * the restarted search's first answer replaces them. (A predecessor that settled empty leaves
+   * nothing held: aSettledEmptySearchLeavesTheNextSearchNothingToHold.)
+   */
+  @Test
+  fun oldResultsStayThroughARestartedSearchUntilItsFirstAnswer() = runTest {
+    bangumi.answers = mapOf(QUERY to listOf(Candidate("1001", "番剧一")))
+    aniList.answers = mapOf(QUERY to listOf(Candidate("21", "AniList One")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val answered = awaitState { it.searched && it.results.isNotEmpty() }
+      assertEquals(setOf("1001", "21"), answered.results.map { it.remoteId }.toSet())
+
+      // SECOND's search starts and is held behind gates — still in flight, never settled, so its
+      // hold is alive and QUERY's rows are the ones on screen.
+      bangumi.gate = CompletableDeferred()
+      aniList.gate = CompletableDeferred()
+      events(SearchScreen.Event.ChangeQuery(SECOND))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      awaitState { it.query == SECOND && it.searching }
+
+      // Back to QUERY while SECOND is still out: its restarted search is held behind gates too, so
+      // its answers stay out and the screen must still show the held results — not a flash of
+      // empty.
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val restarted = awaitState { it.query == QUERY && it.searching }
+      assertTrue(
+        "the old results stay visible while the restarted search runs",
+        restarted.results.isNotEmpty(),
+      )
+      assertEquals(setOf("1001", "21"), restarted.results.map { it.remoteId }.toSet())
+
+      bangumi.gate?.complete(Unit)
+      aniList.gate?.complete(Unit)
+      val again = awaitState { it.query == QUERY && it.searched }
+      assertEquals(setOf("1001", "21"), again.results.map { it.remoteId }.toSet())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The hold ends where the screen's results end: QUERY answered, SECOND completed empty — *No
+   * results* replaced the old rows on the screen — and the next search's start holds nothing: no
+   * stale answer from two queries back walks on while it runs. THIRD's own answer replaces it whole
+   * once it lands.
+   */
+  @Test
+  fun aSettledEmptySearchLeavesTheNextSearchNothingToHold() = runTest {
+    bangumi.answers =
+      mapOf(
+        QUERY to listOf(Candidate("1001", "番剧一")),
+        THIRD to listOf(Candidate("3001", "三")),
+      )
+    aniList.answers = mapOf(QUERY to listOf(Candidate("21", "AniList One")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val answered = awaitState { it.searched && it.results.isNotEmpty() }
+      assertEquals(setOf("1001", "21"), answered.results.map { it.remoteId }.toSet())
+
+      // SECOND settles and completes with nothing of its own: *No results* is the screen, and the
+      // old rows are gone from it.
+      events(SearchScreen.Event.ChangeQuery(SECOND))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val empty = awaitState { it.query == SECOND && it.searched }
+      assertTrue(empty.results.isEmpty())
+
+      // THIRD's search starts held behind gates: while it runs, the screen shows no rows — QUERY's
+      // answer from two searches back does not walk back on.
+      bangumi.gate = CompletableDeferred()
+      aniList.gate = CompletableDeferred()
+      events(SearchScreen.Event.ChangeQuery(THIRD))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val searching = awaitState { it.query == THIRD && it.searching }
+      assertTrue(
+        "no stale rows from an older query while THIRD searches",
+        searching.results.isEmpty(),
+      )
+      assertFalse("THIRD has not answered, so it cannot be searched", searching.searched)
+
+      bangumi.gate?.complete(Unit)
+      aniList.gate?.complete(Unit)
+      val done = awaitState { it.query == THIRD && it.searched }
+      assertEquals(listOf("3001"), done.results.map { it.remoteId })
+      assertEquals(listOf(QUERY, SECOND, THIRD), bangumi.searches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   private suspend fun CircuitReceiveTurbine<SearchScreen.State>.awaitState(
     predicate: (SearchScreen.State) -> Boolean,
   ): SearchScreen.State {
@@ -597,6 +925,12 @@ class SearchPresenterTest {
   private companion object {
     const val QUERY = "test-query"
     const val SECOND = "second-query"
+    const val THIRD = "third-query"
     const val COVER = "https://example.invalid/cover.jpg"
+
+    /**
+     * The debounce the screen promises (design.md §5.4), restated here so the revert proof reads.
+     */
+    private const val DEBOUNCE_MS = 400L
   }
 }
