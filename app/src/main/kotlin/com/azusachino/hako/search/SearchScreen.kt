@@ -23,9 +23,9 @@ import kotlinx.serialization.Serializable
  * not asked and is named in [signedOut]. A result the collection already links is badged `In
  * Collection` and opens [com.azusachino.hako.item.ItemScreen]; an untracked one opens
  * [com.azusachino.hako.item.WorkScreen] — the work's own page, whose *Add to tracking* opens the
- * pre-filled sheet. Pre-search, the screen shows [recents] and *Create local item*. This screen is
- * the root of the shell's Explore tab (AC-57), so the shell's top bar titles it and it draws no bar
- * of its own.
+ * pre-filled sheet. Pre-search, the screen shows [recents] and *Create local item*, which writes a
+ * 0-link item and stays here. This screen is the root of the shell's Explore tab (AC-57), so the
+ * shell's top bar titles it and it draws no bar of its own.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable

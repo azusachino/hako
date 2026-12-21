@@ -74,9 +74,15 @@ class SearchPresenter(
     var failures by remember { mutableStateOf(emptyMap<TrackerId, String>()) }
     var signedOut by remember { mutableStateOf(emptyList<TrackerId>()) }
     var searching by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    // The dedup key: the query and kind the on-screen search state is for. The IME submit — and
-    // the debounced settle — ask nothing for a pair already in flight or answered.
+    // The (query, kind) pair whose search completed — every plugin answered — or `null` while the
+    // standing search has not. One value, written whole: the state's `searched` is this pair
+    // equaling what is on screen, so *No results* can only name a query whose own search has run,
+    // and a composition between two writes can never name one that has not.
+    var answeredFor by remember { mutableStateOf<Pair<String, Kind>?>(null) }
+    // The search's identity: the query and kind the running — or completed — search was for. The
+    // dedup asks nothing for a pair already in flight or answered; the debounced flow cancels the
+    // standing job the moment a different pair arrives; and `searched` on the state is true only
+    // while the completed search is this pair.
     var askedQuery by remember { mutableStateOf<String?>(null) }
     var askedKind by remember { mutableStateOf<Kind?>(null) }
     // The search runs as one retained job: a new query or kind cancels it, so a slow plugin's
@@ -103,7 +109,7 @@ class SearchPresenter(
       failures = emptyMap()
       signedOut = emptyList()
       searching = false
-      searched = false
+      answeredFor = null
     }
 
     /** AC-59: one plugin's answer, as this screen's rows or its own failure. */
@@ -129,7 +135,16 @@ class SearchPresenter(
      * a stream of typing, and typing fills no recents.
      */
     fun searchNow(typed: String, asked: Kind, record: Boolean) {
-      if (typed == askedQuery && asked == askedKind && (searching || searched)) return
+      // In flight is the job's own liveness, not `searching`: a standing search a newer edit just
+      // cancelled keeps `searching` true until its replacement settles, but it is no longer a
+      // search to dedup against — the same query retyped then asks again.
+      if (
+        typed == askedQuery &&
+          asked == askedKind &&
+          (searchJob?.isActive == true || answeredFor == (typed to asked))
+      ) {
+        return
+      }
       if (record) {
         recents = (listOf(typed) + recents).distinct().take(RECENT_LIMIT)
       }
@@ -139,8 +154,10 @@ class SearchPresenter(
       failures = emptyMap()
       signedOut = emptyList()
       searching = true
-      searched = false
-      keptRows = rows
+      answeredFor = null
+      // The rows on screen are the ones to hold; where none landed yet, the held ones stay held —
+      // a restart whose predecessor never answered cannot wipe them.
+      keptRows = rows.ifEmpty { keptRows }
       rows = emptyList()
       searchJob = scope.launch {
         // The query set is read at the moment of the search, not from the composition's cached
@@ -148,7 +165,7 @@ class SearchPresenter(
         val plugins = registry.pinnedFor(asked).first()
         if (plugins.isEmpty()) {
           searching = false
-          searched = true
+          answeredFor = typed to asked
           return@launch
         }
         var outstanding = plugins.size
@@ -160,7 +177,7 @@ class SearchPresenter(
             outstanding -= 1
             if (outstanding == 0) {
               searching = false
-              searched = true
+              answeredFor = typed to asked
             }
           }
         }
@@ -171,9 +188,10 @@ class SearchPresenter(
     // 400 ms of quiet after the last edit asking the trackers once. A blank or below-minimum
     // query clears the results and asks nothing — now, not after the wait, which is why this is
     // debounce's shape by hand (`collectLatest` + `delay`) rather than the `debounce` operator.
-    // `collectLatest` drops a not-yet-run search the moment a newer edit or kind arrives; the
-    // running search itself stays under the `searchJob` rule — the next search or a clear
-    // cancels it.
+    // `collectLatest` drops a not-yet-run search the moment a newer edit or kind arrives — and a
+    // different pair cancels the standing search *before* the wait, not after it: the old job's
+    // outstanding asks may otherwise write rows, failures or a stale settle straight through the
+    // quiet window (the `searchJob` rule, honoured at the edit rather than at the settle).
     LaunchedEffect(Unit) {
       snapshotFlow { query.trim() to kind }
         .distinctUntilChanged()
@@ -182,6 +200,7 @@ class SearchPresenter(
             clear()
             return@collectLatest
           }
+          if (typed != askedQuery || asked != askedKind) searchJob?.cancel()
           delay(SEARCH_DEBOUNCE_MS)
           searchNow(typed, asked, record = false)
         }
@@ -250,7 +269,10 @@ class SearchPresenter(
       failures = failures,
       signedOut = signedOut,
       searching = searching,
-      searched = searched,
+      // *No results* is the completed search's own answer, and only while its query and kind are
+      // still the ones on screen: during the wait for a newer edit the old completion names
+      // nothing.
+      searched = answeredFor == (query.trim() to kind),
       eventSink = sink,
     )
   }
