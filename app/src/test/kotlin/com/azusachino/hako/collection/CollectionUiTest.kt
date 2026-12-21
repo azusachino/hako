@@ -2,6 +2,7 @@ package com.azusachino.hako.collection
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -10,8 +11,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
@@ -40,6 +44,8 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w411dp-h1200dp")
 class CollectionUiTest {
   @get:Rule val compose = createComposeRule()
+
+  private var density = Density(1f)
 
   private val events = mutableListOf<CollectionScreen.Event>()
 
@@ -108,7 +114,10 @@ class CollectionUiTest {
 
   private fun show(state: CollectionScreen.State) {
     current.value = state
-    compose.setContent { CollectionUi().Content(current.value, Modifier) }
+    compose.setContent {
+      density = LocalDensity.current
+      CollectionUi().Content(current.value, Modifier)
+    }
   }
 
   /** AC-65: every pill tab reads its label with its live kind-filtered count, and one selects. */
@@ -141,6 +150,31 @@ class CollectionUiTest {
     assertEquals(listOf(CollectionScreen.Event.SelectView(CollectionViewMode.LIST)), events)
     compose.onAllNodesWithTag("collection.listTile").assertCountEquals(2)
     compose.onAllNodesWithTag("collection.posterCard").assertCountEquals(0)
+  }
+
+  /**
+   * #74's Explore answer, on the shelf's own toggle: the selected segment draws no ✓ — the stock
+   * icon slot is emptied — so each segment's icon sits centred in it, not shoved aside by the check
+   * the M3 default draws beside the label.
+   */
+  @Test
+  fun theSelectedSegmentCentresItsIconWithoutACheckMark() {
+    show(state(viewMode = CollectionViewMode.GRID))
+
+    val tolerance = with(density) { 2.dp.toPx() }
+    for ((description, tag) in
+      listOf("Grid" to "collection.viewIcon.grid", "List" to "collection.viewIcon.list")) {
+      val segment =
+        compose.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInRoot
+      val icon =
+        compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+      assertEquals(
+        "$description icon centred in its segment",
+        segment.center.x,
+        icon.center.x,
+        tolerance,
+      )
+    }
   }
 
   /**

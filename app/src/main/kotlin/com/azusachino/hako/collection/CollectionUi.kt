@@ -164,8 +164,11 @@ private fun FilterRow(
 /**
  * AC-66's Grid/List toggle, the stock M3 `SingleChoiceSegmentedButtonRow` with icon-only segments:
  * the owner's phone review (2026-12-20) caught the text labels wrapping to "Gri d" when the row
- * squeezed the toggle, and an icon sized to its content cannot wrap. The label rides the segment as
- * its content description, so the toggle is still the node the tests and a screen reader read.
+ * squeezed the toggle, and an icon sized to its content cannot wrap. The stock `icon` slot is
+ * emptied (`icon = {}`), what #74 did for Explore's source switch: M3's default draws a ✓ in the
+ * selected segment and shoves the icon off-centre, and selection is already the container colour.
+ * The label rides the segment as its content description, so the toggle is still the node the tests
+ * and a screen reader read.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -182,8 +185,17 @@ private fun ViewToggle(state: CollectionScreen.State) {
         onClick = { state.eventSink(Event.SelectView(mode)) },
         shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        // Selection reads only from the container colour: the stock icon slot would draw a ✓ in
+        // the selected segment and shove the icon off-centre (owner phone review 2026-12-20).
+        icon = {},
         modifier = Modifier.semantics { contentDescription = viewModeLabel(mode) },
-        label = { Icon(painterResource(icon), contentDescription = null) },
+        label = {
+          Icon(
+            painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.testTag("collection.viewIcon.${viewModeLabel(mode).lowercase()}"),
+          )
+        },
       )
     }
   }
