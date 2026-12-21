@@ -756,9 +756,11 @@ class SearchPresenterTest {
   }
 
   /**
-   * Old results survive a restarted search: QUERY answered, SECOND's search restarted the screen
-   * and answered nothing, and retyping QUERY restarts the search again — the held rows stay on
-   * screen through the restart, until the restarted search's first answer replaces them.
+   * Old results survive a restarted search whose predecessor is still in flight: QUERY answered,
+   * SECOND's search started and never settled, and retyping QUERY restarts the search — the held
+   * rows are the ones on screen when it starts, so they stay on screen through the restart, until
+   * the restarted search's first answer replaces them. (A predecessor that settled empty leaves
+   * nothing held: aSettledEmptySearchLeavesTheNextSearchNothingToHold.)
    */
   @Test
   fun oldResultsStayThroughARestartedSearchUntilItsFirstAnswer() = runTest {
@@ -772,17 +774,18 @@ class SearchPresenterTest {
       val answered = awaitState { it.searched && it.results.isNotEmpty() }
       assertEquals(setOf("1001", "21"), answered.results.map { it.remoteId }.toSet())
 
-      // SECOND settles and completes with nothing of its own (no scripted answers).
+      // SECOND's search starts and is held behind gates — still in flight, never settled, so its
+      // hold is alive and QUERY's rows are the ones on screen.
+      bangumi.gate = CompletableDeferred()
+      aniList.gate = CompletableDeferred()
       events(SearchScreen.Event.ChangeQuery(SECOND))
       advanceTimeBy(DEBOUNCE_MS)
       runCurrent()
-      val empty = awaitState { it.query == SECOND && it.searched }
-      assertTrue(empty.results.isEmpty())
+      awaitState { it.query == SECOND && it.searching }
 
-      // Back to QUERY: its restarted search is held behind gates, so its answers stay out and the
-      // screen must still show the old results — not a flash of empty.
-      bangumi.gate = CompletableDeferred()
-      aniList.gate = CompletableDeferred()
+      // Back to QUERY while SECOND is still out: its restarted search is held behind gates too, so
+      // its answers stay out and the screen must still show the held results — not a flash of
+      // empty.
       events(SearchScreen.Event.ChangeQuery(QUERY))
       advanceTimeBy(DEBOUNCE_MS)
       runCurrent()
@@ -797,6 +800,59 @@ class SearchPresenterTest {
       aniList.gate?.complete(Unit)
       val again = awaitState { it.query == QUERY && it.searched }
       assertEquals(setOf("1001", "21"), again.results.map { it.remoteId }.toSet())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * The hold ends where the screen's results end: QUERY answered, SECOND completed empty — *No
+   * results* replaced the old rows on the screen — and the next search's start holds nothing: no
+   * stale answer from two queries back walks on while it runs. THIRD's own answer replaces it whole
+   * once it lands.
+   */
+  @Test
+  fun aSettledEmptySearchLeavesTheNextSearchNothingToHold() = runTest {
+    bangumi.answers =
+      mapOf(
+        QUERY to listOf(Candidate("1001", "番剧一")),
+        THIRD to listOf(Candidate("3001", "三")),
+      )
+    aniList.answers = mapOf(QUERY to listOf(Candidate("21", "AniList One")))
+    presenter().test {
+      val events = awaitItem().eventSink
+      events(SearchScreen.Event.ChangeQuery(QUERY))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val answered = awaitState { it.searched && it.results.isNotEmpty() }
+      assertEquals(setOf("1001", "21"), answered.results.map { it.remoteId }.toSet())
+
+      // SECOND settles and completes with nothing of its own: *No results* is the screen, and the
+      // old rows are gone from it.
+      events(SearchScreen.Event.ChangeQuery(SECOND))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val empty = awaitState { it.query == SECOND && it.searched }
+      assertTrue(empty.results.isEmpty())
+
+      // THIRD's search starts held behind gates: while it runs, the screen shows no rows — QUERY's
+      // answer from two searches back does not walk back on.
+      bangumi.gate = CompletableDeferred()
+      aniList.gate = CompletableDeferred()
+      events(SearchScreen.Event.ChangeQuery(THIRD))
+      advanceTimeBy(DEBOUNCE_MS)
+      runCurrent()
+      val searching = awaitState { it.query == THIRD && it.searching }
+      assertTrue(
+        "no stale rows from an older query while THIRD searches",
+        searching.results.isEmpty(),
+      )
+      assertFalse("THIRD has not answered, so it cannot be searched", searching.searched)
+
+      bangumi.gate?.complete(Unit)
+      aniList.gate?.complete(Unit)
+      val done = awaitState { it.query == THIRD && it.searched }
+      assertEquals(listOf("3001"), done.results.map { it.remoteId })
+      assertEquals(listOf(QUERY, SECOND, THIRD), bangumi.searches)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -869,6 +925,7 @@ class SearchPresenterTest {
   private companion object {
     const val QUERY = "test-query"
     const val SECOND = "second-query"
+    const val THIRD = "third-query"
     const val COVER = "https://example.invalid/cover.jpg"
 
     /**

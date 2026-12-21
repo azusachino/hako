@@ -153,11 +153,15 @@ class SearchPresenter(
       searchJob?.cancel()
       failures = emptyMap()
       signedOut = emptyList()
+      // The held rows are exactly the ones on screen when the new search starts. While a
+      // predecessor search is still in flight its held rows are on screen, so they stay held — a
+      // restart whose predecessor never answered cannot wipe them. But a search that settled —
+      // empty included, the no-plugins early return as much as a finished ask — left *No results*
+      // on the screen: nothing of the older queries is held, and none of their answers walks back
+      // on while the newer search runs.
+      keptRows = rows.ifEmpty { if (searching) keptRows else emptyList() }
       searching = true
       answeredFor = null
-      // The rows on screen are the ones to hold; where none landed yet, the held ones stay held —
-      // a restart whose predecessor never answered cannot wipe them.
-      keptRows = rows.ifEmpty { keptRows }
       rows = emptyList()
       searchJob = scope.launch {
         // The query set is read at the moment of the search, not from the composition's cached
