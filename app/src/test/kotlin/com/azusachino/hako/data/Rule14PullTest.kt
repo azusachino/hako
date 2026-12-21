@@ -517,4 +517,539 @@ class Rule14PullTest {
     // The placed entry's row went; its twin — still one work twice — waits for the owner.
     assertEquals(listOf("3003"), repository.inbox().first().map { it.remoteId })
   }
+
+  /**
+   * AC-58's import rule, founded half: an item the pull founds is born at its entry's own time —
+   * both stamps — not at the pull's instant, so the shelf reads by the tracker's own update.
+   */
+  @Test
+  fun aFoundedItemIsBornAtItsEntrysOwnTime() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b1",
+              Status.PLANNING,
+              progress = 0,
+              updatedAt = NOW.plusSeconds(60),
+              title = "Born Late",
+              titles = Titles(original = "Born Late"),
+            ),
+          ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+
+    // The pull runs a full step after the entry's own last update.
+    repository.pull(NOW.plusSeconds(120))
+
+    val founded = repository.state().items.single()
+    assertEquals("the entry's own time, not the pull's", NOW.plusSeconds(60), founded.updatedAt)
+    assertEquals(NOW.plusSeconds(60), founded.statusChangedAt)
+  }
+
+  /**
+   * AC-58's import rule, linked half: an entry the pull links onto an existing item stamps the item
+   * with the entry's own time — `updatedAt` by the link rule, `statusChangedAt` by rule 7's
+   * adoption of the entry's newer status — instead of the pull's instant. The entry agrees with
+   * what the item already holds, so rule 9 owes nothing anywhere and the pull is quiet: only the
+   * link and its stamp happen.
+   */
+  @Test
+  fun aLinkedItemIsStampedWithTheEntrysOwnTime() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry = RemoteEntry("a1", Status.CURRENT, progress = 5, updatedAt = NOW),
+        collectionEntries =
+          listOf(RemoteEntry("a1", Status.CURRENT, progress = 5, updatedAt = NOW)),
+      )
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b1",
+              Status.CURRENT,
+              progress = 5,
+              updatedAt = NOW.plusSeconds(60),
+              title = "Stamped Target",
+              titles = Titles(original = "Stamped Target"),
+              total = 12,
+            ),
+          ),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist, TrackerId.BANGUMI to bangumi),
+        tokens = tokens,
+      )
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "silent",
+              title = "Stamped Target",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 5,
+              total = 12,
+              statusChangedAt = NOW,
+              titles = Titles(original = "Stamped Target"),
+            ),
+          ),
+        )
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = "silent",
+              tracker = TrackerId.ANILIST,
+              remoteId = "a1",
+              offset = 0,
+              missing = false,
+              confirmed = RemoteEntry("a1", Status.CURRENT, progress = 5, updatedAt = NOW),
+            ),
+          ),
+        )
+    }
+
+    // The pull runs a full step after the entry's own last update.
+    repository.pull(NOW.plusSeconds(120))
+
+    val item = repository.state().item("silent")!!
+    assertEquals("the entry's own time, not the pull's", NOW.plusSeconds(60), item.updatedAt)
+    assertEquals(
+      "rule 7 moved it with the adopted status",
+      NOW.plusSeconds(60),
+      item.statusChangedAt,
+    )
+    // The quiet pull's other half: nothing was owed anywhere, so no write reached a tracker.
+    assertEquals(0, anilist.writes.size)
+    assertEquals(0, bangumi.writes.size)
+  }
+
+  /**
+   * AC-58's import rule, several entries: the item founded by the Bangumi entry and linked by the
+   * later AniList one carries the **newest** entry's time on both stamps — the AniList entry's,
+   * whose status adoption rule 7 also records — never the pull's instant. Both entries agree with
+   * each other, so rule 9 owes nothing anywhere and the pull is quiet.
+   */
+  @Test
+  fun aMultiEntryItemCarriesTheNewestEntrysTime() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b1",
+              Status.CURRENT,
+              progress = 5,
+              updatedAt = NOW.plusSeconds(30),
+              title = "Two Tracks",
+              total = 12,
+              titles = Titles(original = "Two Tracks"),
+            ),
+          ),
+      )
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "a1",
+              Status.CURRENT,
+              progress = 5,
+              updatedAt = NOW.plusSeconds(90),
+              title = "Two Tracks",
+              total = 12,
+              titles = Titles(romaji = "Two Tracks"),
+            ),
+          ),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist, TrackerId.BANGUMI to bangumi),
+        tokens = tokens,
+      )
+
+    repository.pull(NOW.plusSeconds(120))
+
+    val items = repository.state().items
+    assertEquals(1, items.size)
+    val item = items.single()
+    assertEquals(setOf(TrackerId.BANGUMI, TrackerId.ANILIST), item.links.map { it.tracker }.toSet())
+    assertEquals("the newest entry's time, not the pull's", NOW.plusSeconds(90), item.updatedAt)
+    assertEquals(NOW.plusSeconds(90), item.statusChangedAt)
+    assertEquals(5, item.progress)
+    assertEquals(0, bangumi.writes.size)
+    assertEquals(0, anilist.writes.size)
+  }
+
+  /**
+   * AC-58's one-time backfill: an item an earlier build imported (the owner's phone: 575 items
+   * carrying the import instant) that the owner has never edited takes its linked entries'
+   * **newest** `updatedAt` on the next pull, and a further pull moves nothing.
+   */
+  @Test
+  fun anImportedItemWithoutLocalEditsTakesTheNewestLinkedEntrysTimeOnTheNextPull() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    // The entries sit exactly where the links confirmed them, so the pull itself changes nothing:
+    // only the backfill can move the item.
+    val anilist =
+      FakeTracker(
+        TrackerId.ANILIST,
+        entry =
+          RemoteEntry("a-old", Status.CURRENT, progress = 2, updatedAt = NOW.minusSeconds(60)),
+        collectionEntries =
+          listOf(
+            RemoteEntry("a-old", Status.CURRENT, progress = 2, updatedAt = NOW.minusSeconds(60)),
+          ),
+      )
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        entry =
+          RemoteEntry("b-old", Status.CURRENT, progress = 2, updatedAt = NOW.minusSeconds(3600)),
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b-old",
+              Status.CURRENT,
+              progress = 2,
+              updatedAt = NOW.minusSeconds(3600),
+            ),
+          ),
+      )
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist, TrackerId.BANGUMI to bangumi),
+        tokens = tokens,
+      )
+    // The imported row: both stamps at the import instant, links born confirmed at the entries'
+    // own older times, and no activity row anywhere — nobody ever edited it locally.
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "imported",
+              title = "An Import",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+            ),
+          ),
+        )
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = "imported",
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b-old",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  "b-old",
+                  Status.CURRENT,
+                  progress = 2,
+                  updatedAt = NOW.minusSeconds(3600),
+                ),
+            ),
+            LinkEntity(
+              itemId = "imported",
+              tracker = TrackerId.ANILIST,
+              remoteId = "a-old",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  "a-old",
+                  Status.CURRENT,
+                  progress = 2,
+                  updatedAt = NOW.minusSeconds(60),
+                ),
+            ),
+          ),
+        )
+    }
+
+    repository.pull(NOW)
+    assertEquals(
+      "the newest entry's time",
+      NOW.minusSeconds(60),
+      repository.state().item("imported")!!.updatedAt,
+    )
+
+    // The backfill is once: the second pull moves nothing further.
+    repository.pull(NOW.plusSeconds(600))
+    assertEquals(NOW.minusSeconds(60), repository.state().item("imported")!!.updatedAt)
+  }
+
+  /**
+   * The backfill's guard: an item the owner edited locally — a `LOCAL` or a `CORRECTION` row in
+   * `activity_log` — is never moved, whatever its entries' times say.
+   */
+  @Test
+  fun aLocallyEditedItemIsNeverMoved() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        entry =
+          RemoteEntry("b-edited", Status.CURRENT, progress = 2, updatedAt = NOW.minusSeconds(3600)),
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b-edited",
+              Status.CURRENT,
+              progress = 2,
+              updatedAt = NOW.minusSeconds(3600),
+            ),
+          ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "edited-local",
+              title = "Locally Logged",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+            ),
+            ItemEntity(
+              id = "edited-correction",
+              title = "Locally Corrected",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+            ),
+          ),
+        )
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = "edited-local",
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b-edited",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  "b-edited",
+                  Status.CURRENT,
+                  progress = 2,
+                  updatedAt = NOW.minusSeconds(3600),
+                ),
+            ),
+            LinkEntity(
+              itemId = "edited-correction",
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b-edited",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  "b-edited",
+                  Status.CURRENT,
+                  progress = 2,
+                  updatedAt = NOW.minusSeconds(3600),
+                ),
+            ),
+          ),
+        )
+      database
+        .hakoDao()
+        .insertActivityLog(
+          listOf(
+            localRow("edited-local", ActivitySource.LOCAL),
+            localRow("edited-correction", ActivitySource.CORRECTION),
+          ),
+        )
+    }
+
+    repository.pull(NOW)
+
+    assertEquals(
+      "the owner's edit stands",
+      NOW,
+      repository.state().item("edited-local")!!.updatedAt,
+    )
+    assertEquals(
+      "the owner's correction stands",
+      NOW,
+      repository.state().item("edited-correction")!!.updatedAt,
+    )
+  }
+
+  /**
+   * The backfill clamps: an entry stamped ahead of the pull's clock never moves the item into the
+   * future.
+   */
+  @Test
+  fun theBackfillNeverMovesUpdatedAtIntoTheFuture() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        entry =
+          RemoteEntry("b-ahead", Status.CURRENT, progress = 2, updatedAt = NOW.plusSeconds(3600)),
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b-ahead",
+              Status.CURRENT,
+              progress = 2,
+              updatedAt = NOW.plusSeconds(3600),
+            ),
+          ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "ahead",
+              title = "A Skewed Clock",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW.minusSeconds(10),
+              updatedAt = NOW.minusSeconds(10),
+            ),
+          ),
+        )
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = "ahead",
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b-ahead",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  "b-ahead",
+                  Status.CURRENT,
+                  progress = 2,
+                  updatedAt = NOW.plusSeconds(3600),
+                ),
+            ),
+          ),
+        )
+    }
+
+    repository.pull(NOW)
+
+    assertEquals("clamped to the pull's clock", NOW, repository.state().item("ahead")!!.updatedAt)
+  }
+
+  /**
+   * The backfill's other guard: an item whose links were never read (no confirmed entry anywhere)
+   * has no entry time to take, and keeps its own rather than jumping to the pull's clock.
+   */
+  @Test
+  fun anItemNoEntryWasEverReadForKeepsItsOwnTime() = runTest {
+    val repository = newRepository(database, scheduler)
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "unread",
+              title = "Never Read",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 0,
+              total = null,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+            ),
+          ),
+        )
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = "unread",
+              tracker = TrackerId.BANGUMI,
+              remoteId = "b-never",
+              offset = 0,
+              missing = false,
+              confirmed = null,
+            ),
+          ),
+        )
+    }
+
+    repository.pull(NOW)
+
+    assertEquals(NOW, repository.state().item("unread")!!.updatedAt)
+  }
+
+  /** One owner-edit row for the backfill's guard, as rule 13 stores it. */
+  private fun localRow(itemId: String, source: ActivitySource) =
+    ActivityEventEntity(
+      timestamp = NOW,
+      itemId = itemId,
+      itemTitles = Titles(),
+      kind = Kind.ANIME,
+      source = source,
+      previousStatus = Status.CURRENT,
+      previousProgress = 1,
+      newStatus = Status.CURRENT,
+      newProgress = 2,
+      delta = 1,
+    )
 }

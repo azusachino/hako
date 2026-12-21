@@ -154,7 +154,10 @@ object SyncEngine {
    * confirmed state — which fans the merged state out (rule 8) and confirms the entry without
    * echoing anything back to the tracker it came from (rule 9). Rule 13: the caller logs
    * [com.azusachino.hako.core.activity.Action.SilentHydration] around this; the hydration itself
-   * appends nothing.
+   * appends nothing. AC-58's link rule: the link is an import moment, so the item's `updatedAt`
+   * takes the linked entries' newest `updatedAt` — clamped to the pull's clock and never moved back
+   * over the item's own last edit — instead of the pull's instant; `statusChangedAt` moves only as
+   * rule 7 moved it above, with an adopted status at the entry's own time.
    */
   fun hydrate(
     state: SyncState,
@@ -176,7 +179,15 @@ object SyncEngine {
         .filter { it.tracker != tracker && it.confirmed != null }
         .forEach { add(PullReading(itemId, it.tracker, it.confirmed)) }
     }
-    return mergePull(linked, readings, now)
+    val merged = mergePull(linked, readings, now)
+    // AC-58's link rule: the merge's own stamp is the pull's instant, but the link is an import
+    // moment, so the item re-stamps from the entries' newest `updatedAt` — `max` against the
+    // value the item carried *before* this hydration, so the merge's pull-instant stamp is never
+    // what wins and an owner edit newer than the entry stands.
+    val hydrated = merged.item(itemId) ?: return merged
+    val before = linked.item(itemId)!!.updatedAt
+    val newest = readings.mapNotNull { it.entry?.updatedAt }.maxOrNull() ?: now
+    return merged.withItem(hydrated.copy(updatedAt = maxOf(before, minOf(newest, now))))
   }
 
   /**

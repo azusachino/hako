@@ -380,6 +380,17 @@ interface HakoDao {
   )
   suspend fun latestLocalActivity(itemId: String): ActivityEventEntity?
 
+  /** AC-58's backfill: the items the owner has edited — rule 13's `LOCAL` and `CORRECTION` rows. */
+  @Query("SELECT DISTINCT itemId FROM activity_log WHERE source IN ('LOCAL', 'CORRECTION')")
+  suspend fun locallyEditedItemIds(): List<String>
+
+  /**
+   * AC-58's backfill's one write: the app-owned last-update time moves beside the save, the way a
+   * title does — `save` itself only takes the state's `updatedAt` when status or progress changed.
+   */
+  @Query("UPDATE items SET updatedAt = :updatedAt WHERE id = :itemId")
+  suspend fun setItemUpdatedAt(itemId: String, updatedAt: Instant)
+
   /** Rule 13's Undo: the transient row leaves, its older neighbours stay. */
   @Query("DELETE FROM activity_log WHERE id = :id") suspend fun deleteActivityLog(id: Long)
 

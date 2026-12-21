@@ -513,6 +513,53 @@ class HomePresenterTest {
   }
 
   /**
+   * AC-58's import rule read off the desk: items the auto-import founded carry their entries' own
+   * times, so the desk — `updatedAt` descending — reads newest tracker update first, not the
+   * alphabetical order the shared import instant fell back to (the owner's phone: 575 items, three
+   * distinct stamps).
+   */
+  @Test
+  fun theDeskReadsNewestFirstByTheTrackersOwnTimeForImportedItems() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    fun entry(name: String, remoteId: String, updatedAt: Instant) =
+      RemoteEntry(
+        remoteId = remoteId,
+        status = Status.CURRENT,
+        progress = 0,
+        updatedAt = updatedAt,
+        title = name,
+        titles = Titles(original = name),
+      )
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            // Alphabetical order is the *wrong* answer: the titles read Alpha, Echo, Zulu. Each
+            // title carries guard 6's four-ASCII-character signal, so all three found items.
+            entry("Zulu", "z1", NOW.plusSeconds(300)),
+            entry("Alpha", "a1", NOW.plusSeconds(200)),
+            entry("Echo", "e1", NOW.plusSeconds(100)),
+          ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+
+    // One pull imports all three, each born at its own entry's time.
+    repository.pull(NOW.plusSeconds(600))
+
+    val state = repository.state()
+    assertEquals(3, repository.state().items.size)
+
+    presenter(repository).test {
+      val state = awaitState { it.cards.size == 3 }
+
+      assertEquals(listOf("Zulu", "Alpha", "Echo"), state.cards.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * The start effect and the refresh run off the composition, so the count is awaited, not assumed.
    */
   private suspend fun pullsAfter(count: Int): Int {
