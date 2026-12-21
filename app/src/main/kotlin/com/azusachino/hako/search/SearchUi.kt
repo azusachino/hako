@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,11 +118,13 @@ class SearchUi : Ui<SearchScreen.State> {
  * the results once submitted. It replaces the hand-built outlined pill whose focused border ran
  * under the status bar (the owner's phone review of 2026-12-20); the screen pads the status bar
  * above, so the bar sits inside the insets. A leading search glyph, and a trailing clear once there
- * is text to clear. The typed query lives in a [TextFieldState], the component's own store: every
- * edit echoes to the presenter as `ChangeQuery` (the IME search reads it), and a query set outside
- * the field — a recents tap — is written back into the field. The keyboard rises over the screen
- * (`Modifier.imePadding()`), the documented way to keep a text field above the IME edge-to-edge.
- * Sources: <https://developer.android.com/develop/ui/compose/components/search-bar>,
+ * is text to clear — the clear empties the query and the results and keeps the focus in the field.
+ * The typed query lives in a [TextFieldState], the component's own store: every edit echoes to the
+ * presenter as `ChangeQuery` (the debounced search-as-you-type reads it, and the IME search reads
+ * it), and a query set outside the field — a recents tap — is written back into the field. The
+ * keyboard rises over the screen (`Modifier.imePadding()`), the documented way to keep a text field
+ * above the IME edge-to-edge. Sources:
+ * <https://developer.android.com/develop/ui/compose/components/search-bar>,
  * <https://developer.android.com/reference/kotlin/androidx/compose/material3/SearchBarDefaults>.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -128,6 +132,7 @@ class SearchUi : Ui<SearchScreen.State> {
 private fun SearchField(state: SearchScreen.State) {
   val barState = rememberSearchBarState()
   val fieldState = remember { TextFieldState(state.query) }
+  val fieldFocus = remember { FocusRequester() }
   // A query the field did not type — a recents tap fills it — is written into the field.
   LaunchedEffect(state.query) {
     if (fieldState.text.toString() != state.query) {
@@ -153,12 +158,19 @@ private fun SearchField(state: SearchScreen.State) {
         },
         trailingIcon = {
           if (state.query.isNotEmpty()) {
-            IconButton(onClick = { state.eventSink(SearchScreen.Event.ChangeQuery("")) }) {
+            IconButton(
+              onClick = {
+                // The clear empties the query (the presenter clears the results with it) and
+                // keeps the focus in the field, so the next query costs no tap on the field.
+                state.eventSink(SearchScreen.Event.ChangeQuery(""))
+                fieldFocus.requestFocus()
+              },
+            ) {
               Icon(Icons.Filled.Close, contentDescription = "Clear")
             }
           }
         },
-        modifier = Modifier.testTag("search.field"),
+        modifier = Modifier.focusRequester(fieldFocus).testTag("search.field"),
       )
     },
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

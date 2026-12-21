@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -121,6 +122,39 @@ class SearchUiTest {
     compose.onNodeWithContentDescription("Clear").performClick()
 
     assertEquals(SearchScreen.Event.ChangeQuery(""), events.last())
+  }
+
+  /**
+   * The clear button empties the query — the presenter clears the results with it — and keeps the
+   * focus in the field, so the next query costs no tap on the field.
+   */
+  @Test
+  fun theClearButtonClearsTheQueryAndKeepsTheFieldFocused() {
+    val events = mutableListOf<SearchScreen.Event>()
+    var query by mutableStateOf("")
+    compose.setContent {
+      SearchUi()
+        .Content(
+          state(
+            query = query,
+            onEvent = {
+              if (it is SearchScreen.Event.ChangeQuery) query = it.query
+              events.add(it)
+            },
+          ),
+          Modifier,
+        )
+    }
+    compose.onNodeWithTag("search.field").performTextInput("frieren")
+    compose.waitForIdle()
+    compose.onNodeWithContentDescription("Clear").assertIsDisplayed()
+
+    compose.onNodeWithContentDescription("Clear").performClick()
+    compose.waitForIdle()
+
+    assertEquals(SearchScreen.Event.ChangeQuery(""), events.last())
+    compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
+    compose.onNodeWithTag("search.field").assertIsFocused()
   }
 
   private fun state(

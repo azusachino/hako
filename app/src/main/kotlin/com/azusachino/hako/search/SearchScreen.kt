@@ -12,16 +12,20 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-59: Global Search. One query goes to *every* enabled, pinned [TrackerPlugin] that supports the
- * chosen kind, concurrently — each plugin's answer lands as its rows finish, so a slow or failing
- * plugin costs only its own answer. Signed-out Bangumi and AniList are asked all the same (the
+ * AC-59: Global Search, searching as the owner types (design.md §5.4): an edit to the query — or a
+ * kind change — restarts a 400 ms quiet window, and the settled query asks *every* enabled, pinned
+ * [TrackerPlugin] that supports the chosen kind concurrently — each plugin's answer lands as its
+ * rows finish, so a slow or failing plugin costs only its own answer, and a keystroke stream asks
+ * the trackers (AniList rate-limits) only once. The IME search action asks at once, without the
+ * wait, and never repeats the query already in flight or done; a recent query is recorded only on
+ * that submit or on a result's tap. Signed-out Bangumi and AniList are asked all the same (the
  * caller hands the blank token their public endpoints expect); an auth-gated signed-out plugin is
  * not asked and is named in [signedOut]. A result the collection already links is badged `In
  * Collection` and opens [com.azusachino.hako.item.ItemScreen]; an untracked one opens
- * [com.azusachino.hako.add.AddScreen] — the Add & Track sheet — already filled with that pick.
- * Pre-search, the screen shows [recents] and *Create local item*, which writes a 0-link item and
- * stays here. This screen is the root of the shell's Explore tab (AC-57), so the shell's top bar
- * titles it and it draws no bar of its own.
+ * [com.azusachino.hako.item.WorkScreen] — the work's own page, whose *Add to tracking* opens the
+ * pre-filled sheet. Pre-search, the screen shows [recents] and *Create local item*. This screen is
+ * the root of the shell's Explore tab (AC-57), so the shell's top bar titles it and it draws no bar
+ * of its own.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -70,15 +74,22 @@ data object SearchScreen : Screen {
   sealed interface Event : CircuitUiEvent {
     data class ChooseKind(val kind: Kind) : Event
 
+    /**
+     * One edit of the query; the presenter debounces the stream and searches as the owner types.
+     */
     data class ChangeQuery(val query: String) : Event
 
-    /** The search IME action: one concurrent query per pinned plugin. */
+    /**
+     * The search IME action: the trackers are asked at once, with no debounce, and a query already
+     * in flight or answered is not asked again. Records the query as a recent.
+     */
     data object Search : Event
 
     /**
-     * A tapped result: the item when it is in the collection, the Add & Track sheet otherwise. The
+     * A tapped result: the item when it is in the collection, the work's own page otherwise. The
      * row is named by its (tracker, remote id) — two plugins can answer the same id, and the tap
-     * must open the tapped row's plugin, not the first row that carries the id.
+     * must open the tapped row's plugin, not the first row that carries the id. Records the query
+     * as a recent: a tapped result is a search that proved itself.
      */
     data class Open(val tracker: TrackerId, val remoteId: String) : Event
 
