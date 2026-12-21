@@ -355,10 +355,11 @@ class HakoRepository(
    * Rule 14's create (AC-68): one local item founded by a pulled entry no local item matched — the
    * entry's kind, status, progress and `total` — linked to the tracker it came from and born
    * confirmed from the entry, so rule 9 owes the source tracker nothing: the fan-out rules 6 to 8
-   * run on it exactly as on any linked item, starting from what the tracker itself holds. The
-   * display data (the stored title, the cover, the names) is app data the caller writes beside the
-   * save, exactly as an add's is. Both planning and the commit-time transaction build it this way,
-   * so what a later tracker's entries match in planning is what the transaction applies.
+   * run on it exactly as on any linked item, starting from what the tracker itself holds. The item
+   * carries its entry's own time for both stamps (AC-58's import rule), clamped to the pull's
+   * clock. The display data (the stored title, the cover, the names) is app data the caller writes
+   * beside the save, exactly as an add's is. Both planning and the commit-time transaction build it
+   * this way, so what a later tracker's entries match in planning is what the transaction applies.
    */
   private fun created(
     state: SyncState,
@@ -377,12 +378,17 @@ class HakoRepository(
             status = entry.status,
             progress = entry.progress ?: 0,
             total = entry.total,
-            statusChangedAt = now,
+            // AC-58's import rule: a founded item is born at its entry's own time — both stamps,
+            // clamped to the pull's clock — so Home and Collection order it by the tracker's own
+            // update, not by the import instant (the owner's phone: 575 items carrying the import
+            // instant, three distinct values, reading alphabetically).
+            statusChangedAt = minOf(entry.updatedAt, now),
             // Guard 4 reads the app-owned names and ISBN: the founded item carries the entry's, so
             // a later tracker's entry for the same work — in this pull's later batches and in
             // every pull after — matches it instead of founding a duplicate.
             isbn = entry.isbn,
             titles = entry.titles,
+            updatedAt = minOf(entry.updatedAt, now),
             links = listOf(Link(tracker, entry.remoteId, confirmed = entry)),
           ),
     )
@@ -662,6 +668,11 @@ class HakoRepository(
     links: List<Link>,
     now: Instant = clock(),
   ): Item = database.withWriteTransaction {
+    // AC-58's import rule: an imported item is born at its entries' own newest `updatedAt`, not
+    // at the import instant — clamped to the import's clock — falling back to that clock only
+    // when a link brings no confirmed entry (nothing was read of it).
+    val born =
+      links.mapNotNull { it.confirmed?.updatedAt }.maxOrNull()?.let { minOf(it, now) } ?: now
     var next =
       dao.readState().let { state ->
         state.copy(
@@ -673,7 +684,8 @@ class HakoRepository(
                 status = status,
                 progress = progress.coerceAtLeast(0),
                 total = total,
-                statusChangedAt = now,
+                statusChangedAt = born,
+                updatedAt = born,
               ),
         )
       }
@@ -746,7 +758,10 @@ class HakoRepository(
    * AC-14 and rules 6 to 9: pull, merge, then drain whatever the merge owes. Rule 13's rows are
    * appended inside the same transaction (AC-67): `ActivityLog` answers with a `REMOTE_PULL` row
    * only where local progress or status actually advanced, and an import or a Rule 14 hydration
-   * would answer with none — which is why the rows are written before Rule 14 runs.
+   * would answer with none — which is why the rows are written before Rule 14 runs. The pull's last
+   * transaction also runs AC-58's backfill once: an item the owner never edited takes its linked
+   * entries' newest `updatedAt`, so a library an earlier build imported reads by the trackers' own
+   * times instead of the import instant.
    */
   suspend fun pull(now: Instant = clock()): SyncState {
     // AC-72: one read of the enabled set for the whole pull — the merge, the drain and Rule 14 all
@@ -803,7 +818,36 @@ class HakoRepository(
     return database.withWriteTransaction {
       val next = dao.readState().applyingDrain(finalDrained, from = autoMerged)
       dao.save(next)
-      next
+      // AC-58's one-time backfill (the owner's phone, 2026-12-20): the library an earlier build
+      // imported carries the import instant on every item — 3 distinct values over 575 items — so
+      // Home and Collection, sorting by `updatedAt`, read alphabetically. An item the owner has
+      // never edited (no `LOCAL` or `CORRECTION` row in `activity_log`) takes its linked entries'
+      // newest `updatedAt`, clamped to the pull's clock and only where it differs — so the move is
+      // once: after this pull, the import moments and the merge keep the times, and the next pull
+      // finds nothing to write. The app-owned column is written beside the save, the way a title
+      // is, because `save` only ever moves the stored `updatedAt` forward — the backfill's repairs
+      // mostly move it back off an import instant, which only a direct write can do.
+      val edited = dao.locallyEditedItemIds().toSet()
+      val moved = mutableMapOf<String, Instant>()
+      val snapped =
+        next.copy(
+          items =
+            next.items.map { item ->
+              if (item.id in edited) return@map item
+              val newest =
+                item.links.mapNotNull { it.confirmed?.updatedAt }.maxOrNull() ?: return@map item
+              val time = minOf(newest, now)
+              if (time == item.updatedAt) {
+                item
+              } else {
+                moved[item.id] = time
+                item.copy(updatedAt = time)
+              }
+            },
+        )
+      // #75's contract holds: only the rows that actually move are written.
+      for ((itemId, updatedAt) in moved) dao.setItemUpdatedAt(itemId, updatedAt)
+      snapped
     }
   }
 

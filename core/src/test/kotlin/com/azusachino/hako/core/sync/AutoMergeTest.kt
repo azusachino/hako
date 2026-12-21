@@ -298,6 +298,111 @@ class AutoMergeTest {
     assertTrue(ActivityLog.log(Action.SilentHydration, before, hydrated, T1).isEmpty())
   }
 
+  /**
+   * AC-58's link rule: the link is an import moment, so the linked item's `updatedAt` takes the
+   * entry's own time — not the pull's instant, whatever their order — and `statusChangedAt` moves
+   * with the adopted status (rule 7) at the same entry time.
+   */
+  @Test
+  fun ac58_aLinkedItemTakesTheLinkedEntrysTimeNotThePulls() {
+    val before =
+      state(
+        book(
+          progress = 1,
+          isbn = "9784041010000",
+          links =
+            listOf(
+              link(
+                TrackerId.BANGUMI,
+                confirmed = remote(TrackerId.BANGUMI, status = Status.PLANNING),
+              ),
+            ),
+        ),
+      )
+    val decision =
+      AutoMerge.plan(
+          before.items,
+          TrackerId.HARDCOVER,
+          Kind.BOOK,
+          listOf(entry(status = Status.CURRENT, progress = 5, updatedAt = T1)),
+          emptySet(),
+        )
+        .single() as AutoMergeDecision.Link
+
+    // The pull runs a full step after the entry's own last update: the old stamp was the pull's
+    // instant, and the item's time must be the entry's instead.
+    val hydrated = SyncEngine.hydrate(before, TrackerId.HARDCOVER, decision, T2)
+
+    val merged = hydrated.item("b1")!!
+    assertEquals(T1, merged.updatedAt)
+    assertEquals(T1, merged.statusChangedAt)
+  }
+
+  /**
+   * AC-58's link rule with several entries: the item takes the **newest** linked entry's time —
+   * here the Bangumi confirmation, later than the entry the hydration just linked — never the
+   * pull's instant, which runs a step after both.
+   */
+  @Test
+  fun ac58_aHydratedItemWithSeveralEntriesTakesTheNewestEntrysTime() {
+    val before =
+      state(
+        book(
+          progress = 1,
+          isbn = "9784041010000",
+          links =
+            listOf(
+              link(
+                TrackerId.BANGUMI,
+                confirmed =
+                  remote(TrackerId.BANGUMI, status = Status.PLANNING, progress = 1, updatedAt = T2),
+              ),
+            ),
+        ),
+      )
+    val decision =
+      AutoMerge.plan(
+          before.items,
+          TrackerId.HARDCOVER,
+          Kind.BOOK,
+          listOf(entry(status = Status.CURRENT, progress = 5, updatedAt = T1)),
+          emptySet(),
+        )
+        .single() as AutoMergeDecision.Link
+
+    val hydrated = SyncEngine.hydrate(before, TrackerId.HARDCOVER, decision, T2.plusSeconds(60))
+
+    val merged = hydrated.item("b1")!!
+    assertEquals("the newest entry's time, not the pull's", T2, merged.updatedAt)
+    // The adopted status still moves `statusChangedAt` at its own entry's time (rule 7).
+    assertEquals(T1, merged.statusChangedAt)
+  }
+
+  /**
+   * AC-58's guard on the link rule: an item whose last edit is newer than every entry — the owner's
+   * own — is never moved backwards by a hydration.
+   */
+  @Test
+  fun ac58_aHydrationNeverMovesUpdatedAtBackwardsOverALocalEdit() {
+    val before =
+      state(
+        book(progress = 3, isbn = "9784041010000").copy(updatedAt = T2),
+      )
+    val decision =
+      AutoMerge.plan(
+          before.items,
+          TrackerId.HARDCOVER,
+          Kind.BOOK,
+          listOf(entry(status = Status.CURRENT, progress = 5, updatedAt = T0)),
+          emptySet(),
+        )
+        .single() as AutoMergeDecision.Link
+
+    val hydrated = SyncEngine.hydrate(before, TrackerId.HARDCOVER, decision, T1)
+
+    assertEquals("the owner's edit stands", T2, hydrated.item("b1")!!.updatedAt)
+  }
+
   private fun book(
     progress: Int,
     isbn: String,

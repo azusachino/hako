@@ -26,7 +26,10 @@ import org.junit.Test
  * Each row asserts the result the spec requires: status and progress (rules 6 and 7), `updatedAt`
  * (AC-58) and the owed writes on the read tracker and the other tracker (rules 8 and 9 — nothing
  * owed back to a tracker that already holds the merged state, a fan-out write to one that does
- * not).
+ * not). `updatedAt` differs by entry point since AC-58's amendment of 2026-12-20: a pull merge and
+ * a bind stamp the pull's (or the caller's own) instant as before, while a hydration is an import
+ * moment — the linked item takes the linked entries' newest `updatedAt`, so every hydrate row reads
+ * T1, the newest of its entries' stamps.
  */
 class MergeEntryPointsTest {
 
@@ -135,6 +138,19 @@ class MergeEntryPointsTest {
       Case.StatusOlder -> Expected(Status.PAUSED, 3, T1, OwedWrite(Status.PAUSED, 3), null)
       Case.Equal -> Expected(Status.CURRENT, 3, T0, null, null)
     }
+
+  /**
+   * The rows' expected outcome, with AC-58's amendment applied where it lands: a hydration is an
+   * import moment, so its item's `updatedAt` is the linked entries' newest stamp — the read entry
+   * stands at T1 and the other link's confirmation at T0, giving T1 — while a pull merge and a bind
+   * keep the pull's (or the caller's own) instant, and an item whose own edit is newer keeps it
+   * (StatusOlder's T1 holds under both rules).
+   */
+  private fun expected(row: Row): Expected {
+    val base = expected(row.case, row.otherOwed)
+    if (row.entryPoint == EntryPoint.Hydrate) return base.copy(updatedAt = T1)
+    return base
+  }
 
   private fun expected(case: Case, otherOwed: OtherLinkOwed): Expected =
     when (otherOwed) {
@@ -258,7 +274,7 @@ class MergeEntryPointsTest {
   private fun assertRow(row: Row) {
     val scenario = scenario(row.case, row.otherOwed)
     val item = act(row.entryPoint, scenario).item(ITEM)!!
-    val want = expected(row.case, row.otherOwed)
+    val want = expected(row)
     val where = "${row.entryPoint.label} x ${row.case} x ${row.otherOwed}"
     assertEquals("$where status", want.status, item.status)
     assertEquals("$where progress", want.progress, item.progress)
