@@ -10,8 +10,10 @@ import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,7 +62,17 @@ class MidPullChangeTest {
     /** Completed once a collection read has entered, so the test knows the pull is inside it. */
     val entered = CompletableDeferred<Unit>()
 
-    /** The test completes this to let the suspended collection read answer. */
+    /**
+     * Completed inside the read's suspension point, before the release resumption is armed. A plain
+     * `release.await()` answers without ever suspending when the test completes it first — the pull
+     * then sails past the read the test believes it is held behind, and the write the test queues
+     * lands outside the gap the test names (the flaky interleaving: the commit-time re-read merged
+     * it, rule 9 owed the write and the pull's own drain delivered it, so the queued write was
+     * gone). Completing [release] only after [parked] pins the read to one that provably parked.
+     */
+    val parked = CompletableDeferred<Unit>()
+
+    /** The test completes this to let the parked collection read answer. */
     val release = CompletableDeferred<Unit>()
 
     override suspend fun collection(
@@ -68,8 +80,47 @@ class MidPullChangeTest {
       kind: Kind,
     ): TrackerResult<List<RemoteEntry>> {
       entered.complete(Unit)
-      release.await()
+      // The resumption is armed inside the suspension point, so [release] cannot be observed
+      // before [parked] fired — and a [release] already completed when the read arrives (its
+      // second and third call, one per kind) answers at once, as it should.
+      suspendCancellableCoroutine { continuation ->
+        parked.complete(Unit)
+        release.invokeOnCompletion { cause ->
+          if (cause == null) continuation.resume(Unit) {}
+        }
+      }
       return inner.collection(token, kind)
+    }
+  }
+
+  /**
+   * An AniList whose *second* read suspends until the test releases it. A pull reads a link twice —
+   * readAll's read, then the final drain's re-read of what its fan-out owed — so the second read
+   * parked proves the pull stands between rule14's save and its final save (the gap), which is
+   * where the test commits the write it queues.
+   */
+  private class DrainGatedTracker(private val inner: FakeTracker) : Tracker by inner {
+    /** Completed once the final drain's re-read has parked waiting for [releaseDrainRead]. */
+    val drainReadParked = CompletableDeferred<Unit>()
+
+    /** The test completes this to let the parked final drain continue to its transaction. */
+    val releaseDrainRead = CompletableDeferred<Unit>()
+
+    private val reads = AtomicInteger(0)
+
+    override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
+      if (reads.incrementAndGet() == 2) {
+        // Park-proof, as the collection gate is: the resumption is armed inside the suspension
+        // point, so a release completed after [drainReadParked] can only answer a read that
+        // provably parked.
+        suspendCancellableCoroutine { continuation ->
+          drainReadParked.complete(Unit)
+          releaseDrainRead.invokeOnCompletion { cause ->
+            if (cause == null) continuation.resume(Unit) {}
+          }
+        }
+      }
+      return inner.read(token, remoteId)
     }
   }
 
@@ -125,8 +176,10 @@ class MidPullChangeTest {
     }
 
     val pull = launch { repository.pull(NOW.plusSeconds(120)) }
-    // The pull is now inside rule14's collection read — the minutes the 429s opened on the phone.
+    // The pull is now parked inside rule14's collection read — the minutes the 429s opened on the
+    // phone — and cannot answer until the writes below have committed.
     bangumi.entered.await()
+    bangumi.parked.await()
 
     // The owner adds a title on the phone while the pull reads…
     repository.addItem(
@@ -164,18 +217,25 @@ class MidPullChangeTest {
   /**
    * The pull's last transaction merges the final drain's outcome onto the state it reads at commit
    * time, keeping a link's owed write only where the database's own still matches the one the drain
-   * started from. Nothing was owed when rule14 committed — the hydration merged exactly its
-   * confirmed entry — so this test queues a `+1` in the gap between rule14's save and the drain's
-   * save: the log task is dispatched behind the pull's continuation and its transaction commits
-   * while the pull is between its two transactions, before the drain's transaction reads the state.
-   * The drain's merge must keep that queued write — the started-from comparison treats an unchanged
-   * null as "take the drain's answer" and a changed one as "the database's own stands" — otherwise
-   * the tracker is never sent the log (rule 2) and its queued drain finds nothing owed.
+   * started from. Nothing is owed for Bangumi when rule14 commits — the hydration merged exactly
+   * its confirmed entry — so this test queues a `+1` inside the gap between rule14's save and the
+   * drain's save. The gap is pinned, not raced: the seeded AniList link makes rule14's fan-out owe
+   * AniList a write, so the pull's final drain re-reads that link before its transaction — and the
+   * [DrainGatedTracker] parks that read, proving the pull sits between its two saves — and the test
+   * commits the `+1` there, then lets the read answer. (Queueing the log from the scheduler and
+   * trusting the launch order was the flaky interleaving: room3 admits write transactions through a
+   * suspending pool whose arrival order no launch order pins, so the log's transaction sometimes
+   * committed before rule14's save — the commit-time re-read then merged the edit, rule 9 owed the
+   * write and the pull's own drain delivered it, leaving nothing queued.) The drain's merge must
+   * keep that queued write — the started-from comparison treats an unchanged null as "take the
+   * drain's answer" and a changed one as "the database's own stands" — otherwise the tracker is
+   * never sent the log (rule 2) and its queued drain finds nothing owed.
    */
   @Test
   fun aWriteQueuedBetweenTheRule14SaveAndTheFinalDrainSaveSurvivesThePull() = runTest {
     val tokens = newTokenStore(context)
     tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    tokens.save(TrackerId.ANILIST, "token-anilist")
     val bangumi =
       GatedTracker(
         FakeTracker(
@@ -193,9 +253,19 @@ class MidPullChangeTest {
             ),
         ),
       )
-    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    val anilist = DrainGatedTracker(FakeTracker(TrackerId.ANILIST))
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        mapOf(TrackerId.BANGUMI to bangumi, TrackerId.ANILIST to anilist),
+        tokens,
+      )
     // The item the collection read will auto-link: hydration merges max(2, remote 5) = 5, born
-    // confirmed at 5 — rule 9 owes nothing, so nothing is owed when rule14's save commits.
+    // confirmed at 5 — rule 9 owes Bangumi nothing, so nothing is owed for it when rule14's save
+    // commits. The second link is born confirmed at the seeded progress too (rule 9), but the
+    // hydration merges the item to 5 and its fan-out (rule 8) moves AniList's confirmed 2 to the
+    // merged state — that owed write is what gives the final drain a read the test can park.
     database.withWriteTransaction {
       database
         .hakoDao()
@@ -213,15 +283,42 @@ class MidPullChangeTest {
             ),
           ),
         )
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = "silent",
+              tracker = TrackerId.ANILIST,
+              remoteId = "a1",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  "a1",
+                  Status.CURRENT,
+                  progress = 2,
+                  updatedAt = NOW,
+                  title = "Silent Target",
+                  total = 12,
+                ),
+            ),
+          ),
+        )
     }
 
     val pull = launch { repository.pull(NOW.plusSeconds(120)) }
+    // Rule14's collection read is parked; releasing it lets the hydration commit and the final
+    // drain begin — whose AniList re-read the gate parks, proving the pull sits between its two
+    // transactions. The +1 commits there, provably inside the gap, before the drain's transaction
+    // reads the state.
     bangumi.entered.await()
-    // Let rule14's reads answer and its transaction commit; the pull now sits between its two
-    // transactions. The log task queued after the pull's continuation reaches the free write
-    // transaction first, so the +1 commits inside the gap, before the drain's transaction reads.
+    bangumi.parked.await()
     bangumi.release.complete(Unit)
-    launch { repository.log("silent", progress = 6) }
+    anilist.drainReadParked.await()
+    val logTask = launch { repository.log("silent", progress = 6) }
+    logTask.join()
+    anilist.releaseDrainRead.complete(Unit)
     pull.join()
 
     val silent = repository.state().item("silent")!!

@@ -5,10 +5,11 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -60,9 +61,19 @@ class LibrarySnapshotEmissionTest {
     )
 
     val emissions = mutableListOf<Library>()
-    val observer = launch(Dispatchers.Unconfined) { repository.library().take(2).toList(emissions) }
-    // The first emission is the library as the add left it, before anything is logged.
-    repository.library().first()
+    val firstSeen = CompletableDeferred<Unit>()
+    val observer =
+      launch(Dispatchers.Unconfined) {
+        repository.library().take(2).collect { frame ->
+          emissions += frame
+          firstSeen.complete(Unit)
+        }
+      }
+    // The first emission is the library as the add left it, before anything is logged. Awaiting
+    // the observer's own first frame — instead of racing it with a second collector's `first()`
+    // — pins the checkpoint: the observer's and `first()`'s initial Room queries answered on the
+    // query executor in either order, and the checkpoint once read 0 (the flaky interleaving).
+    firstSeen.await()
     assertEquals(1, emissions.size)
 
     repository.increment("an-item")
