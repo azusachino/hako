@@ -926,6 +926,68 @@ class Rule14PullTest {
   }
 
   /**
+   * AC-58's link rule on an item the owner has edited (verifier-1 on cd8ab64): the entry the pull
+   * links is **newer** than the edit and agrees with the item on status and progress, so the
+   * hydration stamps the entry's time — and the save must keep that stamp even where the merge
+   * changed neither field, because the backfill skips an edited item and the save is the only place
+   * the stamp can survive. Nothing moves backwards: the entry is newer than the edit.
+   */
+  @Test
+  fun aLinkedLocallyEditedItemTakesTheEntrysNewerTime() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.BANGUMI, "token-bangumi")
+    val bangumi =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        collectionEntries =
+          listOf(
+            RemoteEntry(
+              "b-link",
+              Status.CURRENT,
+              progress = 2,
+              updatedAt = NOW.plusSeconds(60),
+              title = "Edited Link",
+              titles = Titles(original = "Edited Link"),
+              total = 12,
+            ),
+          ),
+      )
+    val repository = newRepository(database, scheduler, mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    // The owner's edited item, seeded the door a restore uses (guard 4 reads the app-owned
+    // `titles` column), with no Bangumi link yet — guard 2's slot is free, so the pull links it.
+    database.withWriteTransaction {
+      database
+        .hakoDao()
+        .insertItems(
+          listOf(
+            ItemEntity(
+              id = "edited-linked",
+              title = "Edited Link",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 2,
+              total = 12,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+              titles = Titles(original = "Edited Link"),
+            ),
+          ),
+        )
+      database.hakoDao().insertActivityLog(listOf(localRow("edited-linked", ActivitySource.LOCAL)))
+    }
+
+    // The pull runs a full step after the entry's own last update, and Rule 14 links the entry
+    // onto the owner's edited item silently — same status, same progress, nothing owed.
+    repository.pull(NOW.plusSeconds(120))
+
+    assertEquals(
+      "the entry's newer time, not the edit's and not the pull's",
+      NOW.plusSeconds(60),
+      repository.state().item("edited-linked")!!.updatedAt,
+    )
+  }
+
+  /**
    * The backfill clamps: an entry stamped ahead of the pull's clock never moves the item into the
    * future.
    */

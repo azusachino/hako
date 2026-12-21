@@ -825,8 +825,8 @@ class HakoRepository(
       // newest `updatedAt`, clamped to the pull's clock and only where it differs — so the move is
       // once: after this pull, the import moments and the merge keep the times, and the next pull
       // finds nothing to write. The app-owned column is written beside the save, the way a title
-      // is, because `save` itself only takes the state's `updatedAt` when status or progress
-      // changed — a backfill that changed neither would be silently dropped there.
+      // is, because `save` only ever moves the stored `updatedAt` forward — the backfill's repairs
+      // mostly move it back off an import instant, which only a direct write can do.
       val edited = dao.locallyEditedItemIds().toSet()
       val moved = mutableMapOf<String, Instant>()
       val snapped =

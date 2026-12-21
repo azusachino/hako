@@ -386,7 +386,8 @@ interface HakoDao {
 
   /**
    * AC-58's backfill's one write: the app-owned last-update time moves beside the save, the way a
-   * title does — `save` itself only takes the state's `updatedAt` when status or progress changed.
+   * title does — `save` itself only ever moves the stored `updatedAt` forward, and the backfill's
+   * repairs mostly move it back off an import instant, which only a direct write can do.
    */
   @Query("UPDATE items SET updatedAt = :updatedAt WHERE id = :itemId")
   suspend fun setItemUpdatedAt(itemId: String, updatedAt: Instant)
@@ -430,9 +431,10 @@ interface HakoDao {
    * dropped are deleted, and nothing else is touched. [ItemEntity.title], [ItemEntity.coverUrl],
    * [ItemEntity.titles], [ItemEntity.isbn] and [ItemEntity.updatedAt] are app-owned columns the
    * engine's state cannot carry: they are read back from the stored rows and kept — `updatedAt` is
-   * the one an edit *changes*: when the saved state's status or progress differs from the stored
-   * row's, the state's value (which `SyncEngine` stamped on the change, AC-58) wins, never below
-   * what was stored; when nothing changed, the stored value stands.
+   * the one the state can *advance*: the state's value (which `SyncEngine` stamps on a change,
+   * AC-58, and on a Rule 14 hydration from the linked entries' newest time) wins whenever it is
+   * newer than the stored row's, never below it — so a link's stamp survives a save whose status
+   * and progress did not change, and nothing moves backwards.
    */
   @Transaction
   suspend fun save(state: SyncState) {
@@ -445,8 +447,6 @@ interface HakoDao {
       state.items.map { item ->
         itemIds += item.id
         val before = storedItems[item.id]
-        val changed =
-          before != null && (before.status != item.status || before.progress != item.progress)
         ItemEntity(
           id = item.id,
           title = before?.title,
@@ -459,11 +459,7 @@ interface HakoDao {
           titles = before?.titles,
           isbn = item.isbn ?: before?.isbn,
           updatedAt =
-            when {
-              before == null -> item.updatedAt
-              changed -> maxOf(item.updatedAt, before.updatedAt)
-              else -> before.updatedAt
-            },
+            if (before == null) item.updatedAt else maxOf(item.updatedAt, before.updatedAt),
         )
       }
     // A removed item's links and owed writes go with it (the foreign keys cascade), so the item
