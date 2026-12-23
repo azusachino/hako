@@ -2,6 +2,7 @@ package com.azusachino.hako.core.sync
 
 import com.azusachino.hako.core.mapping.ProgressMapping
 import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
@@ -21,6 +22,20 @@ import kotlin.time.Duration.Companion.seconds
  * retries it.
  */
 private val BACKOFF: List<Duration> = listOf(30.seconds, 2.minutes, 10.minutes, 1.hours)
+
+/**
+ * Everything one pull reads from the trackers before any database transaction opens:
+ * - [state]: the input state with whatever rule-10 401s were discovered on the way;
+ * - [readings]: one [PullReading] per resolved link, from the collection snapshot or, for an absent
+ *   non-missing link on a tracker whose collections all completed, its single confirmation read;
+ * - [collections]: the succeeded collections per tracker and kind, reused by Rule 14 so one pull
+ *   never downloads a collection twice.
+ */
+data class PullFetch(
+  val state: SyncState,
+  val readings: List<PullReading>,
+  val collections: Map<TrackerId, Map<Kind, List<RemoteEntry>>>,
+)
 
 /** The only part of the engine that talks to a tracker: reads before writes, then rules 3 and 4. */
 class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
@@ -48,40 +63,79 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
     return next
   }
 
-  /** A pull reads each linked entry; rule 7's merge is in [SyncEngine.mergePull]. */
+  /** A pull reads each tracker's collections; rule 7's merge is in [SyncEngine.mergePull]. */
   suspend fun pull(state: SyncState, tokens: Map<TrackerId, String>, now: Instant): SyncState {
-    val (next, readings) = readAll(state, tokens)
-    return SyncEngine.mergePull(next, readings, now)
+    val fetch = readAll(state, tokens)
+    return SyncEngine.mergePull(fetch.state, fetch.readings, now)
   }
 
   /**
-   * The pull's readings, with the state carrying whatever rule 10's 401 marked on the way — one
-   * tracker read per link, so the caller keeps it outside any database transaction: held inside
-   * one, the reads (minutes under the phone's 429s) hold the write lock the screens read behind
-   * (the pullstall report of 2026-12-20). What the readings decide is merged later, onto the state
-   * as it stands at commit time ([SyncEngine.mergePull] is pure).
+   * The pull's readings and collection snapshot, with the state carrying whatever rule 10's 401
+   * marked on the way. Reads each signed-in tracker's collection at most once per kind so both the
+   * merge and Rule 14 share one snapshot; a link absent from the snapshot is read on its own only
+   * when every collection that tracker has for its kinds was read completely and the link is not
+   * already marked missing (rule 11). Runs outside any database transaction (the pullstall report
+   * of 2026-12-20); what the readings decide is merged later onto commit-time state.
    */
   suspend fun readAll(
     state: SyncState,
     tokens: Map<TrackerId, String>,
-  ): Pair<SyncState, List<PullReading>> {
+  ): PullFetch {
     var next = state
+    val collections = mutableMapOf<TrackerId, Map<Kind, List<RemoteEntry>>>()
+    val completeTrackers = mutableSetOf<TrackerId>()
+
+    for (trackerId in TrackerId.entries) {
+      if (trackerId in next.signedOut) continue
+      val tracker = trackers[trackerId] ?: continue
+      val token = tokens[trackerId] ?: continue
+      val expectedKinds = Kind.entries.filter { trackerId in it.trackers }
+      val perKind = mutableMapOf<Kind, List<RemoteEntry>>()
+      var allComplete = true
+      for (kind in expectedKinds) {
+        when (val read = tracker.collection(token, kind)) {
+          is TrackerResult.Failed -> {
+            allComplete = false
+            if (read.failure is TrackerFailure.Unauthorized) {
+              next = next.copy(signedOut = next.signedOut + trackerId)
+              break
+            }
+          }
+          is TrackerResult.Ok -> perKind[kind] = read.value
+        }
+      }
+      if (trackerId !in next.signedOut && perKind.isNotEmpty()) {
+        collections[trackerId] = perKind
+      }
+      if (allComplete && trackerId !in next.signedOut) {
+        completeTrackers += trackerId
+      }
+    }
+
     val readings = mutableListOf<PullReading>()
     for (item in state.items) {
       for (link in item.links) {
         if (link.tracker in next.signedOut) continue
         val tracker = trackers[link.tracker] ?: continue
         val token = tokens[link.tracker] ?: continue
+        val fromSnapshot =
+          collections[link.tracker]?.get(item.kind)?.firstOrNull { it.remoteId == link.remoteId }
+        if (fromSnapshot != null) {
+          readings += PullReading(item.id, link.tracker, fromSnapshot)
+          continue
+        }
+        if (link.tracker !in completeTrackers || link.missing) continue
         when (val read = tracker.read(token, link.remoteId)) {
           is TrackerResult.Failed ->
             if (read.failure is TrackerFailure.Unauthorized) {
               next = next.copy(signedOut = next.signedOut + link.tracker)
+              collections.remove(link.tracker)
             }
           is TrackerResult.Ok -> readings += PullReading(item.id, link.tracker, read.value)
         }
       }
     }
-    return next to readings
+    return PullFetch(next, readings, collections)
   }
 
   private suspend fun drainLink(

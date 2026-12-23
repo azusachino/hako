@@ -26,6 +26,8 @@ class FakeTracker(
   val writes = mutableListOf<Write>()
   val readFailures = ArrayDeque<TrackerFailure>()
   val writeResults = ArrayDeque<TrackerResult<Unit>>()
+  val collectionFailures = mutableMapOf<Kind, TrackerFailure>()
+  var collectionByKind: Map<Kind, List<RemoteEntry>>? = null
 
   fun callsTo(remoteId: String): List<String> = calls.filter { it.endsWith(remoteId) }
 
@@ -61,5 +63,12 @@ class FakeTracker(
   override suspend fun collection(
     token: String,
     kind: Kind,
-  ): TrackerResult<List<RemoteEntry>> = TrackerResult.Ok(entries.values.toList())
+  ): TrackerResult<List<RemoteEntry>> {
+    calls += "collection $kind"
+    collectionFailures[kind]?.let {
+      return TrackerResult.Failed(it)
+    }
+    val list = collectionByKind?.get(kind) ?: entries.values.toList()
+    return TrackerResult.Ok(list)
+  }
 }

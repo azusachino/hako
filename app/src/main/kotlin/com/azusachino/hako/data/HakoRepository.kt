@@ -206,32 +206,26 @@ class HakoRepository(
    * is never read here either.
    */
   private suspend fun rule14(
-    tokens: Map<TrackerId, String>,
+    collections: Map<TrackerId, Map<Kind, List<RemoteEntry>>>,
     state: SyncState,
     now: Instant,
   ): SyncState {
-    // The reads take the network — minutes under the phone's 429s — so they run outside any
-    // transaction and plan against this snapshot. What they decide is only *decided* here: the
-    // transaction below applies it to the state as it stands at commit time, so a title the owner
-    // adds while the collections are being read is never overwritten by a stale snapshot
-    // (MidPullChangeTest) — and a planned create re-checks its guards there, linking instead when
-    // an item added in between now matches, inboxing it when that add made it ambiguous.
+    // Planning uses the collection snapshot already read by SyncDriver.readAll before any
+    // transaction opened, so one pull reads each tracker's collection at most once per kind.
+    // What it decides is applied below to the commit-time state so mid-pull edits survive
+    // (MidPullChangeTest).
     var planned = state
     val decisions = mutableListOf<PlannedDecision>()
     val triage = mutableListOf<InboxEntity>()
     for (tracker in rule14CollectionOrder) {
-      val token = tokens[tracker] ?: continue
-      val client = trackers[tracker] ?: continue
+      if (tracker in state.signedOut) continue
+      val perKind = collections[tracker] ?: continue
       // Guard 3: the ids this tracker carries marked ignored, which plan() reads.
       val ignored = dao.ignoredInboxIds(tracker).mapTo(mutableSetOf()) { tracker to it }
       val already = dao.inboxIds(tracker).toSet()
       val rows = mutableListOf<InboxEntity>()
       for (kind in Kind.entries.filter { tracker in it.trackers }) {
-        val entries =
-          when (val read = client.collection(token, kind)) {
-            is TrackerResult.Failed -> continue
-            is TrackerResult.Ok -> read.value
-          }
+        val entries = perKind[kind] ?: continue
         val linked = planned.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
         val batch =
           entries.filter { (tracker to it.remoteId) !in linked.toSet() }.distinctBy { it.remoteId }
@@ -774,7 +768,9 @@ class HakoRepository(
     // the decisions onto the state as it stands at commit time, the way rule14's transaction
     // applies its own planned decisions (MidPullChangeTest).
     val stored = dao.readState()
-    val (readFrom, readings) = driver.readAll(stored, tokens)
+    val fetch = driver.readAll(stored, tokens)
+    val readFrom = fetch.state
+    val readings = fetch.readings
     // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
     // read did not carry is put back from what was stored before anything is decided or drained.
     val pulled = SyncEngine.mergePull(readFrom, readings, now).keepingDisplayDataOf(stored)
@@ -805,9 +801,9 @@ class HakoRepository(
       if (rows.isNotEmpty()) dao.insertActivityLog(rows)
       next
     }
-    // Rule 14 (AC-68): the collections the pull reads auto-link what passes the six guards and
-    // triage the rest. The step's reads take the network, so they run outside any transaction.
-    val autoMerged = rule14(tokens, merged, now)
+    // Rule 14 (AC-68): reuse the collection snapshot already read above — zero extra collection
+    // requests — to auto-link what passes the six guards and triage the rest.
+    val autoMerged = rule14(fetch.collections, merged, now)
     // Rule 8: the fan-out a hydration owes drains like the pull's own merges, and rule 13 keeps
     // the drain silent — a drain that only writes appends nothing. The drain's reads and writes
     // take the network, so they run before the transaction applies their outcomes onto the state

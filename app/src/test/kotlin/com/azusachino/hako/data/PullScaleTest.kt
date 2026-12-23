@@ -105,16 +105,13 @@ class PullScaleTest {
     private val driver: ObservingDriver,
   ) : Tracker by inner {
     val reads = AtomicInteger(0)
+    val collections = AtomicInteger(0)
 
     /** The transaction counter when the pull began; the reads must never see it move. */
     var baseline: Int = 0
 
     override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
       reads.incrementAndGet()
-      // The pullstall cause 2: a read the write transaction wraps is a read that holds the one
-      // writer for the network's duration. The screens starve behind it. The baseline is the
-      // counter when the pull began, so a transaction the setup left on the books cannot answer
-      // for the pull's own.
       assertEquals(
         "a tracker read must not run inside a database transaction",
         baseline,
@@ -122,12 +119,25 @@ class PullScaleTest {
       )
       return inner.read(token, remoteId)
     }
+
+    override suspend fun collection(
+      token: String,
+      kind: Kind,
+    ): TrackerResult<List<RemoteEntry>> {
+      collections.incrementAndGet()
+      assertEquals(
+        "a tracker collection read must not run inside a database transaction",
+        baseline,
+        driver.openTransactions.get(),
+      )
+      return inner.collection(token, kind)
+    }
   }
 
   /**
-   * A tracker whose first read suspends until the test releases it — the collection read that takes
-   * minutes under the phone's 429s, held open as the test's window. Everything else answers from
-   * the wrapped [FakeTracker].
+   * A tracker whose first collection read suspends until the test releases it — the collection read
+   * that takes minutes under the phone's 429s, held open as the test's window. Everything else
+   * answers from the wrapped [FakeTracker].
    */
   private class GatedTracker(
     private val inner: FakeTracker,
@@ -137,13 +147,16 @@ class PullScaleTest {
     val firstReadEntered = CompletableDeferred<Unit>()
     private var gated = true
 
-    override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
+    override suspend fun collection(
+      token: String,
+      kind: Kind,
+    ): TrackerResult<List<RemoteEntry>> {
       if (gated) {
         gated = false
         firstReadEntered.complete(Unit)
         release.await()
       }
-      return inner.read(token, remoteId)
+      return inner.collection(token, kind)
     }
   }
 
@@ -223,7 +236,8 @@ class PullScaleTest {
     val result = runCatching { repository.pull(NOW) }
 
     result.exceptionOrNull()?.let { throw it }
-    assertEquals("every link's read ran", 600, bangumi.reads.get())
+    assertEquals("every kind's collection read ran", 3, bangumi.collections.get())
+    assertEquals("present links cause no per-link reads", 0, bangumi.reads.get())
   }
 
   /**

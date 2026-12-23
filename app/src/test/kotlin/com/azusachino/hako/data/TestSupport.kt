@@ -42,9 +42,13 @@ class FakeTracker(
   val searchFailures: ArrayDeque<TrackerFailure> = ArrayDeque(),
   /** The whole collection a pull reads (AC-22); empty means just [entry]. */
   var collectionEntries: List<RemoteEntry> = emptyList(),
+  var collectionByKind: Map<Kind, List<RemoteEntry>>? = null,
+  val collectionFailures: MutableMap<Kind, TrackerFailure> = mutableMapOf(),
+  val readFailures: ArrayDeque<TrackerFailure> = ArrayDeque(),
   var factsResults: Map<String, CandidateFacts> = emptyMap(),
 ) : Tracker {
   val calls = mutableListOf<String>()
+  val collectionKinds = mutableListOf<Kind>()
   val writes = mutableListOf<Triple<TrackerId, Status?, Int?>>()
   val searches = mutableListOf<Pair<TrackerId, String>>()
   val factsRead = mutableListOf<Pair<TrackerId, String>>()
@@ -73,6 +77,9 @@ class FakeTracker(
 
   override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
     calls += "read"
+    readFailures.removeFirstOrNull()?.let {
+      return TrackerResult.Failed(it)
+    }
     return TrackerResult.Ok(entry)
   }
 
@@ -94,9 +101,14 @@ class FakeTracker(
     kind: Kind,
   ): TrackerResult<List<RemoteEntry>> {
     calls += "collection"
-    return TrackerResult.Ok(
-      if (collectionEntries.isEmpty()) listOfNotNull(entry) else collectionEntries,
-    )
+    collectionKinds += kind
+    collectionFailures[kind]?.let {
+      return TrackerResult.Failed(it)
+    }
+    val entries =
+      collectionByKind?.get(kind)
+        ?: if (collectionEntries.isEmpty()) listOfNotNull(entry) else collectionEntries
+    return TrackerResult.Ok(entries)
   }
 }
 
