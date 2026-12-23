@@ -326,26 +326,16 @@ class AccountSignIn(
 
   /**
    * AC-84: handles the `ActivityResultLauncher` callback from `AuthTabIntent`.
-   * - `RESULT_OK` routes through [handleRedirectUri] (the same entry point as `onNewIntent`).
-   * - `RESULT_CANCELED` shows no error, keeps any pending attempt (Custom Tabs fallback may deliver
-   *   the redirect after cancel), and never overwrites a finished sign-in result.
-   * - `RESULT_VERIFICATION_FAILED` / `RESULT_VERIFICATION_TIMED_OUT` reports the existing "could
-   *   not check" message.
+   * - `RESULT_OK` with a URI routes through [handleRedirectUri] (the same entry point as
+   *   `onNewIntent`).
+   * - Every other result is silent: `RESULT_CANCELED` shows no error, keeps any pending attempt
+   *   (Custom Tabs fallback may deliver the redirect after cancel), and never overwrites a finished
+   *   sign-in result; `RESULT_VERIFICATION_FAILED` and `RESULT_VERIFICATION_TIMED_OUT` are
+   *   documented only for HTTPS redirects, which hako does not use (custom scheme `hako`).
    */
-  suspend fun handleAuthTabResult(
-    resultCode: Int,
-    resultUri: Uri?,
-    tracker: TrackerId?,
-  ): SignInResult? =
+  suspend fun handleAuthTabResult(resultCode: Int, resultUri: Uri?): SignInResult? =
     when (resultCode) {
       AuthTabIntent.RESULT_OK -> handleRedirectUri(resultUri)
-      AuthTabIntent.RESULT_CANCELED -> null
-      AuthTabIntent.RESULT_VERIFICATION_FAILED,
-      AuthTabIntent.RESULT_VERIFICATION_TIMED_OUT ->
-        tracker?.let {
-          report(it, SignInResult.Unchecked)
-          SignInResult.Unchecked
-        }
       else -> null
     }
 

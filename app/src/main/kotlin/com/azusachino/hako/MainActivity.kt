@@ -47,17 +47,12 @@ class MainActivity : ComponentActivity() {
   private val scope = MainScope()
 
   /**
-   * AC-84: the tracker whose Auth Tab is currently open, persisted across recreation so a
-   * verification failure result still names the right tracker.
+   * AC-84: bounded set of SHA-256 digests of redirect intents handled by this activity, persisted
+   * in `savedInstanceState` so activity recreation (including after process death, even when an
+   * older launch intent comes back after a later `onNewIntent`) never re-handles an old redirect
+   * intent or stores a raw token/code in the saved bundle.
    */
-  private var pendingAuthTabTracker: TrackerId? = null
-
-  /**
-   * AC-84: SHA-256 digest of the last redirect intent handled by this activity, persisted in
-   * `savedInstanceState` so activity recreation (including after process death) never re-handles an
-   * old redirect intent or stores a raw token/code in the saved bundle.
-   */
-  private var lastHandledRedirectDigest: String? = null
+  private val handledRedirectDigests = LinkedHashSet<String>()
 
   /**
    * AC-84: one Auth Tab launcher registered once before the activity starts, shared by both
@@ -65,10 +60,8 @@ class MainActivity : ComponentActivity() {
    */
   private val authTabLauncher: ActivityResultLauncher<Intent> =
     AuthTabIntent.registerActivityResultLauncher(this) { result ->
-      val tracker = pendingAuthTabTracker
-      pendingAuthTabTracker = null
       scope.launch {
-        graph.accountSignIn.handleAuthTabResult(result.resultCode, result.resultUri, tracker)
+        graph.accountSignIn.handleAuthTabResult(result.resultCode, result.resultUri)
       }
     }
 
@@ -78,11 +71,9 @@ class MainActivity : ComponentActivity() {
     // AC-35: the app draws behind the system bars, and every screen pads for them itself.
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    pendingAuthTabTracker =
-      savedInstanceState?.getString(STATE_PENDING_AUTH_TAB_TRACKER)?.let { name ->
-        TrackerId.entries.firstOrNull { it.name == name }
-      }
-    lastHandledRedirectDigest = savedInstanceState?.getString(STATE_HANDLED_REDIRECT_DIGEST)
+    savedInstanceState?.getStringArrayList(STATE_HANDLED_REDIRECT_DIGESTS)?.let { saved ->
+      handledRedirectDigests.addAll(saved.takeLast(MAX_HANDLED_REDIRECT_DIGESTS))
+    }
     handleRedirectIntent(intent)
     // AC-48 and AC-45: one read of the settings file, before the activity draws. The stored Sync
     // settings schedule the periodic pull — an interval the owner chose is kept, and an *off* that
@@ -130,8 +121,12 @@ class MainActivity : ComponentActivity() {
 
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
-    pendingAuthTabTracker?.let { outState.putString(STATE_PENDING_AUTH_TAB_TRACKER, it.name) }
-    lastHandledRedirectDigest?.let { outState.putString(STATE_HANDLED_REDIRECT_DIGEST, it) }
+    if (handledRedirectDigests.isNotEmpty()) {
+      outState.putStringArrayList(
+        STATE_HANDLED_REDIRECT_DIGESTS,
+        ArrayList(handledRedirectDigests),
+      )
+    }
   }
 
   /** `singleTop` sends the browser's redirect here instead of a second activity. */
@@ -157,11 +152,9 @@ class MainActivity : ComponentActivity() {
       AuthTabIntent.Builder().build().launch(authTabLauncher, Uri.parse(url), AUTH_REDIRECT_SCHEME)
     },
   ) {
-    pendingAuthTabTracker = tracker
     try {
       launcher()
     } catch (_: ActivityNotFoundException) {
-      pendingAuthTabTracker = null
       graph.accountSignIn.reportNoBrowser(tracker)
     }
   }
@@ -177,15 +170,17 @@ class MainActivity : ComponentActivity() {
     val data = intent.data ?: return
     if (authRedirectTracker(data) == null) return
     val digest = redirectDigest(data)
-    if (digest == lastHandledRedirectDigest) return
-    lastHandledRedirectDigest = digest
+    if (!handledRedirectDigests.add(digest)) return
+    while (handledRedirectDigests.size > MAX_HANDLED_REDIRECT_DIGESTS) {
+      handledRedirectDigests.remove(handledRedirectDigests.first())
+    }
     scope.launch { graph.accountSignIn.handleRedirectUri(data) }
   }
 
   private companion object {
-    const val STATE_PENDING_AUTH_TAB_TRACKER = "hako.pending_auth_tab_tracker"
+    const val STATE_HANDLED_REDIRECT_DIGESTS = "hako.handled_redirect_digests"
 
-    const val STATE_HANDLED_REDIRECT_DIGEST = "hako.handled_redirect_digest"
+    const val MAX_HANDLED_REDIRECT_DIGESTS = 32
   }
 }
 

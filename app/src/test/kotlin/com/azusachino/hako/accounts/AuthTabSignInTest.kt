@@ -29,6 +29,7 @@ import com.azusachino.hako.settings.trackers.TrackersUi
 import com.azusachino.hako.trackers.BangumiAuth
 import com.azusachino.hako.trackers.HardcoverAuth
 import com.azusachino.hako.ui.theme.HakoTheme
+import com.slack.circuit.test.FakeNavigator
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -54,9 +55,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 
 /**
- * AC-84: Auth Tab for Bangumi, AniList, and Hardcover sign-ins — result, cancel, verification
- * failure, Custom Tabs fallback in both orderings, single-delivery deduplication, activity
- * recreation (including after process death), no-browser handling, and screen wiring.
+ * AC-84: Auth Tab for Bangumi, AniList, and Hardcover sign-ins — result, cancel, Custom Tabs
+ * fallback in both orderings, single-delivery deduplication, activity recreation (including after
+ * process death and with an older launch intent), no-browser handling, and screen wiring.
  */
 @RunWith(RobolectricTestRunner::class)
 class AuthTabSignInTest {
@@ -153,7 +154,6 @@ class AuthTabSignInTest {
       h.signIn.handleAuthTabResult(
         resultCode = AuthTabIntent.RESULT_OK,
         resultUri = Uri.parse("hako://anilist-auth#access_token=al-at"),
-        tracker = TrackerId.ANILIST,
       )
     assertEquals(SignInResult.SignedIn("al-owner"), aniListResult)
     assertEquals("al-at", tokens.token(TrackerId.ANILIST))
@@ -165,7 +165,6 @@ class AuthTabSignInTest {
       h.signIn.handleAuthTabResult(
         resultCode = AuthTabIntent.RESULT_OK,
         resultUri = Uri.parse("hako://bangumi-auth?code=bgm-code&state=$bgmState"),
-        tracker = TrackerId.BANGUMI,
       )
     assertEquals(SignInResult.SignedIn("bgm-owner"), bgmResult)
     assertEquals("bgm-at", tokens.token(TrackerId.BANGUMI))
@@ -178,7 +177,6 @@ class AuthTabSignInTest {
       h.signIn.handleAuthTabResult(
         resultCode = AuthTabIntent.RESULT_OK,
         resultUri = Uri.parse("hako://hardcover-auth?code=hc-code&state=$hcState&iss=$iss"),
-        tracker = TrackerId.HARDCOVER,
       )
     assertEquals(SignInResult.SignedIn("hc-owner"), hcResult)
     assertEquals("hc-at", tokens.token(TrackerId.HARDCOVER))
@@ -187,42 +185,22 @@ class AuthTabSignInTest {
   @Test
   fun authTabCancelShowsNoErrorAndKeepsPendingAttempt() = runTest {
     val h = harness()
-    checkNotNull(h.signIn.beginBangumiSignIn())
+    val bgmUrl = checkNotNull(h.signIn.beginBangumiSignIn())
+    val bgmState = checkNotNull(Uri.parse(bgmUrl).getQueryParameter("state"))
 
     val result =
       h.signIn.handleAuthTabResult(
         resultCode = AuthTabIntent.RESULT_CANCELED,
         resultUri = null,
-        tracker = TrackerId.BANGUMI,
       )
 
     assertNull(result)
     assertNull(h.signIn.redirectResult.value)
-  }
 
-  @Test
-  fun authTabVerificationFailureShowsCouldNotCheckMessage() = runTest {
-    val h = harness()
-
-    val failed =
-      h.signIn.handleAuthTabResult(
-        resultCode = AuthTabIntent.RESULT_VERIFICATION_FAILED,
-        resultUri = null,
-        tracker = TrackerId.HARDCOVER,
-      )
-    assertEquals(SignInResult.Unchecked, failed)
-    assertEquals(TrackerId.HARDCOVER, h.signIn.redirectResult.value?.tracker)
-    assertEquals(SignInResult.Unchecked, h.signIn.redirectResult.value?.result)
-
-    val timedOut =
-      h.signIn.handleAuthTabResult(
-        resultCode = AuthTabIntent.RESULT_VERIFICATION_TIMED_OUT,
-        resultUri = null,
-        tracker = TrackerId.BANGUMI,
-      )
-    assertEquals(SignInResult.Unchecked, timedOut)
-    assertEquals(TrackerId.BANGUMI, h.signIn.redirectResult.value?.tracker)
-    assertEquals(SignInResult.Unchecked, h.signIn.redirectResult.value?.result)
+    val signedIn =
+      h.signIn.handleRedirectUri(Uri.parse("hako://bangumi-auth?code=bgm-code&state=$bgmState"))
+    assertEquals(SignInResult.SignedIn("bgm-owner"), signedIn)
+    assertEquals("bgm-at", tokens.token(TrackerId.BANGUMI))
   }
 
   @Test
@@ -241,7 +219,6 @@ class AuthTabSignInTest {
       h.signIn.handleAuthTabResult(
         resultCode = AuthTabIntent.RESULT_CANCELED,
         resultUri = null,
-        tracker = TrackerId.BANGUMI,
       )
 
     assertNull(cancelled)
@@ -261,7 +238,6 @@ class AuthTabSignInTest {
       h.signIn.handleAuthTabResult(
         resultCode = AuthTabIntent.RESULT_CANCELED,
         resultUri = null,
-        tracker = TrackerId.HARDCOVER,
       ),
     )
 
@@ -282,7 +258,7 @@ class AuthTabSignInTest {
     val alUri = Uri.parse("hako://anilist-auth#access_token=al-at-once")
     assertEquals(
       SignInResult.SignedIn("al-owner"),
-      h.signIn.handleAuthTabResult(AuthTabIntent.RESULT_OK, alUri, TrackerId.ANILIST),
+      h.signIn.handleAuthTabResult(AuthTabIntent.RESULT_OK, alUri),
     )
     assertNull(h.signIn.handleRedirectUri(alUri))
     assertEquals(1, h.aniListTracker.calls.count { it == "viewer" })
@@ -292,7 +268,7 @@ class AuthTabSignInTest {
     val bgmState = checkNotNull(Uri.parse(bgmUrl).getQueryParameter("state"))
     val bgmUri = Uri.parse("hako://bangumi-auth?code=bgm-code&state=$bgmState")
     assertEquals(SignInResult.SignedIn("bgm-owner"), h.signIn.handleRedirectUri(bgmUri))
-    assertNull(h.signIn.handleAuthTabResult(AuthTabIntent.RESULT_OK, bgmUri, TrackerId.BANGUMI))
+    assertNull(h.signIn.handleAuthTabResult(AuthTabIntent.RESULT_OK, bgmUri))
     assertEquals(1, h.bangumiExchanges.size)
     assertEquals(SignInResult.SignedIn("bgm-owner"), h.signIn.redirectResult.value?.result)
   }
@@ -318,7 +294,14 @@ class AuthTabSignInTest {
     first.destroy()
 
     // Saved state must never persist the raw redirect URI, code, or state.
-    val savedValues = saved.keySet().mapNotNull { saved.getString(it) }
+    val savedValues =
+      saved.keySet().flatMap { key ->
+        buildList {
+          saved.getString(key)?.let(::add)
+          saved.getStringArrayList(key)?.let(::addAll)
+        }
+      }
+    assertTrue(savedValues.isNotEmpty())
     assertTrue(
       savedValues.none {
         it.contains("old-code") || it.contains("old-state") || it.contains("hako://")
@@ -338,6 +321,38 @@ class AuthTabSignInTest {
   }
 
   @Test
+  fun recreationWithOlderLaunchIntentAfterNewIntentDoesNotRehandleRedirect() {
+    val intentA = Intent(Intent.ACTION_VIEW, Uri.parse("hako://bangumi-auth?code=code-a&state=sa"))
+    val intentB = Intent(Intent.ACTION_VIEW, Uri.parse("hako://bangumi-auth?code=code-b&state=sb"))
+    val app = RuntimeEnvironment.getApplication() as HakoApplication
+    val changesInitial = app.graph.accountSignIn.changes.value
+
+    val first = Robolectric.buildActivity(MainActivity::class.java, intentA).setup()
+    shadowOf(RuntimeEnvironment.getApplication().mainLooper).idle()
+    assertEquals(changesInitial + 1, app.graph.accountSignIn.changes.value)
+
+    first.newIntent(intentB)
+    shadowOf(RuntimeEnvironment.getApplication().mainLooper).idle()
+    val changesAfterB = app.graph.accountSignIn.changes.value
+    assertEquals(changesInitial + 2, changesAfterB)
+
+    val saved = Bundle()
+    first.saveInstanceState(saved)
+    first.destroy()
+
+    // Simulate process death: clear AccountSignIn's in-memory dedup so only savedInstanceState
+    // protects the recreated activity from re-handling the older launch intent A.
+    app.graph.accountSignIn.clearHandledRedirectsForTest()
+
+    val second =
+      Robolectric.buildActivity(MainActivity::class.java, intentA).create(saved).start().resume()
+    shadowOf(RuntimeEnvironment.getApplication().mainLooper).idle()
+    second.destroy()
+
+    assertEquals(changesAfterB, app.graph.accountSignIn.changes.value)
+  }
+
+  @Test
   fun noBrowserShowsMessageAndDoesNotCrash() {
     val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
     val activity = controller.get()
@@ -352,6 +367,18 @@ class AuthTabSignInTest {
     val outcome = app.graph.accountSignIn.redirectResult.value
     assertEquals(TrackerId.BANGUMI, outcome?.tracker)
     assertEquals(SignInResult.NoBrowser, outcome?.result)
+
+    val presenter = AccountsPresenter(FakeNavigator(AccountsScreen), app.graph.accountSignIn)
+    compose.setContent {
+      HakoTheme {
+        AccountsUi().Content(presenter.present(), androidx.compose.ui.Modifier)
+      }
+    }
+    compose.waitForIdle()
+    compose
+      .onNodeWithText("No browser is installed to sign in with Bangumi.")
+      .performScrollTo()
+      .assertExists()
     controller.destroy()
   }
 

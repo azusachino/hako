@@ -409,7 +409,7 @@ class HardcoverSignInTest {
   }
 
   @Test
-  fun signOutRevokesBestEffortAndDeletesLocalTokensEvenWhenOffline() = runTest {
+  fun signOutRevokesBestEffortAndDeletesLocalTokensEvenWhenOffline() = runBlocking {
     // Online sign-out sends revoke and deletes local tokens.
     endpoint.enqueue(HardcoverReply.Http("", HttpStatusCode.OK))
     tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
@@ -824,6 +824,83 @@ class HardcoverSignInTest {
       TrackerId.HARDCOVER in repo.state().signedOut,
     )
     assertNull(tokens.token(TrackerId.HARDCOVER))
+  }
+
+  @Test
+  fun staleFailedRefreshAfterSignOutReturnsUnauthorizedAndSendsNoCall() = runBlocking {
+    // Part 1: expiring-grant refresh fails transiently after sign-out -> Unauthorized, no API call.
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.enqueue(
+      HardcoverReply.Http("", HttpStatusCode.ServiceUnavailable),
+      HardcoverReply.Http("", HttpStatusCode.OK),
+    )
+    val session = session()
+    val viewer = RecordingHardcover(TrackerResult.Ok(Viewer("test-reader")))
+    val signIn = accountSignIn(RefreshingHardcover(viewer, session), session = session)
+
+    endpoint.hold(HardcoverAuth.TOKEN_URL)
+    val preRefreshCall =
+      async(start = CoroutineStart.UNDISPATCHED) {
+        RefreshingHardcover(viewer, session).viewer(ACCESS_TOKEN)
+      }
+    endpoint.awaitFirstRequest()
+    signIn.signOut(TrackerId.HARDCOVER)
+    endpoint.release()
+
+    assertEquals(TrackerResult.Failed(TrackerFailure.Unauthorized), preRefreshCall.await())
+    assertTrue("deleted token must not be sent", viewer.tokens.isEmpty())
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+
+    // Part 2: 401-triggered renew fails with 429 after sign-out -> Unauthorized, no retry call.
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofDays(3))))
+    endpoint.enqueue(
+      HardcoverReply.Http(
+        "",
+        HttpStatusCode.TooManyRequests,
+        headersOf(HttpHeaders.RetryAfter, "30"),
+      ),
+      HardcoverReply.Http("", HttpStatusCode.OK),
+    )
+    val renewViewer = RecordingHardcover(TrackerResult.Failed(TrackerFailure.Unauthorized))
+    endpoint.hold(HardcoverAuth.TOKEN_URL)
+    val renewCall =
+      async(start = CoroutineStart.UNDISPATCHED) {
+        RefreshingHardcover(renewViewer, session).viewer(ACCESS_TOKEN)
+      }
+    endpoint.awaitFirstRequest()
+    signIn.signOut(TrackerId.HARDCOVER)
+    endpoint.release()
+
+    assertEquals(TrackerResult.Failed(TrackerFailure.Unauthorized), renewCall.await())
+    assertEquals(listOf(ACCESS_TOKEN), renewViewer.tokens)
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+
+    // Part 3: newer sign-in during a failed refresh proceeds with the newer stored token.
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.enqueue(HardcoverReply.Http("", HttpStatusCode.ServiceUnavailable))
+    val newerViewer =
+      RecordingHardcover(
+        TrackerResult.Ok(Viewer("newer-reader")),
+        TrackerResult.Ok(Viewer("newer-reader")),
+      )
+    val newerSignIn = accountSignIn(RefreshingHardcover(newerViewer, session), session = session)
+    endpoint.hold(HardcoverAuth.TOKEN_URL)
+    val replacedCall =
+      async(start = CoroutineStart.UNDISPATCHED) {
+        RefreshingHardcover(newerViewer, session).viewer(ACCESS_TOKEN)
+      }
+    endpoint.awaitFirstRequest()
+    assertEquals(
+      SignInResult.SignedIn("newer-reader"),
+      newerSignIn.signIn(TrackerId.HARDCOVER, "newer-access-token"),
+    )
+    endpoint.release()
+
+    assertEquals(TrackerResult.Ok(Viewer("newer-reader")), replacedCall.await())
+    assertEquals(listOf("newer-access-token", "newer-access-token"), newerViewer.tokens)
   }
 
   private fun queryParam(url: String, name: String): String =

@@ -151,7 +151,7 @@ class HardcoverSession(
           ) {
             null
           } else {
-            stored
+            store.token(TrackerId.HARDCOVER)
           }
       }
     }
@@ -166,7 +166,8 @@ class HardcoverSession(
       is TrackerResult.Failed ->
         if (
           renewal.failure == TrackerFailure.Unauthorized ||
-            renewal.failure is TrackerFailure.Rejected
+            renewal.failure is TrackerFailure.Rejected ||
+            store.token(TrackerId.HARDCOVER) == null
         ) {
           RenewOutcome.None
         } else {
@@ -216,21 +217,27 @@ class HardcoverSession(
           }
         }
         is TrackerResult.Failed -> {
-          val replacementToken =
-            synchronized(storeLock) {
-              if (generation == startedGeneration && store.grant(TrackerId.HARDCOVER) == grant) {
-                if (
-                  answer.failure == TrackerFailure.Unauthorized ||
-                    answer.failure is TrackerFailure.Rejected
-                ) {
-                  store.deleteGrant(TrackerId.HARDCOVER)
-                }
-                null
-              } else {
-                store.token(TrackerId.HARDCOVER)
+          var stale = false
+          var replacementToken: String? = null
+          synchronized(storeLock) {
+            if (generation == startedGeneration && store.grant(TrackerId.HARDCOVER) == grant) {
+              if (
+                answer.failure == TrackerFailure.Unauthorized ||
+                  answer.failure is TrackerFailure.Rejected
+              ) {
+                store.deleteGrant(TrackerId.HARDCOVER)
               }
+            } else {
+              stale = true
+              replacementToken = store.token(TrackerId.HARDCOVER)
             }
-          replacementToken?.let { TrackerResult.Ok(it) } ?: answer
+          }
+          if (stale) {
+            replacementToken?.let { TrackerResult.Ok(it) }
+              ?: TrackerResult.Failed(TrackerFailure.Unauthorized)
+          } else {
+            answer
+          }
         }
       }
     }
