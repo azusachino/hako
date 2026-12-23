@@ -139,7 +139,7 @@ class HardcoverSession(
     if (clock().isBefore(grant.expiresAt.minus(REFRESH_MARGIN))) return stored
     return refreshGate.withLock {
       val current = store.grant(TrackerId.HARDCOVER)
-      val settled = store.token(TrackerId.HARDCOVER) ?: stored
+      val settled = store.token(TrackerId.HARDCOVER) ?: return@withLock null
       if (current == null || current != grant) return@withLock settled
       if (clock().isBefore(current.expiresAt.minus(REFRESH_MARGIN))) return@withLock settled
       when (val renewal = refresh(current)) {
@@ -180,7 +180,12 @@ class HardcoverSession(
     val startedGeneration =
       synchronized(storeLock) {
         if (store.grant(TrackerId.HARDCOVER) != grant) {
-          return TrackerResult.Failed(TrackerFailure.Unauthorized)
+          val currentToken = store.token(TrackerId.HARDCOVER)
+          return if (currentToken != null) {
+            TrackerResult.Ok(currentToken)
+          } else {
+            TrackerResult.Failed(TrackerFailure.Unauthorized)
+          }
         }
         generation
       }
@@ -190,36 +195,42 @@ class HardcoverSession(
     return withContext(NonCancellable) {
       when (val answer = auth.refresh(clientId, grant.refreshToken)) {
         is TrackerResult.Ok -> {
-          val committed =
-            synchronized(storeLock) {
-              if (generation != startedGeneration || store.grant(TrackerId.HARDCOVER) != grant) {
-                false
-              } else {
-                // Persist the rotated refresh token BEFORE saving/using the new access token.
-                store.saveGrant(TrackerId.HARDCOVER, grant(answer.value, previous = grant))
-                store.save(TrackerId.HARDCOVER, answer.value.accessToken)
-                true
-              }
+          var committed = false
+          var replacementToken: String? = null
+          synchronized(storeLock) {
+            if (generation != startedGeneration || store.grant(TrackerId.HARDCOVER) != grant) {
+              replacementToken = store.token(TrackerId.HARDCOVER)
+            } else {
+              // Persist the rotated refresh token BEFORE saving/using the new access token.
+              store.saveGrant(TrackerId.HARDCOVER, grant(answer.value, previous = grant))
+              store.save(TrackerId.HARDCOVER, answer.value.accessToken)
+              committed = true
             }
+          }
           if (!committed) {
             revokeToken(answer.value.refreshToken)
-            TrackerResult.Failed(TrackerFailure.Unauthorized)
+            replacementToken?.let { TrackerResult.Ok(it) }
+              ?: TrackerResult.Failed(TrackerFailure.Unauthorized)
           } else {
             TrackerResult.Ok(answer.value.accessToken)
           }
         }
         is TrackerResult.Failed -> {
-          if (
-            answer.failure == TrackerFailure.Unauthorized ||
-              answer.failure is TrackerFailure.Rejected
-          ) {
+          val replacementToken =
             synchronized(storeLock) {
               if (generation == startedGeneration && store.grant(TrackerId.HARDCOVER) == grant) {
-                store.deleteGrant(TrackerId.HARDCOVER)
+                if (
+                  answer.failure == TrackerFailure.Unauthorized ||
+                    answer.failure is TrackerFailure.Rejected
+                ) {
+                  store.deleteGrant(TrackerId.HARDCOVER)
+                }
+                null
+              } else {
+                store.token(TrackerId.HARDCOVER)
               }
             }
-          }
-          answer
+          replacementToken?.let { TrackerResult.Ok(it) } ?: answer
         }
       }
     }

@@ -762,7 +762,8 @@ class HakoRepository(
     recordRateLimits(result.rateLimitedUntil)
     val drained = result.state.keepingDisplayDataOf(stored)
     return database.withWriteTransaction {
-      val next = dao.readState().applyingDrain(drained, from = stored)
+      val signedInTrackers = tokenStore.all().keys
+      val next = dao.readState().applyingDrain(drained, from = stored, signedInTrackers)
       dao.save(next)
       next
     }
@@ -811,15 +812,22 @@ class HakoRepository(
       // logged while the reads ran keeps rule 6's max against what the pull adopted, never the
       // snapshot the reads planned against.
       val withPull = SyncEngine.mergePull(current, readings, now).keepingDisplayDataOf(current)
+      val signedInTrackers = tokenStore.all().keys
       // The drain ran against `pulled`: its per-link outcomes land on the merged state, keeping
       // a link the gap replaced to the database's own write.
       val next =
         withPull
-          .applyingDrain(drained, from = pulled)
+          .applyingDrain(drained, from = pulled, signedInTrackers)
           // The 401s the pull's reads and the drain marked, onto whatever the database holds now:
           // a sign-in that cleared a flag in the gap stands (a flag in both `drained` and
-          // `stored` contributes nothing), a flag this pull earned arrives whole.
-          .let { it.copy(signedOut = it.signedOut + (drained.signedOut - stored.signedOut)) }
+          // `stored` contributes nothing), a flag this pull earned arrives whole, and a tracker
+          // the owner signed out of in the gap (no token stored now) is never flagged.
+          .let {
+            it.copy(
+              signedOut =
+                it.signedOut + ((drained.signedOut - stored.signedOut).intersect(signedInTrackers)),
+            )
+          }
       dao.save(next)
       // Rule 13 (AC-67): the rows read the commit-time state, so an advance the owner's own log
       // action already claimed is not claimed twice — `ActivityLog` answers only where local
@@ -845,7 +853,8 @@ class HakoRepository(
     recordRateLimits(finalDrainResult.rateLimitedUntil)
     val finalDrained = finalDrainResult.state.keepingDisplayDataOf(autoMerged)
     return database.withWriteTransaction {
-      val next = dao.readState().applyingDrain(finalDrained, from = autoMerged)
+      val signedInTrackers = tokenStore.all().keys
+      val next = dao.readState().applyingDrain(finalDrained, from = autoMerged, signedInTrackers)
       dao.save(next)
       // AC-58's one-time backfill (the owner's phone, 2026-12-20): the library an earlier build
       // imported carries the import instant on every item — 3 distinct values over 575 items — so
@@ -989,7 +998,11 @@ private fun SyncState.keepingDisplayDataOf(stored: SyncState): SyncState =
  * still takes the drain's answer (MidPullChangeTest). The tracker entry it read, and a tracker it
  * found signed out on the way, still move across.
  */
-private fun SyncState.applyingDrain(drained: SyncState, from: SyncState): SyncState =
+private fun SyncState.applyingDrain(
+  drained: SyncState,
+  from: SyncState,
+  signedInTrackers: Set<TrackerId>,
+): SyncState =
   copy(
     items =
       items.map { item ->
@@ -1010,9 +1023,11 @@ private fun SyncState.applyingDrain(drained: SyncState, from: SyncState): SyncSt
             },
         )
       },
-    // Only the trackers *this drain* flagged count: a sign-in that cleared the flag in between
-    // stands, and a flag the drained snapshot carried without this drain's doing changes nothing.
-    signedOut = signedOut + (drained.signedOut - from.signedOut),
+    // Only the trackers *this drain* flagged — and that still carry a token — count: a sign-in
+    // that cleared the flag in between stands, a sign-out in between is never overwritten with a
+    // signed-out error flag, and a flag the drained snapshot carried without this drain's doing
+    // changes nothing.
+    signedOut = signedOut + ((drained.signedOut - from.signedOut).intersect(signedInTrackers)),
   )
 
 /** One confirmed entry, as the pull read it plus whatever only [stored] still had. */

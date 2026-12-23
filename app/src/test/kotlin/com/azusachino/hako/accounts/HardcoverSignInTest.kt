@@ -632,6 +632,200 @@ class HardcoverSignInTest {
     assertEquals(originalGrant, tokens.grant(TrackerId.HARDCOVER))
   }
 
+  @Test
+  fun newerSignInDuringInFlightRefreshUsesTheNewTokenAndDoesNotSignOut() = runBlocking {
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.enqueue(
+      HardcoverReply.Http(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN)),
+      HardcoverReply.Http("", HttpStatusCode.OK),
+    )
+    val session = session()
+    val collectionTokens = mutableListOf<String>()
+    val tracker =
+      object : Tracker {
+        override val id: TrackerId = TrackerId.HARDCOVER
+
+        override suspend fun viewer(token: String) = TrackerResult.Ok(Viewer("newer-reader"))
+
+        override suspend fun search(token: String, kind: Kind, query: String) = error("not used")
+
+        override suspend fun facts(token: String, remoteId: String) = error("not used")
+
+        override suspend fun related(token: String, remoteId: String) = error("not used")
+
+        override suspend fun read(token: String, remoteId: String) = TrackerResult.Ok(null)
+
+        override suspend fun write(
+          token: String,
+          remoteId: String,
+          kind: Kind,
+          status: Status?,
+          progress: Int?,
+        ) = TrackerResult.Ok(Unit)
+
+        override suspend fun collection(
+          token: String,
+          kind: Kind,
+        ): TrackerResult<List<RemoteEntry>> {
+          collectionTokens += token
+          return TrackerResult.Ok(
+            listOf(
+              RemoteEntry(
+                remoteId = "hc-1",
+                status = Status.CURRENT,
+                progress = 10,
+                updatedAt = NOW,
+              ),
+            ),
+          )
+        }
+      }
+    val wrapped = RefreshingHardcover(tracker, session)
+    val repo = repository(wrapped)
+    repo.save(
+      SyncState(
+        items =
+          listOf(
+            Item(
+              id = "book-1",
+              kind = Kind.BOOK,
+              status = Status.CURRENT,
+              progress = 10,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+              links = listOf(Link(tracker = TrackerId.HARDCOVER, remoteId = "hc-1")),
+            ),
+          ),
+      ),
+    )
+    val signIn = accountSignIn(wrapped, session = session, repo = repo)
+
+    endpoint.hold(HardcoverAuth.TOKEN_URL)
+    val pullJob = async(start = CoroutineStart.UNDISPATCHED) { repo.pull(NOW) }
+    endpoint.awaitFirstRequest()
+
+    // Newer sign-in replaces the stored pair while the old refresh is in flight.
+    assertEquals(
+      SignInResult.SignedIn("newer-reader"),
+      signIn.signIn(TrackerId.HARDCOVER, "newer-access-token"),
+    )
+
+    endpoint.release()
+    pullJob.await()
+
+    assertFalse(
+      "newer sign-in must not be marked signed out",
+      TrackerId.HARDCOVER in repo.state().signedOut,
+    )
+    assertEquals(listOf("newer-access-token"), collectionTokens)
+    assertEquals("newer-access-token", tokens.token(TrackerId.HARDCOVER))
+    assertTrue(
+      "expected dropped rotated refresh token to be revoked",
+      endpoint.requests.any {
+        it.url == HardcoverAuth.REVOKE_URL && it.body.contains("token=$NEW_REFRESH_TOKEN")
+      },
+    )
+  }
+
+  @Test
+  fun drainAndPullEndingAfterSignOutDoNotRaiseSignedOutFlag() = runBlocking {
+    // Part 1: drain ending with Unauthorized after sign-out.
+    val drainGate = CompletableDeferred<Unit>()
+    val drainStarted = CompletableDeferred<Unit>()
+    val pullGate = CompletableDeferred<Unit>()
+    val pullStarted = CompletableDeferred<Unit>()
+    val gatedTracker =
+      object : Tracker {
+        override val id: TrackerId = TrackerId.HARDCOVER
+
+        override suspend fun viewer(token: String) = TrackerResult.Ok(Viewer("test-reader"))
+
+        override suspend fun search(token: String, kind: Kind, query: String) = error("not used")
+
+        override suspend fun facts(token: String, remoteId: String) = error("not used")
+
+        override suspend fun related(token: String, remoteId: String) = error("not used")
+
+        override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
+          drainStarted.complete(Unit)
+          drainGate.await()
+          return TrackerResult.Failed(TrackerFailure.Unauthorized)
+        }
+
+        override suspend fun write(
+          token: String,
+          remoteId: String,
+          kind: Kind,
+          status: Status?,
+          progress: Int?,
+        ) = error("not used")
+
+        override suspend fun collection(
+          token: String,
+          kind: Kind,
+        ): TrackerResult<List<RemoteEntry>> {
+          pullStarted.complete(Unit)
+          pullGate.await()
+          return TrackerResult.Failed(TrackerFailure.Unauthorized)
+        }
+      }
+    val session = session()
+    val repo = repository(gatedTracker)
+    val signIn = accountSignIn(gatedTracker, session = session, repo = repo)
+
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    repo.save(
+      SyncState(
+        items =
+          listOf(
+            Item(
+              id = "book-1",
+              kind = Kind.BOOK,
+              status = Status.CURRENT,
+              progress = 5,
+              statusChangedAt = NOW,
+              updatedAt = NOW,
+              links =
+                listOf(
+                  Link(
+                    tracker = TrackerId.HARDCOVER,
+                    remoteId = "hc-1",
+                    owed = OwedWrite(status = Status.CURRENT, progress = 5),
+                  ),
+                ),
+            ),
+          ),
+      ),
+    )
+
+    val drainJob = async(start = CoroutineStart.UNDISPATCHED) { repo.drain(NOW) }
+    drainStarted.await()
+    signIn.signOut(TrackerId.HARDCOVER)
+    drainGate.complete(Unit)
+    drainJob.await()
+
+    assertFalse(
+      "drain ending after sign-out must not raise signedOut flag",
+      TrackerId.HARDCOVER in repo.state().signedOut,
+    )
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+
+    // Part 2: pull ending with Unauthorized after sign-out.
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    val pullJob = async(start = CoroutineStart.UNDISPATCHED) { repo.pull(NOW) }
+    pullStarted.await()
+    signIn.signOut(TrackerId.HARDCOVER)
+    pullGate.complete(Unit)
+    pullJob.await()
+
+    assertFalse(
+      "pull ending after sign-out must not raise signedOut flag",
+      TrackerId.HARDCOVER in repo.state().signedOut,
+    )
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+  }
+
   private fun queryParam(url: String, name: String): String =
     checkNotNull(Uri.parse(url).getQueryParameter(name)) { "missing query param $name in $url" }
 
