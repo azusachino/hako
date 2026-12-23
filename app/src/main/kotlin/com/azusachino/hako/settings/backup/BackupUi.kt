@@ -113,18 +113,20 @@ class BackupUi : Ui<BackupScreen.State> {
           )
           HorizontalDivider()
           ListItem(
-            headlineContent = { Text("Create backup") },
             supportingContent = {
               Text("Write ${itemCountText(state.itemCount)} to a file you choose")
             },
             modifier = Modifier.clickable { state.eventSink(BackupScreen.Event.CreateBackup) },
-          )
+          ) {
+            Text("Create backup")
+          }
           HorizontalDivider()
           ListItem(
-            headlineContent = { Text("Restore") },
             supportingContent = { Text("Replace this library with the contents of a backup file") },
             modifier = Modifier.clickable { state.eventSink(BackupScreen.Event.RestoreBackup) },
-          )
+          ) {
+            Text("Restore")
+          }
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
       }

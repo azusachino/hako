@@ -91,10 +91,7 @@ fun AutoBackupRow(
   onChooseFolder: () -> Unit,
 ) {
   Column {
-    ListItem(
-      headlineContent = { Text("Automatic backup") },
-      supportingContent = { Text(autoBackupRowText(state)) },
-    )
+    ListItem(supportingContent = { Text(autoBackupRowText(state)) }) { Text("Automatic backup") }
     AutoBackup.entries.forEach { schedule ->
       val chosen = state.schedule == schedule
       Choice(
@@ -105,7 +102,6 @@ fun AutoBackupRow(
     }
     HorizontalDivider()
     ListItem(
-      headlineContent = { Text("Backup folder") },
       supportingContent = {
         Text(
           if (state.folder == null) {
@@ -116,7 +112,9 @@ fun AutoBackupRow(
         )
       },
       trailingContent = { TextButton(onClick = onChooseFolder) { Text("Choose") } },
-    )
+    ) {
+      Text("Backup folder")
+    }
     Text(
       text = "Keep in that folder",
       style = MaterialTheme.typography.titleSmall,
@@ -137,8 +135,9 @@ fun AutoBackupRow(
 @Composable
 private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
   ListItem(
-    headlineContent = { Text(label) },
     trailingContent = { RadioButton(selected = selected, onClick = onClick) },
     modifier = Modifier.semantics { this.selected = selected }.clickable(onClick = onClick),
-  )
+  ) {
+    Text(label)
+  }
 }

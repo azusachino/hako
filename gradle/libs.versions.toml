@@ -2,31 +2,24 @@
 agp = "9.5.3"
 kotlin = "2.5.0"
 ksp = "2.3.15"
-# Held back: BOM 2026.11.01 and later pin Compose 1.13.x, whose AARs set
-# minCompileMinorSdk=1 (compileSdk 37.1); the newest platform installed here is 37.0.
-# 2026.09.00 pins Compose 1.12.1, the baseline Circuit 0.40.0 is built on.
-compose-bom = "2026.09.00"
+compose-bom = "2026.12.00"
 circuit = "0.40.0"
 metro = "1.6.1"
-ktor = "3.6.2"
+ktor = "3.6.3"
 # MaterialKolor generates the schemes Kazumi's `colorSchemeSeed` generates: Material Color
 # Utilities' tonal-spot variant, which the hand-rolled palette in `ui/theme` drifted from (the
 # lead's fix round on 8237491 authorized this dependency for exactly that). Latest stable on
 # Maven Central (2026-12-19,
 # https://repo1.maven.org/maven2/com/materialkolor/material-kolor/).
 materialkolor = "5.0.1"
-# Coil 3.7.0, the latest stable on Maven Central (2026-12-08,
-# https://repo1.maven.org/maven2/io/coil-kt/coil3/coil-compose/maven-metadata.xml), needs
-# minCompileMinorSdk=1, i.e. compileSdk 37.1; the newest platform installed here is 37.0, and
-# installing another one is the owner's call. 3.6.3 is the newest release that builds against 37.0.
-coil = "3.6.3"
+coil = "3.7.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 # DataStore 1.3.0, the latest stable (2026-10-21,
 # https://dl.google.com/dl/android/maven2/androidx/datastore/datastore-preferences/maven-metadata.xml);
 # its AARs ask for compileSdk 34, so this checkout's 37 builds it.
 datastore = "1.3.0"
-activity-compose = "1.13.0"
+activity-compose = "1.13.1"
 junit = "4.13.2"
 robolectric = "4.18.1"
 androidx-test-junit = "1.3.0"

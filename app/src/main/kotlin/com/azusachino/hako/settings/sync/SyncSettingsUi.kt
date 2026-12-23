@@ -47,7 +47,6 @@ class SyncSettingsUi : Ui<SyncSettingsScreen.State> {
         SyncInterval.entries.forEach { interval ->
           val chosen = state.interval == interval
           ListItem(
-            headlineContent = { Text(interval.title()) },
             trailingContent = {
               RadioButton(
                 selected = chosen,
@@ -57,11 +56,12 @@ class SyncSettingsUi : Ui<SyncSettingsScreen.State> {
             modifier =
               Modifier.semantics { selected = chosen }
                 .clickable { state.eventSink(SyncSettingsScreen.Event.SetInterval(interval)) },
-          )
+          ) {
+            Text(interval.title())
+          }
         }
         HorizontalDivider()
         ListItem(
-          headlineContent = { Text("Wi-Fi only") },
           supportingContent = { Text("Pull only on an unmetered network") },
           trailingContent = {
             Switch(
@@ -69,9 +69,10 @@ class SyncSettingsUi : Ui<SyncSettingsScreen.State> {
               onCheckedChange = { state.eventSink(SyncSettingsScreen.Event.SetWifiOnly(it)) },
             )
           },
-        )
+        ) {
+          Text("Wi-Fi only")
+        }
         ListItem(
-          headlineContent = { Text("Sync on app open") },
           supportingContent = { Text("Pull once when hako opens") },
           trailingContent = {
             Switch(
@@ -79,7 +80,9 @@ class SyncSettingsUi : Ui<SyncSettingsScreen.State> {
               onCheckedChange = { state.eventSink(SyncSettingsScreen.Event.SetSyncOnOpen(it)) },
             )
           },
-        )
+        ) {
+          Text("Sync on app open")
+        }
       }
     }
   }

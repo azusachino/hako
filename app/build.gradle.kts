@@ -44,7 +44,12 @@ fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("
 
 android {
   namespace = "com.azusachino.hako"
-  compileSdk = 37
+  compileSdk {
+    version =
+      release(37) {
+        minorApiLevel = 1
+      }
+  }
 
   defaultConfig {
     applicationId = "com.azusachino.hako"

@@ -34,7 +34,6 @@ class SettingsUi : Ui<SettingsScreen.State> {
       state.sections.forEachIndexed { index, section ->
         if (index > 0) HorizontalDivider()
         ListItem(
-          headlineContent = { Text(section.title) },
           supportingContent = { Text(section.summary) },
           leadingContent = {
             // The title names the row, so the glyph stays decorative.
@@ -45,7 +44,9 @@ class SettingsUi : Ui<SettingsScreen.State> {
             )
           },
           modifier = Modifier.clickable { state.eventSink(SettingsScreen.Event.Open(section)) },
-        )
+        ) {
+          Text(section.title)
+        }
       }
     }
   }
