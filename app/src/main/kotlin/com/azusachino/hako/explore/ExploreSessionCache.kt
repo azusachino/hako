@@ -31,7 +31,7 @@ class ExploreSessionCache {
   data class Calendar(val days: Map<Int, List<SearchScreen.Row>>)
 
   private val grids = mutableMapOf<Pair<ExploreScreen.Source, String?>, Grid>()
-  private var calendar: Calendar? = null
+  @Volatile private var calendar: Calendar? = null
 
   /** The key's tag: Bangumi's own dimension; AniList's trending read has none. */
   private fun keyTag(source: ExploreScreen.Source, tag: String?): String? = tag.takeIf {

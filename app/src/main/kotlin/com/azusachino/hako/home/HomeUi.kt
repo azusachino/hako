@@ -33,11 +33,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,9 +48,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.triage.TriageSheet
 import com.azusachino.hako.ui.CoverImage
@@ -83,6 +92,28 @@ class HomeUi : Ui<HomeScreen.State> {
     // Every entry answered closes the sheet; the banner goes with the next read of the inbox.
     LaunchedEffect(state.triage?.entries?.isEmpty()) {
       if (triageOpen && state.triage?.entries?.isEmpty() != false) triageOpen = false
+    }
+
+    // AC-85: recompute today's weekday when Home returns to the foreground after a pause, so
+    // crossing midnight updates the "Airs today" mark without restarting the app.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentEventSink by rememberUpdatedState(state.eventSink)
+    DisposableEffect(lifecycleOwner) {
+      var paused = false
+      val observer = LifecycleEventObserver { _, event ->
+        when (event) {
+          Lifecycle.Event.ON_PAUSE -> paused = true
+          Lifecycle.Event.ON_RESUME -> {
+            if (paused) {
+              paused = false
+              currentEventSink(HomeScreen.Event.Resumed)
+            }
+          }
+          else -> {}
+        }
+      }
+      lifecycleOwner.lifecycle.addObserver(observer)
+      onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Scaffold(
@@ -226,10 +257,25 @@ private fun DeskCard(
             )
           }
         }
+        val unitText =
+          if (card.airingToday) {
+            val accent = MaterialTheme.colorScheme.primary
+            buildAnnotatedString {
+              append(card.kind.unit())
+              append(" · ")
+              withStyle(SpanStyle(color = accent, fontWeight = FontWeight.W600)) {
+                append(AIRS_TODAY_LABEL)
+              }
+            }
+          } else {
+            AnnotatedString(card.kind.unit())
+          }
         Text(
-          card.kind.unit(),
+          unitText,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
         card.total?.let { total ->
           LinearProgressIndicator(
@@ -443,3 +489,6 @@ private fun Kind.unit(): String =
 
 /** The tag the card's warning dot carries, for the tests that read sync state off a card. */
 const val AttentionDotTag: String = "card-needs-attention"
+
+/** AC-85: the short label appended to the unit line when Bangumi lists the anime for today. */
+private const val AIRS_TODAY_LABEL: String = "Airs today"

@@ -58,6 +58,8 @@ data object HomeScreen : Screen {
     val progressLabel: String,
     /** AC-12 and AC-37: a link owes a write or failed, so the card shows the warning dot. */
     val needsAttention: Boolean,
+    /** AC-85: Bangumi's weekly calendar lists this anime's linked subject for today. */
+    val airingToday: Boolean = false,
   )
 
   sealed interface Event : CircuitUiEvent {
@@ -90,5 +92,8 @@ data object HomeScreen : Screen {
 
     /** AC-14 and AC-38: pull-to-refresh asks for a one-shot pull. */
     data object Refresh : Event
+
+    /** AC-85: Home returned to the foreground; recompute today's weekday against the clock. */
+    data object Resumed : Event
   }
 }

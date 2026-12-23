@@ -10,11 +10,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.progressLabel
+import com.azusachino.hako.explore.ExploreCalendar
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsStore
@@ -29,6 +33,8 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import java.time.Clock
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -49,6 +55,8 @@ class HomePresenter(
   private val repository: HakoRepository,
   private val scheduler: SyncScheduler,
   private val store: SettingsStore,
+  private val calendar: ExploreCalendar,
+  private val clock: Clock,
 ) : Presenter<HomeScreen.State> {
   @CircuitInject(HomeScreen::class, AppScope::class)
   @AssistedFactory
@@ -70,6 +78,37 @@ class HomePresenter(
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    // AC-85: Bangumi's weekly calendar marks current anime linked to Bangumi that air today.
+    // Wait for both the library and the stored enabled-plugins set before asking, so disabled
+    // Bangumi or a desk without eligible anime never triggers a request.
+    val bangumiEnabled by
+      produceState<Boolean?>(null) {
+        store.settings.collect { value = TrackerId.BANGUMI in it.enabledPlugins }
+      }
+    var calendarDays by remember(calendar) { mutableStateOf(calendar.cached()) }
+    var today by remember(clock) { mutableStateOf(LocalDate.now(clock).dayOfWeek.value) }
+    val hasEligibleAnime =
+      library?.items?.any {
+        it.status == Status.CURRENT && it.kind == Kind.ANIME && it.link(TrackerId.BANGUMI) != null
+      } == true
+    val shouldReadCalendar = bangumiEnabled == true && hasEligibleAnime
+
+    LaunchedEffect(shouldReadCalendar) {
+      if (!shouldReadCalendar) return@LaunchedEffect
+      when (val result = calendar.read(force = false)) {
+        is TrackerResult.Ok -> calendarDays = result.value
+        // AC-85: a failure or rate limit is silent on Home — no error, no spinner, no retry loop.
+        is TrackerResult.Failed -> {}
+      }
+    }
+
+    val airingTodayIds =
+      if (bangumiEnabled == true) {
+        calendarDays?.get(today).orEmpty().mapTo(mutableSetOf()) { it.remoteId }
+      } else {
+        emptySet()
+      }
+
     // AC-14 and AC-48: the pull before the owner asks for anything — unless the owner turned
     // *sync on app open* off. The answer comes from the store rather than from the composition's
     // copy of it, so it is the stored one.
@@ -87,7 +126,7 @@ class HomePresenter(
     }
 
     return HomeScreen.State(
-      cards = (library ?: Library()).desk(),
+      cards = (library ?: Library()).desk(airingTodayIds),
       inboxCount = inbox.size,
       triage = triage,
       refreshing = refreshing,
@@ -116,8 +155,12 @@ class HomePresenter(
           }
           HomeScreen.Event.OpenCollection -> navigator.switchTab(Destination.COLLECTION)
           HomeScreen.Event.Refresh -> {
+            today = LocalDate.now(clock).dayOfWeek.value
             refreshing = true
             scheduler.enqueuePullNow()
+          }
+          HomeScreen.Event.Resumed -> {
+            today = LocalDate.now(clock).dayOfWeek.value
           }
         }
       },
@@ -134,7 +177,7 @@ class HomePresenter(
  * AC-58 stamps every edit; a tie falls back to the title, so the desk never reorders itself between
  * two reads of the same library.
  */
-private fun Library.desk(): List<HomeScreen.Card> =
+private fun Library.desk(airingTodayIds: Set<String>): List<HomeScreen.Card> =
   items
     .filter { it.status == Status.CURRENT }
     .sortedWith(compareByDescending<Item> { it.updatedAt }.thenBy { title(it.id).lowercase() })
@@ -149,6 +192,9 @@ private fun Library.desk(): List<HomeScreen.Card> =
         total = item.total,
         progressLabel = item.progressLabel(),
         needsAttention = trackers(item).any { it.state.warns },
+        // AC-85: match by identity only — the item's Bangumi link remote id.
+        airingToday =
+          item.kind == Kind.ANIME && item.link(TrackerId.BANGUMI)?.remoteId in airingTodayIds,
       )
     }
 

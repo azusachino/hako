@@ -77,6 +77,7 @@ class ExplorePresenter(
   private val repository: HakoRepository,
   private val clock: Clock,
   private val session: ExploreSessionCache,
+  private val calendar: ExploreCalendar,
 ) : Presenter<ExploreScreen.State> {
   @CircuitInject(ExploreScreen::class, AppScope::class)
   @AssistedFactory
@@ -223,9 +224,9 @@ class ExplorePresenter(
     fun loadCalendar(force: Boolean) {
       calendarJob?.cancel()
       if (!force) {
-        val snapshot = session.calendar()
+        val snapshot = calendar.cached()
         if (snapshot != null) {
-          calendarDays = snapshot.days
+          calendarDays = snapshot
           calendarLoading = false
           calendarFailed = false
           calendarError = null
@@ -234,7 +235,7 @@ class ExplorePresenter(
       }
       calendarLoading = true
       calendarJob = scope.launch {
-        when (val days = trending.calendar()) {
+        when (val days = calendar.read(force = force)) {
           is TrackerResult.Failed -> {
             // The calendar's failure reads as the same sentences the grid's does, Bangumi's name
             // among them (owner review 2026-12-20), a rate limit counting down to its one
@@ -282,12 +283,7 @@ class ExplorePresenter(
           is TrackerResult.Ok -> {
             calendarFailed = false
             calendarError = null
-            calendarDays =
-              days.value.mapValues { (_, subjects) ->
-                subjects.map { it.row(Kind.ANIME, TrackerId.BANGUMI) }
-              }
-            // The week is one read; the session keeps it for every tab revisit (owner review).
-            session.putCalendar(calendarDays)
+            calendarDays = days.value
           }
         }
         calendarLoading = false

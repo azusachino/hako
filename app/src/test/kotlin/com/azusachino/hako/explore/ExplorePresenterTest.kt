@@ -80,7 +80,8 @@ class ExplorePresenterTest {
     repository: HakoRepository = repository(),
     clock: Clock = CLOCK,
     cache: ExploreSessionCache = ExploreSessionCache(),
-  ): ExplorePresenter = ExplorePresenter(navigator, source, repository, clock, cache)
+    calendar: ExploreCalendar = ExploreCalendar(source, cache),
+  ): ExplorePresenter = ExplorePresenter(navigator, source, repository, clock, cache, calendar)
 
   /**
    * Loading → content: the first page answers one page of 24 from offset 0 on the unauthenticated
