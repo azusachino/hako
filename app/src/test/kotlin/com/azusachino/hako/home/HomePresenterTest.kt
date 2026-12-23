@@ -1,12 +1,14 @@
 package com.azusachino.hako.home
 
 import android.content.Context
+import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
@@ -16,7 +18,10 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
+import com.azusachino.hako.explore.ExploreCalendar
 import com.azusachino.hako.explore.ExploreScreen
+import com.azusachino.hako.explore.ExploreSessionCache
+import com.azusachino.hako.explore.TrendingSource
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.Settings
@@ -26,7 +31,9 @@ import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -96,7 +103,7 @@ class HomePresenterTest {
     val repository = repository()
     seed(repository, "a1", "Alpha", Status.CURRENT)
 
-    HomePresenter(FakeNavigator(HomeScreen), repository, scheduler, FakeStore()).test {
+    presenter(repository).test {
       val first = awaitItem()
 
       assertTrue(
@@ -374,7 +381,7 @@ class HomePresenterTest {
     val repository = repository()
     seed(repository, "a1", "Alpha", Status.CURRENT, total = 12)
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository, scheduler, FakeStore()).test {
+    presenter(repository, navigator = navigator).test {
       awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.OpenItem("a1"))
 
       assertEquals(ItemScreen("a1"), navigator.awaitNextScreen())
@@ -390,7 +397,7 @@ class HomePresenterTest {
   @Test
   fun openSearchSwitchesToTheExploreTabAndOpensSearchOnIt() = runTest {
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
+    presenter(repository(), navigator = navigator).test {
       awaitItem().eventSink(HomeScreen.Event.OpenSearch)
 
       val switch = navigator.awaitResetRoot()
@@ -405,7 +412,7 @@ class HomePresenterTest {
   @Test
   fun openCollectionSwitchesToTheCollectionTab() = runTest {
     val navigator = FakeNavigator(HomeScreen)
-    HomePresenter(navigator, repository(), scheduler, FakeStore()).test {
+    presenter(repository(), navigator = navigator).test {
       awaitItem().eventSink(HomeScreen.Event.OpenCollection)
 
       val switch = navigator.awaitResetRoot()
@@ -616,7 +623,32 @@ class HomePresenterTest {
   private fun presenter(
     repository: HakoRepository,
     store: SettingsStore = FakeStore(),
-  ): HomePresenter = HomePresenter(FakeNavigator(HomeScreen), repository, scheduler, store)
+    navigator: Navigator = FakeNavigator(HomeScreen),
+  ): HomePresenter =
+    HomePresenter(
+      navigator = navigator,
+      repository = repository,
+      scheduler = scheduler,
+      store = store,
+      calendar = ExploreCalendar(EMPTY_TRENDING, ExploreSessionCache()),
+      clock = Clock.fixed(NOW, ZoneOffset.UTC),
+    )
+
+  private companion object {
+    val EMPTY_TRENDING =
+      object : TrendingSource {
+        override suspend fun trending(limit: Int, offset: Int) =
+          TrackerResult.Ok(emptyList<Candidate>())
+
+        override suspend fun trendingAniList(page: Int, perPage: Int) =
+          TrackerResult.Ok(emptyList<Candidate>())
+
+        override suspend fun tagged(tag: String, limit: Int, offset: Int) =
+          TrackerResult.Ok(emptyList<Candidate>())
+
+        override suspend fun calendar() = TrackerResult.Ok(emptyMap<Int, List<Candidate>>())
+      }
+  }
 
   private suspend fun CircuitReceiveTurbine<HomeScreen.State>.awaitState(
     predicate: (HomeScreen.State) -> Boolean,

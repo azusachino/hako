@@ -42,6 +42,12 @@ class FakeTrackers {
   /** Every write a tracker was asked for, in the order it arrived. */
   val writes: MutableList<FakeWrite> = mutableListOf()
 
+  private var searchAsks: Int = 0
+
+  /** Total `search` calls made to any fake tracker so far. */
+  val searchCount: Int
+    get() = synchronized(lock) { searchAsks }
+
   /** AC-1: the account name each tracker's `viewer` answers. */
   val viewerNames: Map<TrackerId, String> =
     mapOf(
@@ -103,6 +109,10 @@ class FakeTrackers {
   internal fun candidatesFor(tracker: TrackerId, query: String): List<Candidate> =
     synchronized(lock) { searches[tracker to query].orEmpty() }
 
+  internal fun recordSearch() {
+    synchronized(lock) { searchAsks += 1 }
+  }
+
   internal fun record(write: FakeWrite, kind: Kind, status: Status?, progress: Int?) {
     synchronized(lock) {
       writes += write
@@ -145,7 +155,10 @@ private class FakeTracker(
     token: String,
     kind: Kind,
     query: String,
-  ): TrackerResult<List<Candidate>> = call { network.candidatesFor(id, query) }
+  ): TrackerResult<List<Candidate>> {
+    network.recordSearch()
+    return call { network.candidatesFor(id, query) }
+  }
 
   override suspend fun facts(token: String, remoteId: String): TrackerResult<CandidateFacts> =
     call {

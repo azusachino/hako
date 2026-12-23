@@ -3,6 +3,8 @@ package com.azusachino.hako.shell
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.SeekableTransitionState
@@ -15,10 +17,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -83,12 +87,21 @@ import kotlin.math.abs
  * the transform's z-index is the target's stack depth, so the moving screens draw in a fixed order
  * with no flicker.
  *
- * Container transform (design §2's cover shared element, §14 slice 5) is deliberately absent:
- * shared axis carries no scale and no shared-element coupling, so the later
- * `SharedTransitionLayout` can wrap this content without fighting this spec.
+ * **Shared-element covers (AC-86, design §2 & §14 slice 5)**: `SharedTransitionLayout` wraps
+ * `NavigableCircuitContent` in both `CompactShell` and `WideShell`, and this decorator supplies the
+ * `AnimatedVisibilityScope` and the single active cover key for the current parent-child flight via
+ * [LocalCoverTransition]. Tapped card covers on Home, Collection, Explore and Search fly into the
+ * detail poster on push, button back, and predictive back gestures while shared axis and
+ * fade-through continue to drive everything else.
  */
-object HakoNavDecoratorFactory : AnimatedNavDecorator.Factory {
-  override fun <T : NavArgument> create(): AnimatedNavDecorator<T, *> = HakoNavDecorator()
+@OptIn(ExperimentalSharedTransitionApi::class)
+internal class HakoNavDecoratorFactory(
+  private val sharedTransitionScope: SharedTransitionScope,
+  private val flightTracker: CoverFlightTracker,
+  private val animationsEnabled: Boolean,
+) : AnimatedNavDecorator.Factory {
+  override fun <T : NavArgument> create(): AnimatedNavDecorator<T, *> =
+    HakoNavDecorator(sharedTransitionScope, flightTracker, animationsEnabled)
 }
 
 /**
@@ -116,8 +129,12 @@ private val Leaving = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 private data class HakoNavState<T : NavArgument>(override val navStack: NavStackList<T>) :
   AnimatedNavState
 
-@OptIn(InternalCircuitApi::class)
-private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNavState<T>> {
+@OptIn(InternalCircuitApi::class, ExperimentalSharedTransitionApi::class)
+private class HakoNavDecorator<T : NavArgument>(
+  private val sharedTransitionScope: SharedTransitionScope,
+  private val flightTracker: CoverFlightTracker,
+  private val animationsEnabled: Boolean,
+) : AnimatedNavDecorator<T, HakoNavState<T>> {
   private var navigator: Navigator = Navigator.NoOp
 
   private lateinit var seekable: SeekableTransitionState<HakoNavState<T>>
@@ -128,6 +145,12 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
   /** The shared-axis slide distance in px, read off the density at composition time. */
   private var axisOffsetPx by mutableIntStateOf(0)
 
+  /** The active shared-element cover key for the transition currently running or settled. */
+  private var activeFlightKey by mutableStateOf<String?>(null)
+
+  /** The screen record currently at the top of the nav stack (not a back-gesture preview). */
+  private var activeRecord by mutableStateOf<T?>(null)
+
   override fun updateNavigator(navigator: Navigator) {
     this.navigator = navigator
   }
@@ -136,6 +159,8 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
 
   @Composable
   override fun updateTransition(args: NavStackList<T>): Transition<HakoNavState<T>> {
+    flightTracker.syncStack(args)
+    activeRecord = args.active
     val current = remember(args) { targetState(args) }
     // The state a pop would land on — what the gesture seeks toward and shows behind the sliding
     // screen. Null at a tab's root, where back leaves the app and the shell's own back handler
@@ -176,7 +201,22 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
       onBackCancelled = { settle(current) },
       onBackCompleted = { navigator.pop() },
     )
-    return rememberTransition(seekable, label = "HakoNav")
+    val transition = rememberTransition(seekable, label = "HakoNav")
+    activeFlightKey =
+      flightTracker.activeKeyFor(
+        current = transition.currentState.navStack,
+        target = transition.targetState.navStack,
+      )
+    LaunchedEffect(transition.isRunning, transition.currentState, transition.targetState, current) {
+      if (
+        !transition.isRunning &&
+          transition.currentState == current &&
+          transition.targetState == current
+      ) {
+        flightTracker.prune(args)
+      }
+    }
+    return transition
   }
 
   /** Settles the transition onto [current], ending any seek or in-flight animation. */
@@ -250,6 +290,27 @@ private class HakoNavDecorator<T : NavArgument> : AnimatedNavDecorator<T, HakoNa
     targetState: HakoNavState<T>,
     innerContent: @Composable (T) -> Unit,
   ) {
-    innerContent(targetState.navStack.active)
+    val isActiveScreen = targetState.navStack.active == activeRecord
+    val coverTransition =
+      remember(
+        sharedTransitionScope,
+        this,
+        activeFlightKey,
+        animationsEnabled,
+        isActiveScreen,
+        flightTracker,
+      ) {
+        CoverTransition(
+          sharedTransitionScope = sharedTransitionScope,
+          animatedVisibilityScope = this,
+          activeKey = activeFlightKey,
+          animationsEnabled = animationsEnabled,
+          isActiveScreen = isActiveScreen,
+          onArm = flightTracker::arm,
+        )
+      }
+    CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
+      innerContent(targetState.navStack.active)
+    }
   }
 }

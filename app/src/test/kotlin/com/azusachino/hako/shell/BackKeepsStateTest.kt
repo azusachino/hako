@@ -20,6 +20,7 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
+import com.azusachino.hako.explore.ExploreCalendar
 import com.azusachino.hako.explore.ExplorePresenter
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.explore.ExploreSessionCache
@@ -188,6 +189,7 @@ class BackKeepsStateTest {
                 repository,
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 session,
+                ExploreCalendar(trending, session),
               )
             is WorkScreen ->
               object : Presenter<CircuitUiState> {

@@ -94,6 +94,8 @@ import com.azusachino.hako.add.label
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.shell.LocalCoverTransition
+import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.tracking.TrackingSheet
 import com.azusachino.hako.ui.CoverImage
 
@@ -297,7 +299,11 @@ private fun Header(model: DetailPageModel) {
     if (model.coverUrl != null) {
       AsyncImage(
         model =
-          ImageRequest.Builder(LocalContext.current).data(model.coverUrl).crossfade(true).build(),
+          ImageRequest.Builder(LocalContext.current)
+            .data(model.coverUrl)
+            .placeholderMemoryCacheKey(model.coverUrl)
+            .crossfade(true)
+            .build(),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier =
@@ -390,11 +396,14 @@ private fun InfoRow(icon: @Composable () -> Unit, text: String) {
  */
 @Composable
 private fun Cover(coverUrl: String?, title: String) {
+  val coverShape = MaterialTheme.shapes.medium
+  val coverKey = LocalCoverTransition.current?.activeKey
   Box(
     modifier =
       Modifier.width(CoverWidth)
         .aspectRatio(POSTER_ASPECT_RATIO)
-        .clip(MaterialTheme.shapes.medium)
+        .sharedCover(coverKey, coverShape)
+        .clip(coverShape)
         .background(MaterialTheme.colorScheme.surfaceVariant)
         .testTag("item.poster"),
     contentAlignment = Alignment.Center,
@@ -407,7 +416,13 @@ private fun Cover(coverUrl: String?, title: String) {
       )
     } else {
       AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).build(),
+        model =
+          ImageRequest.Builder(LocalContext.current)
+            .data(coverUrl)
+            .memoryCacheKey(coverUrl)
+            .placeholderMemoryCacheKey(coverUrl)
+            .crossfade(true)
+            .build(),
         contentDescription = title,
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),

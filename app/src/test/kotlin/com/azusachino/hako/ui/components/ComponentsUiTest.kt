@@ -7,7 +7,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -20,8 +19,8 @@ import org.robolectric.annotation.Config
 
 /**
  * The shared components' behavior, from the seams the screens use: the pill [TabBar]'s labels,
- * counts and selection events; [ConnectedButtonGroup]'s one-tap selection; [TonalCard] drawing its
- * content. Source: <https://developer.android.com/develop/ui/compose/testing>.
+ * counts and selection events; [TonalCard] drawing its content. Source:
+ * <https://developer.android.com/develop/ui/compose/testing>.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h1200dp")
@@ -48,27 +47,6 @@ class ComponentsUiTest {
     compose.onNodeWithText("All 4").performClick()
 
     assertEquals(listOf(0), selected)
-  }
-
-  /** AC-66's Grid/List toggle: the segments carry their label and select on one tap. */
-  @Test
-  fun theConnectedButtonGroupSelectsOnOneTap() {
-    val selected = mutableListOf<String>()
-    compose.setContent {
-      ConnectedButtonGroup(
-        options = listOf(ConnectedOption("Grid", "Grid"), ConnectedOption("List", "List")),
-        selected = "Grid",
-        onSelect = selected::add,
-      )
-    }
-
-    compose.onNodeWithContentDescription("Grid").assertIsSelected()
-    compose.onNodeWithText("Grid").assertIsDisplayed()
-    compose.onNodeWithText("List").assertIsDisplayed()
-
-    compose.onNodeWithText("List").performClick()
-
-    assertEquals(listOf("List"), selected)
   }
 
   /**

@@ -183,6 +183,7 @@ private fun homeState(): HomeScreen.State =
           total = 12,
           progressLabel = "8 / 12",
           needsAttention = false,
+          airingToday = true,
         ),
         HomeScreen.Card(
           id = "item-2",

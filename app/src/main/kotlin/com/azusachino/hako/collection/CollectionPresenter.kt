@@ -2,7 +2,6 @@ package com.azusachino.hako.collection
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -24,8 +23,9 @@ import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.shell.CollectionScreen
 import com.azusachino.hako.sync.SyncScheduler
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.foundation.NonPausablePresenter
+import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
@@ -47,7 +47,7 @@ class CollectionPresenter(
   private val repository: HakoRepository,
   private val scheduler: SyncScheduler,
   private val store: SettingsStore,
-) : Presenter<CollectionScreen.State> {
+) : NonPausablePresenter<CollectionScreen.State> {
   @CircuitInject(CollectionScreen::class, AppScope::class)
   @AssistedFactory
   fun interface Factory {
@@ -59,9 +59,24 @@ class CollectionPresenter(
     // The library's first emission gates the empty state: before it the shelf is unknown, not
     // empty, so returning to the tab cannot ghost "Nothing on the shelf yet" over a load still
     // in flight (the owner's review of 2026-12-20). Room always emits the current table first,
-    // so the first non-null value here is that first real load.
-    val library by produceState<Library?>(null) { repository.library().collect { value = it } }
-    val settings by store.settings.collectAsState(Settings())
+    // so the first non-null value here is that first real load. Retaining the last snapshot lets
+    // predictive back draw the real shelf on frame 1 (AC-86).
+    var lastLibrary by rememberRetained { mutableStateOf<Library?>(null) }
+    val library by
+      produceState(lastLibrary) {
+        repository.library().collect {
+          lastLibrary = it
+          value = it
+        }
+      }
+    var lastSettings by rememberRetained { mutableStateOf(Settings()) }
+    val settings by
+      produceState(lastSettings) {
+        store.settings.collect {
+          lastSettings = it
+          value = it
+        }
+      }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     // AC-65: the tab, kind, query and sort the owner chose, if any, so the stored defaults are

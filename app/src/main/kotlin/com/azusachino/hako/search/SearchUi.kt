@@ -51,6 +51,7 @@ import com.azusachino.hako.R
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.ui.CoverImage
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
@@ -321,18 +322,23 @@ private fun CreateLocalDialog(
 /** AC-59's results: cover, headline, the original under it, the plugin and total line. */
 @Composable
 private fun Results(state: SearchScreen.State) {
+  val coverTransition = LocalCoverTransition.current
   LazyColumn(
     modifier = Modifier.fillMaxWidth(),
     contentPadding = PaddingValues(bottom = 24.dp),
   ) {
     items(state.results, key = { "${it.tracker.name}:${it.remoteId}" }) { row ->
-      ResultRow(row) { state.eventSink(SearchScreen.Event.Open(row.tracker, row.remoteId)) }
+      val coverKey = "search:${row.tracker.name}:${row.remoteId}"
+      ResultRow(row, coverKey = coverKey) {
+        coverTransition?.arm(coverKey)
+        state.eventSink(SearchScreen.Event.Open(row.tracker, row.remoteId))
+      }
     }
   }
 }
 
 @Composable
-private fun ResultRow(row: SearchScreen.Row, onClick: () -> Unit) {
+private fun ResultRow(row: SearchScreen.Row, coverKey: String, onClick: () -> Unit) {
   Row(
     modifier =
       Modifier.fillMaxWidth()
@@ -345,6 +351,7 @@ private fun ResultRow(row: SearchScreen.Row, onClick: () -> Unit) {
       url = row.coverUrl,
       contentDescription = row.title,
       modifier = Modifier.width(56.dp),
+      sharedCoverKey = coverKey,
     )
     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(

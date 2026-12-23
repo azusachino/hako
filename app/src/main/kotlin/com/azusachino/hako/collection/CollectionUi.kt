@@ -73,6 +73,8 @@ import com.azusachino.hako.settings.CollectionViewMode
 import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.shell.CollectionScreen
 import com.azusachino.hako.shell.CollectionScreen.Event
+import com.azusachino.hako.shell.LocalCoverTransition
+import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
 import com.azusachino.hako.ui.components.PillTab
 import com.azusachino.hako.ui.components.TabBar
@@ -272,6 +274,7 @@ private fun KindChips(state: CollectionScreen.State) {
 /** AC-66: the entries as AC-65's clean-cover poster grid or as horizontal tonal list tiles. */
 @Composable
 private fun Shelf(state: CollectionScreen.State) {
+  val coverTransition = LocalCoverTransition.current
   when (state.viewMode) {
     CollectionViewMode.GRID ->
       LazyVerticalGrid(
@@ -283,9 +286,14 @@ private fun Shelf(state: CollectionScreen.State) {
       ) {
         if (!state.entries.isEmpty()) {
           items(state.entries, key = { it.id }) { entry ->
+            val coverKey = "collection:grid:${entry.id}"
             PosterCard(
               entry = entry,
-              onOpen = { state.eventSink(Event.OpenItem(entry.id)) },
+              coverKey = coverKey,
+              onOpen = {
+                coverTransition?.arm(coverKey)
+                state.eventSink(Event.OpenItem(entry.id))
+              },
               onSetStatus = { status -> state.eventSink(Event.SetStatus(entry.id, status)) },
             )
           }
@@ -303,9 +311,14 @@ private fun Shelf(state: CollectionScreen.State) {
       ) {
         if (!state.entries.isEmpty()) {
           items(state.entries, key = { it.id }) { entry ->
+            val coverKey = "collection:list:${entry.id}"
             ListTile(
               entry = entry,
-              onOpen = { state.eventSink(Event.OpenItem(entry.id)) },
+              coverKey = coverKey,
+              onOpen = {
+                coverTransition?.arm(coverKey)
+                state.eventSink(Event.OpenItem(entry.id))
+              },
               onSetStatus = { status -> state.eventSink(Event.SetStatus(entry.id, status)) },
             )
           }
@@ -323,16 +336,19 @@ private fun Shelf(state: CollectionScreen.State) {
 @Composable
 private fun PosterCard(
   entry: CollectionScreen.Entry,
+  coverKey: String,
   onOpen: () -> Unit,
   onSetStatus: (Status) -> Unit,
 ) {
+  val coverShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
       Box(
         modifier =
           Modifier.fillMaxWidth()
             .aspectRatio(0.65f)
-            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+            .sharedCover(coverKey, coverShape)
+            .clip(coverShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .testTag("collection.cover"),
       ) {
@@ -378,15 +394,18 @@ private fun PosterCard(
 @Composable
 private fun ListTile(
   entry: CollectionScreen.Entry,
+  coverKey: String,
   onOpen: () -> Unit,
   onSetStatus: (Status) -> Unit,
 ) {
+  val coverShape = RoundedCornerShape(8.dp)
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.listTile")) {
     Row(Modifier.clickable(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.Top) {
       Box(
         modifier =
           Modifier.size(width = 80.dp, height = 120.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .sharedCover(coverKey, coverShape)
+            .clip(coverShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .testTag("collection.cover"),
       ) {
@@ -431,7 +450,13 @@ private fun Cover(entry: CollectionScreen.Entry) {
     Placeholder()
   } else {
     SubcomposeAsyncImage(
-      model = ImageRequest.Builder(context).data(entry.coverUrl).crossfade(true).build(),
+      model =
+        ImageRequest.Builder(context)
+          .data(entry.coverUrl)
+          .memoryCacheKey(entry.coverUrl)
+          .placeholderMemoryCacheKey(entry.coverUrl)
+          .crossfade(true)
+          .build(),
       contentDescription = null,
       contentScale = ContentScale.Crop,
       modifier = Modifier.fillMaxSize(),

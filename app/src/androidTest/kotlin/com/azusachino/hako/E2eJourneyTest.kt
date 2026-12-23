@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -119,9 +120,14 @@ class E2eJourneyTest {
     awaitText("Personal access token")
     compose.onNode(hasSetTextAction()).performTextReplacement(HARDCOVER_TOKEN)
     compose.onNode(hasText("Sign in") and withRole(Role.Button)).performClick()
-    awaitText(HARDCOVER_OWNER)
+    await(
+      description = "Hardcover account name '$HARDCOVER_OWNER' after sign-in",
+      detail = ::describeSignInScreen,
+    ) {
+      compose.onAllNodesWithText(HARDCOVER_OWNER).fetchSemanticsNodes().isNotEmpty()
+    }
     tapTab("Settings")
-    compose.waitUntil(TIMEOUT_MILLIS) {
+    await("shell.topBar after returning to Settings root") {
       compose.onAllNodesWithTag("shell.topBar").fetchSemanticsNodes().isNotEmpty()
     }
   }
@@ -138,7 +144,12 @@ class E2eJourneyTest {
     tapTab("Explore")
     openGlobalSearch()
     awaitText(SEARCH_PLACEHOLDER)
-    searchUntilAnswered(QUERY, listOf(WIZARD_TITLE, DARKNESS_TITLE))
+    searchFor(QUERY)
+    awaitSearchSettled(listOf(WIZARD_TITLE, DARKNESS_TITLE))
+    check(harness.fakes.searchCount > 0) {
+      "expected the initial search to ask the fake trackers, got 0 asks"
+    }
+
     compose.onNodeWithText(WIZARD_TITLE).performClick()
     awaitText("Add to tracking")
     compose.onNodeWithText("Add to tracking").performClick()
@@ -146,21 +157,46 @@ class E2eJourneyTest {
     compose.onNodeWithText("Mark Finished").performClick()
 
     // The save made the page the item's: the status action reads the saved status. Back returns
-    // to the search, one stack entry above where the tap started.
+    // to the search, one stack entry above where the tap started, keeping the query, the Book chip
+    // and both answers without issuing a new search.
     awaitText("Completed")
+    val searchesBeforeTopBarBack = harness.fakes.searchCount
     compose.onNodeWithContentDescription("Back").performClick()
 
-    searchUntilAnswered(QUERY, listOf(WIZARD_TITLE, DARKNESS_TITLE))
-    awaitInCollection()
+    awaitRestoredSearch(
+      query = QUERY,
+      titles = listOf(WIZARD_TITLE, DARKNESS_TITLE),
+      inCollection = listOf(WIZARD_TITLE),
+      label = "after top-bar Back from first save",
+    )
+    compose.waitForIdle()
+    check(harness.fakes.searchCount == searchesBeforeTopBarBack) {
+      "top-bar Back triggered a new search: before=$searchesBeforeTopBarBack, after=${harness.fakes.searchCount}"
+    }
+
     // The second save: DARKNESS is untracked, so its tap opens the work's page again.
     compose.onNodeWithText(DARKNESS_TITLE).performClick()
     awaitText("Add to tracking")
     compose.onNodeWithText("Add to tracking").performClick()
     awaitText("Add to Collection")
     compose.onNodeWithText("Add to Collection").performClick()
-    // The page became DARKNESS's item; the next step re-roots the tab, so nothing to assert here
-    // beyond the transition having landed on a page whose item exists — Home's desk shows it.
     awaitText("Current")
+
+    // Return via the system Back dispatcher before switching to Home: the same search state must
+    // still be intact with no new search and both saved answers marked In Collection.
+    val searchesBeforeSystemBack = harness.fakes.searchCount
+    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    awaitRestoredSearch(
+      query = QUERY,
+      titles = listOf(WIZARD_TITLE, DARKNESS_TITLE),
+      inCollection = listOf(WIZARD_TITLE, DARKNESS_TITLE),
+      label = "after system Back from second save",
+    )
+    compose.waitForIdle()
+    check(harness.fakes.searchCount == searchesBeforeSystemBack) {
+      "system Back triggered a new search: before=$searchesBeforeSystemBack, after=${harness.fakes.searchCount}"
+    }
   }
 
   /** design.md §5: the Explore tab keeps search reachable from its top-bar glyph. */
@@ -177,24 +213,46 @@ class E2eJourneyTest {
     hideKeyboard()
   }
 
-  /**
-   * A search whose every answer is on screen. The pinned plugins answer concurrently, and a request
-   * the fakes answer in the same instant can land while another's rows write is still in flight, so
-   * one ask can leave one plugin's answer out; asking again re-rolls it, the way a retry re-asks a
-   * slow tracker.
-   */
-  private fun searchUntilAnswered(query: String, titles: List<String>) {
-    var tries = 0
-    while (!awaitTexts(titles, ANSWER_TIMEOUT_MILLIS)) {
-      check(++tries < 5) { "the search never answered $titles" }
-      searchFor(query)
+  /** Waits for the search to settle with every expected title visible and no progress bar. */
+  private fun awaitSearchSettled(titles: List<String>) {
+    await("search results $titles to settle") {
+      titles.all { title ->
+        compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
+      } && compose.onAllNodesWithTag("search.progress").fetchSemanticsNodes().isEmpty()
     }
   }
 
-  private fun awaitTexts(titles: List<String>, timeout: Long): Boolean =
-    tryWaitUntil(timeout) {
-      titles.all { title -> compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+  /**
+   * Waits for the retained search state to be back on screen after Back: the typed query in the
+   * input field, the Book chip still selected, every expected answer present, each saved answer
+   * carrying *In Collection*, and no search in flight.
+   */
+  private fun awaitRestoredSearch(
+    query: String,
+    titles: List<String>,
+    inCollection: List<String>,
+    label: String,
+  ) {
+    await(
+      "restored search ($label: query='$query', Book selected, results=$titles, inCollection=$inCollection)",
+    ) {
+      compose
+        .onAllNodes(hasSetTextAction() and hasText(query))
+        .fetchSemanticsNodes()
+        .isNotEmpty() &&
+        compose.onAllNodes(hasText("Book") and isSelected()).fetchSemanticsNodes().isNotEmpty() &&
+        titles.all { title ->
+          compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
+        } &&
+        inCollection.all { title ->
+          compose
+            .onAllNodes(hasText(title) and hasText("In Collection", substring = true))
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+        } &&
+        compose.onAllNodesWithTag("search.progress").fetchSemanticsNodes().isEmpty()
     }
+  }
 
   /** Puts the soft keyboard away, so the answer rows sit in a full-height window. */
   private fun hideKeyboard() {
@@ -315,55 +373,92 @@ class E2eJourneyTest {
         node.config[SemanticsProperties.Role] == role
     }
 
+  private fun await(
+    description: String,
+    detail: () -> String = { "" },
+    condition: () -> Boolean,
+  ) {
+    try {
+      compose.waitUntil(TIMEOUT_MILLIS, condition)
+    } catch (e: ComposeTimeoutException) {
+      val extra = detail().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+      throw AssertionError("Timed out after ${TIMEOUT_MILLIS}ms waiting for $description$extra", e)
+    }
+  }
+
+  /**
+   * Diagnostic snapshot for #83 when Hardcover sign-in times out waiting for the account name:
+   * reports whether the token sheet is still open, whether the Sign in button is enabled/disabled
+   * or a progress indicator is showing, any error text on screen, and visible non-secret labels.
+   */
+  private fun describeSignInScreen(): String {
+    val sheetOpen =
+      compose.onAllNodesWithText("Personal access token").fetchSemanticsNodes().isNotEmpty()
+    val buttonNodes =
+      compose.onAllNodes(hasText("Sign in") and withRole(Role.Button)).fetchSemanticsNodes()
+    val buttonState =
+      when {
+        buttonNodes.isEmpty() -> "absent"
+        buttonNodes.any { SemanticsProperties.Disabled in it.config } -> "disabled"
+        else -> "enabled"
+      }
+    val progressVisible =
+      compose
+        .onAllNodes(
+          SemanticsMatcher("has progress bar") {
+            SemanticsProperties.ProgressBarRangeInfo in it.config
+          },
+        )
+        .fetchSemanticsNodes()
+        .isNotEmpty()
+    val texts =
+      compose
+        .onAllNodes(SemanticsMatcher("has text") { SemanticsProperties.Text in it.config })
+        .fetchSemanticsNodes()
+        .flatMap { node -> node.config[SemanticsProperties.Text].map { it.text } }
+        .distinct()
+    val semanticsErrors =
+      compose
+        .onAllNodes(SemanticsMatcher("has error") { SemanticsProperties.Error in it.config })
+        .fetchSemanticsNodes()
+        .map { it.config[SemanticsProperties.Error] }
+    val errorText =
+      (semanticsErrors +
+          texts.filter {
+            it.contains("rejected", ignoreCase = true) ||
+              it.contains("could not", ignoreCase = true) ||
+              it.contains("no browser", ignoreCase = true) ||
+              it.contains("client id", ignoreCase = true) ||
+              it.contains("failed", ignoreCase = true) ||
+              it.contains("error", ignoreCase = true)
+          })
+        .distinct()
+        .ifEmpty { listOf("none") }
+        .joinToString("; ")
+    return "sheetOpen=$sheetOpen, signInButton=$buttonState, busy=$progressVisible, " +
+      "errorText=[$errorText], visibleTexts=${texts.joinToString(" | ")}"
+  }
+
   private fun awaitText(text: String) {
-    compose.waitUntil(TIMEOUT_MILLIS) {
+    await("text '$text'") {
       compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
   }
 
   private fun awaitTextSubstring(text: String) {
-    compose.waitUntil(TIMEOUT_MILLIS) {
+    await("text containing '$text'") {
       compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     }
   }
 
-  /** The save-completion signal: the saved row's plugin line ends with the badge. */
-  private fun awaitInCollection() {
-    var tries = 0
-    while (
-      !tryWaitUntil(ANSWER_TIMEOUT_MILLIS) {
-        compose
-          .onAllNodesWithText("In Collection", substring = true)
-          .fetchSemanticsNodes()
-          .isNotEmpty()
-      }
-    ) {
-      check(++tries < 5) { "the saved answer never showed In Collection" }
-      searchFor(QUERY)
-    }
-  }
-
-  /**
-   * The condition polled through Compose's own `waitUntil`, which idles while it waits — never a
-   * fixed sleep — and answers false on its timeout, because these conditions may honestly fail once
-   * and a retry (a fresh ask, not a longer wait) is what answers them.
-   */
-  private fun tryWaitUntil(timeout: Long, condition: () -> Boolean): Boolean =
-    try {
-      compose.waitUntil(timeout, condition)
-      true
-    } catch (_: ComposeTimeoutException) {
-      false
-    }
-
   private fun awaitContentDescription(description: String) {
-    compose.waitUntil(TIMEOUT_MILLIS) {
+    await("contentDescription '$description'") {
       compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
     }
   }
 
   private fun awaitNoContentDescription(description: String) {
-    compose.waitUntil(TIMEOUT_MILLIS) {
+    await("contentDescription '$description' to disappear") {
       compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isEmpty()
     }
   }
@@ -563,9 +658,6 @@ class E2eJourneyTest {
     const val DATABASE_NAME: String = "hako.db"
 
     const val TIMEOUT_MILLIS: Long = 15_000
-
-    /** One search ask's patience before the ask is rolled again. */
-    const val ANSWER_TIMEOUT_MILLIS: Long = 4_000
 
     /** What the owner types; neither saved title, so the row matchers stay unambiguous. */
     const val QUERY: String = "Earthsea"

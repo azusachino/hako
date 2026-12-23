@@ -1,12 +1,20 @@
 package com.azusachino.hako.home
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -207,6 +215,113 @@ class HomeUiTest {
     compose.onNodeWithText("Search to Add").assertDoesNotExist()
   }
 
+  /** AC-85: a card airing today shows "Episode · Airs today" in its unit line as readable text. */
+  @Test
+  fun anAiringTodayCardShowsTheMarkInItsUnitLine() {
+    show(
+      state(
+        cards =
+          listOf(
+            card("a1", "Airing Show", progress = 4, total = 12, airingToday = true),
+            card("a2", "Other Show", progress = 2, total = 12, airingToday = false),
+          ),
+      ),
+    )
+
+    compose.onNodeWithText("Episode · Airs today").assertIsDisplayed()
+    compose.onNodeWithText("Episode").assertIsDisplayed()
+  }
+
+  /**
+   * AC-85: at 200% font scale, the airing-today unit line stays single-line and never pushes the
+   * title or the +1 / Finish buttons out of place compared to an unmarked card.
+   */
+  @Test
+  fun theAiringTodayMarkDoesNotPushTitleOrButtonsAt200PercentFontScale() {
+    compose.setContent {
+      val current = LocalDensity.current
+      CompositionLocalProvider(
+        LocalDensity provides Density(density = current.density, fontScale = 2f),
+      ) {
+        HomeUi()
+          .Content(
+            state(
+              cards =
+                listOf(
+                  card("a1", "Airing Title", progress = 8, total = 12, airingToday = true),
+                  card("a2", "Plain Title", progress = 8, total = 12, airingToday = false),
+                ),
+            ),
+            Modifier,
+          )
+      }
+    }
+
+    val airingTitle =
+      compose
+        .onNodeWithText("Airing Title", useUnmergedTree = true)
+        .assertIsDisplayed()
+        .getUnclippedBoundsInRoot()
+    val airingUnit =
+      compose
+        .onNodeWithText("Episode · Airs today", useUnmergedTree = true)
+        .assertIsDisplayed()
+        .getUnclippedBoundsInRoot()
+    val plainUnit =
+      compose
+        .onNodeWithText("Episode", useUnmergedTree = true)
+        .assertIsDisplayed()
+        .getUnclippedBoundsInRoot()
+    val plusOneNodes = compose.onAllNodesWithText("+1", useUnmergedTree = true)
+    val finishNodes = compose.onAllNodesWithText("Finish", useUnmergedTree = true)
+    val airingPlusOne = plusOneNodes[0].assertIsDisplayed().getUnclippedBoundsInRoot()
+    val airingFinish = finishNodes[0].assertIsDisplayed().getUnclippedBoundsInRoot()
+
+    // Single-line unit text: identical height to the unmarked card's unit line.
+    assertEquals(plainUnit.bottom - plainUnit.top, airingUnit.bottom - airingUnit.top)
+    assertTrue("title=$airingTitle unit=$airingUnit", airingTitle.bottom <= airingUnit.top)
+    assertTrue("unit=$airingUnit plusOne=$airingPlusOne", airingUnit.bottom <= airingPlusOne.top)
+    assertTrue(
+      "plusOne=$airingPlusOne finish=$airingFinish",
+      airingPlusOne.right <= airingFinish.left,
+    )
+  }
+
+  /** AC-85: returning Home to the foreground after pause emits [HomeScreen.Event.Resumed]. */
+  @Test
+  fun returningToTheForegroundEmitsResumed() {
+    val events = mutableListOf<HomeScreen.Event>()
+    lateinit var registry: LifecycleRegistry
+    val owner =
+      object : LifecycleOwner {
+        override val lifecycle: Lifecycle
+          get() = registry
+      }
+    registry = LifecycleRegistry(owner)
+    registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+    registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+    registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+
+    compose.setContent {
+      CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+        HomeUi()
+          .Content(
+            state(cards = listOf(card("a1", "First Title")), onEvent = events::add),
+            Modifier,
+          )
+      }
+    }
+    compose.waitForIdle()
+    assertEquals(emptyList<HomeScreen.Event>(), events)
+
+    compose.runOnIdle {
+      registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+      registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+    compose.waitForIdle()
+    assertEquals(listOf(HomeScreen.Event.Resumed), events)
+  }
+
   private fun show(state: HomeScreen.State) {
     compose.setContent { HomeUi().Content(state, Modifier) }
   }
@@ -216,6 +331,7 @@ class HomeUiTest {
     title: String,
     progress: Int = 0,
     total: Int? = null,
+    airingToday: Boolean = false,
   ): HomeScreen.Card =
     HomeScreen.Card(
       id = id,
@@ -226,6 +342,7 @@ class HomeUiTest {
       total = total,
       progressLabel = if (total == null) "$progress" else "$progress / $total",
       needsAttention = false,
+      airingToday = airingToday,
     )
 
   /** One open entry, the way the triage presenter reads it off the repository. */
