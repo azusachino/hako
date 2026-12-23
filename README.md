@@ -5,13 +5,13 @@ Record progress once; it reaches Bangumi, AniList and Hardcover, and changes mad
 
 Status: v0.3 in development (spec-first redesign over v0.2).
 
-- [Intent](docs/intent.md): the problem and the v0.1 / v0.2 / v0.3 scope.
+- [Intent](docs/intent.md): the problem and the v0.1 / v0.2 / v0.3 / v0.5 scope.
 - [User stories](docs/user-stories.md): canonical v0.3 UX flows, screen map, and Kazumi visual tokens.
-- [Spec](docs/spec.md): the model, the sync rules (1–14), and the acceptance criteria (AC-1 to AC-78).
+- [Spec](docs/spec.md): the model, the sync rules (1–14), and the acceptance criteria (AC-1 to AC-83).
 - [Verification](docs/verification.md): the gates, criterion-to-evidence tables, and the owner's live check.
 - [Plan](docs/plan.md): the slice queues (v0.1 to v0.5).
 - [Research](docs/research/): dated findings behind the plans.
-- [Decisions](docs/decisions/): architecture decision records ([0001](docs/decisions/0001-stack.md)–[0005](docs/decisions/0005-local-first-collection-tracker-plugins-and-kazumi-shell.md)).
+- [Decisions](docs/decisions/): architecture decision records ([0001](docs/decisions/0001-stack.md)–[0006](docs/decisions/0006-hardcover-oauth.md)).
 
 ## Project files
 

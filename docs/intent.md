@@ -119,6 +119,22 @@ Canonical user flows live in [user-stories.md](user-stories.md); the structural 
 - Streaming, airing schedules, community comments, or discovery feeds.
 - Widgets, quick-settings tiles, notifications, desktop or iOS targets.
 
+## v0.5 scope
+
+v0.5 makes hako sync quickly and politely, run as a real release build, and sign in to every tracker through the browser (owner decisions D1–D5 of 2026-12-23).
+
+- **Polite, collection-first pulls:** One collection snapshot per tracker per kind serves both the pull merge and Rule 14, with single-entry reads only to confirm rule 11's *missing* on a complete collection. The first HTTP 429 stops that tracker for the whole run and respects `Retry-After` from arrival while other trackers finish.
+- **Release build & platform baseline:** Android SDK 37.1 with current stable dependencies, R8-optimized signed release builds (`make release`), a day/night launch theme that follows the app's own theme mode with no light flash on dark cold starts, and Roborazzi screenshot verification over the main screens.
+- **Browser sign-in for every tracker:** Hardcover moves to OAuth 2.1 authorization code with PKCE (`hako://hardcover-auth`) and rotating refresh tokens ([ADR 0006](decisions/0006-hardcover-oauth.md)), with Auth Tab for all three sign-ins and personal-token paste kept only until the owner's live check.
+- **Everyday polish:** Search state survives Back, Home marks titles airing today from Explore's calendar cache, covers fly into the detail hero with shared-element transitions, and stock Material 3 components replace custom wrappers.
+
+## Not in v0.5
+
+- Home screen widgets, quick-settings tiles, or notifications (D4).
+- Syncing scores, notes, comments, start/finish dates, or rewatch counts (D5: scores wait for a dedicated spec after v0.5).
+- Franchise grouping (AC-33) or propagating deletions in either direction.
+- Desktop or iOS targets.
+
 ## Prior art
 
 - Mihon: local-first collection model and tracker UX patterns (sign-in, search, confirm).
