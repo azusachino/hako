@@ -12,16 +12,22 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,8 +54,6 @@ import coil3.request.crossfade
 import com.azusachino.hako.add.label
 import com.azusachino.hako.shell.StatsScreen
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
-import com.azusachino.hako.ui.components.ConnectedButtonGroup
-import com.azusachino.hako.ui.components.ConnectedOption
 import com.azusachino.hako.ui.components.TonalCard
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
@@ -163,16 +170,7 @@ private fun ActivityOverTime(state: StatsScreen.State) {
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
         )
-        ConnectedButtonGroup(
-          options =
-            listOf(
-              ConnectedOption(Chart.BARS, "14 days"),
-              ConnectedOption(Chart.HEATMAP, "12 weeks"),
-            ),
-          selected = chart,
-          onSelect = { chart = it },
-          modifier = Modifier.fillMaxWidth(),
-        )
+        ChartToggle(selected = chart, onSelect = { chart = it })
       }
       when (chart) {
         Chart.BARS -> Bars(state.days)
@@ -420,7 +418,53 @@ private fun timestamp(at: Instant): String =
     .format(at.atZone(ZoneOffset.UTC))
 
 /** The Activity-over-time card's two drawings. */
-private enum class Chart {
-  BARS,
-  HEATMAP,
+private enum class Chart(val label: String) {
+  BARS("14 days"),
+  HEATMAP("12 weeks"),
+}
+
+/**
+ * Material 3's connected `ButtonGroup` for switching between the 14-day bars and 12-week heatmap:
+ * single-choice radio semantics for TalkBack (`selectableGroup` + `Role.RadioButton`) and at least
+ * 48dp touch targets.
+ */
+@Composable
+private fun ChartToggle(selected: Chart, onSelect: (Chart) -> Unit) {
+  val charts = Chart.entries
+  ButtonGroup(
+    overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
+    modifier = Modifier.fillMaxWidth().selectableGroup().testTag("stats.chartToggle"),
+    expandedRatio = 0f,
+    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+  ) {
+    charts.forEachIndexed { index, option ->
+      customItem(
+        buttonGroupContent = {
+          ToggleButton(
+            checked = selected == option,
+            onCheckedChange = { onSelect(option) },
+            modifier =
+              Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
+            shapes =
+              when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                charts.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+              },
+          ) {
+            Text(option.label)
+          }
+        },
+        menuContent = { state ->
+          DropdownMenuItem(
+            text = { Text(option.label) },
+            onClick = {
+              onSelect(option)
+              state.dismiss()
+            },
+          )
+        },
+      )
+    }
+  }
 }

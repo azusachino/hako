@@ -780,15 +780,16 @@ spec text in the same commit per the project rule.
 4. **Explore: AniList trending.** AniList trending query operation, second
    section with source chips. Done when: both sections render and a tap
    routes to the right tracker flow.
-5. **Shared-element covers.** `SharedTransitionLayout` in the shell, cover
-   keys on Collection/Home/Search/Explore cards ↔ detail poster. Done when:
-   tapping any card flies its cover into the detail hero, both directions.
-6. **Pill `TabRow` + stock `ConnectedButtonGroup`.** Replace
-   `ui/components/TabBar.kt`'s drawing with a stock `TabRow` pill indicator
-   (bare unselected labels) and delete `ConnectedButtonGroup.kt` for the
-   stock expressive group; Collection, then Calendar adopt them. Done when:
-   the components' tests read the same state off stock components, and
-   Kazumi's bare-unselected look matches `collect_library_controls.dart:44-56`.
+5. **Shared-element covers.** *(Done — AC-86.)* `SharedTransitionLayout` in the
+   shell (`CompactShell` and `WideShell`), `LocalCoverTransition` and
+   `Modifier.sharedCover` over Collection/Home/Search/Explore cards ↔ detail
+   poster, one flight at a time keyed to the tapped card slot, Coil memory cache
+   continuity, and "Remove animations" respected.
+6. **Pill `TabRow` + stock `ConnectedButtonGroup`.** *(Done.)*
+   `ui/components/TabBar.kt` already draws the stock `PrimaryScrollableTabRow`
+   with bare unselected labels; `ConnectedButtonGroup.kt` is deleted and Stats
+   uses Material 3's stable `ButtonGroup` with connected `ToggleButton`s,
+   single-choice semantics, and 48dp touch targets.
 7. **Home desk cards to timeline-card geometry.** 28dp radius, 88/16dp cover,
    w700 title, 12px metadata line, 40dp pills. Done when: Home rows match
    `bangumi_timeline_card.dart`'s numbers and `HomeUiTest` still passes.
