@@ -23,13 +23,32 @@ plain Kotlin/JVM modules, so most of it builds and tests without a device.
 
 | Target | Runs | When |
 | --- | --- | --- |
-| `make check` | Markdown and Kotlin formatting check, `:core` and `:trackers` tests, `:app` unit tests | Every commit |
+| `make check` | Markdown and Kotlin formatting check, `:core` and `:trackers` tests, `:app` unit tests and screenshot verification | Every commit |
+| `make screenshots` | Record Roborazzi screenshot baselines under `app/src/test/screenshots/` | After an intentional UI change |
 | `make validate` | `check`, plus Android lint, debug APK, test APK, and release R8 assembly | Before a pull request |
 | `make release` | Signed, R8-optimized release APK plus `apksigner verify` | Building a release APK |
 | `make e2e` | The instrumented journey on a device named by `ANDROID_SERIAL` | When the journey changes |
 
 A failing or unexecutable gate is a blocker: say so rather than substituting an
 easier check.
+
+## Screenshot tests
+
+`make check` verifies the 14 Roborazzi baseline images in
+`app/src/test/screenshots/` (Home, Collection grid and list, Explore, Search,
+Detail and Stats, light and dark) and fails on any missing or changed image.
+Diff images (`*_compare.png` and `*_actual.png`) are written to
+`app/build/outputs/roborazzi/compare/`, never to a tracked directory.
+
+When you intentionally change a main screen's appearance, re-record the
+baselines and commit the updated PNGs in the same commit:
+
+```sh
+make screenshots
+```
+
+Baseline images are recorded and verified on macOS until another system is shown
+to match pixel-for-pixel.
 
 ## Release build
 

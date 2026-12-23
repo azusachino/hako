@@ -6,7 +6,8 @@ How each acceptance criterion in the [spec](spec.md) is proven, and what the gat
 
 | Target | Runs | When |
 | --- | --- | --- |
-| `make check` | Kotlin formatting check, `:core` and `:trackers` JVM tests, `:app` unit tests (Robolectric) | Every commit |
+| `make check` | Kotlin formatting check, `:core` and `:trackers` JVM tests, `:app` unit tests (Robolectric) and Roborazzi screenshot verification | Every commit |
+| `make screenshots` | Record Roborazzi screenshot baselines under `app/src/test/screenshots/` | After an intentional UI change |
 | `make validate` | `check`, Android lint, debug APK, test APK, and release R8 assembly | Before a PR; the acceptance gate |
 | `make release` | Signed, R8-optimized release APK plus `apksigner verify` | Building a release APK |
 | `make e2e` | The instrumented journey on an emulator with fake trackers | Before marking v0.1 done, and on any slice that touches the journey |
@@ -122,6 +123,7 @@ The gates stay `make check`, `make validate`, and `make e2e`. Each v0.4 slice is
 | AC-79 | `:core` `PullCollectionTest` (`nLinkedTitlesAllPresentCauseZeroReadsAndOneCollectionPerKind`, `oneAbsentLinkOnCompleteCollectionsCausesExactlyOneReadAndMarksMissing`, `aFailedCollectionMarksNothingMissingCausesNoFallbackReadsAndCostsOnlyItsLinks`, `aCollectionUnauthorizedMarksTrackerSignedOutAndStopsReadingIt`, `anAlreadyMissingLinkIsNotReadAgainUntilItReappearsInCollection`) and `:app` `PullCollectionTest` (`onePullReadsEachCollectionOncePerKindForBothMergeAndRule14`, `aPullPreservesDisplayDataWhenCollectionReadingOmitsCoverOrTitles`), plus `PullScaleTest` and `MidPullChangeTest` |
 | AC-80 | `:core` `RateLimitTest` (`a429InACollectionReadStopsThatTrackerMarksNothingMissingAndLetsOtherTrackersFinish`, `a429InASingleConfirmationReadStopsThatTrackerAndMarksNothingMissing`, `a429DuringDrainStopsThatTrackerKeepsUnattemptedAttemptsAndLetsOtherTrackerFinish`, `a429DuringDrainReadStopsThatTrackerAndKeepsUnattemptedAttempts`, `retryAfterCountsFromWhenThe429ArrivedAcrossCollectionAndDrain`) and `:app` `RateLimitTest` (`a429OnTheFirstTrackerStopsItForTheWholePullWhileTheSecondFinishes`, `aLaterPullOrDrainInsideRetryAfterSendsNothingAndOneAfterItResumes`, `a429DuringDrainBlocksLaterPullUntilRetryAfterAndReschedulesUnattemptedWrites`, `a429ReceivedThreeMinutesIntoAPullCountsRetryAfterFromArrival`, `a429ReceivedThreeMinutesIntoADrainCountsRetryAfterAndDueAtFromArrival`, `aTrackerStoppedBy429StaysStoppedForTheWholePullEvenIfAnotherTrackerOutlastsRetryAfter`) |
 | AC-81 | `:app` `LaunchThemeTest` (`themeModeMapsToThePlatformNightMode`, `appNightModeAppliesAtStartAndOnChangeAndSkipsWhenEqual`, `coldStartAppliesTheStoredThemeMode`, `launchBackgroundColorsMatchTheDefaultPresetInLightAndDark`, `manifestUsesTheHakoLaunchThemeAndHandlesUiModeConfigChanges`) |
+| AC-82 | `:app` `ScreenScreenshotsTest` (14 light/dark baselines in `app/src/test/screenshots/`, verified by `make check` via `:app:verifyRoborazziDebug` and recorded by `make screenshots` via `:app:recordRoborazziDebug`) |
 
 ### Release build measurement (2026-12-23)
 

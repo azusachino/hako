@@ -30,6 +30,12 @@ androidx-test-core = "1.7.0"
 # stable: https://github.com/robolectric/robolectric/issues/11344 and
 # https://github.com/android/android-test/issues/2507.
 espresso = "3.7.0"
+# Roborazzi 1.82.0 (2026-12-13), latest stable on Maven Central:
+# https://github.com/takahirom/roborazzi/releases/tag/1.82.0
+# Compatibility: AGP 9.x (1.56.0+, PR #782) and Gradle 9 (1.62.0/1.64.0/1.65.0),
+# Kotlin 2.5 (published POM pins kotlin-stdlib to 2.0.21 minimum so consumer Kotlin wins),
+# Compose 1.11+ v2 test rules (1.68.0+), and Robolectric 4.18.1 (1.82.0, PR #1001).
+roborazzi = "1.82.0"
 ktfmt-gradle = "0.29.0"
 room = "3.0.3"
 sqlite-framework = "2.7.1"
@@ -69,6 +75,9 @@ androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "andro
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "androidx-test-core" }
 espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso" }
+roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
+roborazzi-junit-rule = { module = "io.github.takahirom.roborazzi:roborazzi-junit-rule", version.ref = "roborazzi" }
 room-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room" }
 room-testing = { module = "androidx.room3:room3-testing", version.ref = "room" }
@@ -84,4 +93,5 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 metro = { id = "dev.zacsweers.metro", version.ref = "metro" }
+roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
 ktfmt = { id = "com.ncorti.ktfmt.gradle", version.ref = "ktfmt-gradle" }
