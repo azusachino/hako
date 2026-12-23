@@ -43,6 +43,14 @@ class AniListAuthTest {
     assertNull(AniListAuth.parseRedirect("access_token=").accessTokenOrNull())
   }
 
+  @Test
+  fun malformedPercentEncodingReturnsMissing() {
+    assertEquals(
+      AniListAuth.Redirect.Missing,
+      AniListAuth.parseRedirect("access_token=%zz&token_type=Bearer"),
+    )
+  }
+
   private fun AniListAuth.Redirect.accessTokenOrNull(): String? =
     (this as? AniListAuth.Redirect.Token)?.accessToken
 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * AC-83: Hardcover's OAuth 2.1 public client session, serialized rotating refresh, and best-effort
@@ -50,6 +51,15 @@ class HardcoverSession(
 
   private val refreshGate: Mutex = Mutex()
 
+  /**
+   * Short-lived lock around Hardcover's files in [TokenStore], never held across network I/O.
+   * [generation] increments on every sign-in or sign-out so an in-flight refresh that finishes
+   * afterwards drops its stale answer instead of restoring a signed-out or replaced account.
+   */
+  private val storeLock = Any()
+
+  private var generation: Long = 0L
+
   fun authorizeUrl(state: String, codeChallenge: String): String? =
     if (configured) {
       auth.authorizeUrl(
@@ -69,20 +79,42 @@ class HardcoverSession(
       auth.exchange(clientId, code, codeVerifier, HardcoverRedirect.REDIRECT_URI)
     }
 
-  /** Stores the refresh token and expiry once `viewer` has accepted the access token. */
-  fun remember(tokens: HardcoverTokens) {
-    if (tokens.refreshToken.isBlank()) return
-    store.saveGrant(TrackerId.HARDCOVER, grant(tokens, previous = null))
+  /**
+   * Atomically replaces Hardcover's stored access token and grant (or clears any older grant when
+   * [tokens] is `null`, as for a pasted personal access token) and invalidates any refresh already
+   * in flight.
+   */
+  fun replace(accessToken: String, tokens: HardcoverTokens? = null) {
+    synchronized(storeLock) {
+      generation += 1
+      if (tokens != null && tokens.refreshToken.isNotBlank()) {
+        store.saveGrant(TrackerId.HARDCOVER, grant(tokens, previous = null))
+      } else {
+        store.deleteGrant(TrackerId.HARDCOVER)
+      }
+      store.save(TrackerId.HARDCOVER, accessToken)
+    }
   }
 
   /**
-   * Best-effort RFC 7009 revocation on sign-out. Ignores failures so local sign-out always succeeds
-   * even when offline. Does nothing for a pasted personal access token that has no OAuth grant.
+   * Atomically deletes Hardcover's local access token and grant, invalidating any refresh already
+   * in flight, and returns the deleted grant's refresh token (if any) for best-effort revocation.
    */
-  suspend fun revoke() {
-    if (!configured) return
-    val grant = store.grant(TrackerId.HARDCOVER) ?: return
-    auth.revoke(clientId, grant.refreshToken)
+  fun clearLocal(): String? =
+    synchronized(storeLock) {
+      generation += 1
+      val refreshToken = store.grant(TrackerId.HARDCOVER)?.refreshToken
+      store.delete(TrackerId.HARDCOVER)
+      refreshToken
+    }
+
+  /**
+   * Best-effort RFC 7009 revocation with a bounded timeout so a slow or offline endpoint never
+   * holds the UI up indefinitely.
+   */
+  suspend fun revokeToken(refreshToken: String?) {
+    if (!configured || refreshToken.isNullOrBlank()) return
+    withTimeoutOrNull(REVOKE_TIMEOUT_MS) { auth.revoke(clientId, refreshToken) }
   }
 
   suspend fun <T> withToken(
@@ -145,22 +177,47 @@ class HardcoverSession(
 
   private suspend fun refresh(grant: TokenGrant): TrackerResult<String> {
     if (!configured) return TrackerResult.Failed(TrackerFailure.Transient)
+    val startedGeneration =
+      synchronized(storeLock) {
+        if (store.grant(TrackerId.HARDCOVER) != grant) {
+          return TrackerResult.Failed(TrackerFailure.Unauthorized)
+        }
+        generation
+      }
     // NonCancellable: once a rotating refresh request is sent, receiving the answer and persisting
-    // the new refresh token must finish even if the caller (e.g. a WorkManager worker) cancels.
+    // the new refresh token (or revoking it if sign-out / a newer sign-in won the race) must finish
+    // even if the caller (e.g. a WorkManager worker) cancels.
     return withContext(NonCancellable) {
       when (val answer = auth.refresh(clientId, grant.refreshToken)) {
         is TrackerResult.Ok -> {
-          // Persist the rotated refresh token BEFORE saving/using the new access token.
-          store.saveGrant(TrackerId.HARDCOVER, grant(answer.value, previous = grant))
-          store.save(TrackerId.HARDCOVER, answer.value.accessToken)
-          TrackerResult.Ok(answer.value.accessToken)
+          val committed =
+            synchronized(storeLock) {
+              if (generation != startedGeneration || store.grant(TrackerId.HARDCOVER) != grant) {
+                false
+              } else {
+                // Persist the rotated refresh token BEFORE saving/using the new access token.
+                store.saveGrant(TrackerId.HARDCOVER, grant(answer.value, previous = grant))
+                store.save(TrackerId.HARDCOVER, answer.value.accessToken)
+                true
+              }
+            }
+          if (!committed) {
+            revokeToken(answer.value.refreshToken)
+            TrackerResult.Failed(TrackerFailure.Unauthorized)
+          } else {
+            TrackerResult.Ok(answer.value.accessToken)
+          }
         }
         is TrackerResult.Failed -> {
           if (
             answer.failure == TrackerFailure.Unauthorized ||
               answer.failure is TrackerFailure.Rejected
           ) {
-            store.deleteGrant(TrackerId.HARDCOVER)
+            synchronized(storeLock) {
+              if (generation == startedGeneration && store.grant(TrackerId.HARDCOVER) == grant) {
+                store.deleteGrant(TrackerId.HARDCOVER)
+              }
+            }
           }
           answer
         }
@@ -187,6 +244,9 @@ class HardcoverSession(
   companion object {
     /** AC-83: renew when within a day of the access token's 1-week expiry. */
     val REFRESH_MARGIN: Duration = Duration.ofDays(1)
+
+    /** Upper bound on best-effort sign-out revocation so a slow endpoint cannot stall the UI. */
+    const val REVOKE_TIMEOUT_MS: Long = 5_000L
   }
 }
 
@@ -197,6 +257,12 @@ class RefreshingHardcover(
 ) : Tracker {
   override val id: TrackerId
     get() = client.id
+
+  /**
+   * AC-83: validates a candidate token during sign-in directly against [client], without refreshing
+   * or substituting an already stored token.
+   */
+  suspend fun validateViewer(token: String): TrackerResult<Viewer> = client.viewer(token)
 
   override suspend fun viewer(token: String): TrackerResult<Viewer> =
     session.withToken(token, client::viewer)

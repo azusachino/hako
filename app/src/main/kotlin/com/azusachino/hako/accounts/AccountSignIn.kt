@@ -7,11 +7,14 @@ import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.trackers.HardcoverAuth
+import com.azusachino.hako.trackers.HardcoverTokens
 import java.security.SecureRandom
 import java.util.Base64
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Signing in and out of the three trackers, with the order AC-1 to AC-4 require: the tracker's
@@ -90,11 +93,20 @@ class AccountSignIn(
    * leaves [TokenStore] untouched and reports rejection; a transient failure leaves it untouched
    * too, because the app could not check the token rather than knowing it is bad.
    */
-  suspend fun signIn(tracker: TrackerId, token: String): SignInResult {
+  suspend fun signIn(tracker: TrackerId, token: String): SignInResult =
+    signIn(tracker, token, hardcoverTokens = null)
+
+  private suspend fun signIn(
+    tracker: TrackerId,
+    token: String,
+    hardcoverTokens: HardcoverTokens?,
+  ): SignInResult {
     val pasted = token.trim()
     if (pasted.isEmpty()) return SignInResult.Rejected
     val client = trackers[tracker] ?: return SignInResult.Unchecked
-    return when (val viewer = client.viewer(pasted)) {
+    val viewer =
+      if (client is RefreshingHardcover) client.validateViewer(pasted) else client.viewer(pasted)
+    return when (viewer) {
       is TrackerResult.Failed ->
         when (viewer.failure) {
           TrackerFailure.Unauthorized,
@@ -103,7 +115,16 @@ class AccountSignIn(
           is TrackerFailure.RateLimited -> SignInResult.Unchecked
         }
       is TrackerResult.Ok -> {
-        tokenStore.save(tracker, pasted)
+        if (tracker == TrackerId.HARDCOVER) {
+          if (hardcover != null) {
+            hardcover.replace(pasted, hardcoverTokens)
+          } else {
+            tokenStore.deleteGrant(TrackerId.HARDCOVER)
+            tokenStore.save(TrackerId.HARDCOVER, pasted)
+          }
+        } else {
+          tokenStore.save(tracker, pasted)
+        }
         // AC-4: a tracker a 401 marked signed out now gets its owed writes retried.
         repository.signIn(tracker)
         _changes.value += 1
@@ -230,21 +251,33 @@ class AccountSignIn(
           TrackerFailure.Transient,
           is TrackerFailure.RateLimited -> SignInResult.Unchecked
         }
-      is TrackerResult.Ok -> {
-        val signedIn = signIn(TrackerId.HARDCOVER, exchange.value.accessToken)
-        if (signedIn is SignInResult.SignedIn) session.remember(exchange.value)
-        signedIn
-      }
+      is TrackerResult.Ok ->
+        signIn(
+          tracker = TrackerId.HARDCOVER,
+          token = exchange.value.accessToken,
+          hardcoverTokens = exchange.value,
+        )
     }
 
   /**
-   * AC-4 and AC-83: signing out revokes Hardcover's OAuth grant best-effort, then always deletes
-   * the local token/grant and clears the signed-out flag rule 10 set.
+   * AC-4 and AC-83: signing out deletes local tokens and clears the signed-out flag first under
+   * [NonCancellable] (so leaving the screen cannot abort local cleanup), then revokes Hardcover's
+   * OAuth grant best-effort with a bounded timeout.
    */
   suspend fun signOut(tracker: TrackerId) {
-    if (tracker == TrackerId.HARDCOVER) hardcover?.revoke()
-    repository.signOut(tracker)
-    _changes.value += 1
+    if (tracker == TrackerId.HARDCOVER) {
+      val refreshToken =
+        withContext(NonCancellable) {
+          val token = hardcover?.clearLocal()
+          repository.signOut(tracker)
+          _changes.value += 1
+          token
+        }
+      hardcover?.revokeToken(refreshToken)
+    } else {
+      repository.signOut(tracker)
+      _changes.value += 1
+    }
   }
 
   private suspend fun name(tracker: TrackerId): String? {

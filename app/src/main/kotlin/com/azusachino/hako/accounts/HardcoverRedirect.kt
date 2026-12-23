@@ -23,7 +23,7 @@ object HardcoverRedirect {
   }
 
   fun parseRedirect(query: String?): Redirect {
-    val parameters = parameters(query)
+    val parameters = parameters(query) ?: return Redirect.Missing
     val error = parameters["error"]?.takeIf { it.isNotBlank() }
     if (error != null) {
       return Redirect.Denied(parameters["error_description"]?.takeIf { it.isNotBlank() } ?: error)
@@ -36,16 +36,20 @@ object HardcoverRedirect {
     )
   }
 
-  private fun parameters(query: String?): Map<String, String> =
-    query
-      .orEmpty()
-      .split('&')
-      .mapNotNull { part ->
-        val separator = part.indexOf('=')
-        if (separator <= 0) null
-        else decode(part.substring(0, separator)) to decode(part.substring(separator + 1))
-      }
-      .toMap()
+  private fun parameters(query: String?): Map<String, String>? =
+    try {
+      query
+        .orEmpty()
+        .split('&')
+        .mapNotNull { part ->
+          val separator = part.indexOf('=')
+          if (separator <= 0) null
+          else decode(part.substring(0, separator)) to decode(part.substring(separator + 1))
+        }
+        .toMap()
+    } catch (_: IllegalArgumentException) {
+      null
+    }
 
   private fun decode(value: String): String = URLDecoder.decode(value, "UTF-8")
 }

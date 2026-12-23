@@ -35,4 +35,12 @@ class HardcoverRedirectTest {
     )
     assertEquals(HardcoverRedirect.Redirect.Missing, HardcoverRedirect.parseRedirect(null))
   }
+
+  @Test
+  fun malformedPercentEncodingReturnsMissing() {
+    assertEquals(
+      HardcoverRedirect.Redirect.Missing,
+      HardcoverRedirect.parseRedirect("code=%zz&state=test-state"),
+    )
+  }
 }

@@ -23,15 +23,16 @@ The owner registered hako as a public native Hardcover OAuth app (*Mobile, deskt
 hako reads the public `client_id` from gitignored `local.properties` as `hako.hardcover.clientId` via `BuildConfig`, the same way AniList's client id is wired.
 No client secret exists or is sent.
 Each sign-in attempt generates a fresh `SecureRandom` PKCE `code_verifier` (43–128 characters, S256-hashed to `code_challenge`) and `state`, both scoped to that single attempt and dropped as soon as a redirect is read.
-On redirect to `hako://hardcover-auth`, hako requires a pending attempt, an exact `state` match, `iss == "https://api.hardcover.app"`, and a non-blank `code` before calling the token endpoint.
-As for Bangumi (AC-39), `viewer` must accept the returned access token before anything is written to `TokenStore`.
+On redirect to `hako://hardcover-auth`, hako requires a pending attempt, an exact `state` match, `iss == "https://api.hardcover.app"`, and a non-blank `code` before calling the token endpoint; malformed percent-encoding in any redirect query or fragment reads as `Missing` rather than throwing.
+As for Bangumi (AC-39), `viewer` must accept the returned access token before anything is written to `TokenStore`, and sign-in validation asks Hardcover's `viewer` directly with that exact candidate token once (never refreshing or substituting an already stored token).
+Saving a new Hardcover sign-in replaces the stored access token and grant (or deletes any older grant for a pasted token) atomically under a short-lived store lock before `repository.signIn` enqueues any drain.
 
 ### Serialized refresh, durable write order, and non-cancellable completion
 
 Because Hardcover revokes the whole token chain on refresh-token reuse, refresh in `HardcoverSession` enforces three invariants:
 
 1. **Single-flight serialization:** one refresh at a time across every caller (UI reads, background pull, outbox drain) behind a `Mutex`. A caller that waited re-reads the store and uses the pair the first caller saved.
-2. **Store before use:** the rotated refresh token and expiry reach disk (`TokenStore.saveGrant`) **before** the new access token is written and used for any API request.
+2. **Store before use & stale-refresh drop:** the rotated refresh token and expiry reach disk (`TokenStore.saveGrant`) **before** the new access token is written and used for any API request. A short-lived store lock (never held across network I/O) tracks a generation counter bumped on every sign-in and sign-out: if sign-out or a newer sign-in occurred while a refresh was in flight, the refresh drops its stale answer without writing to disk and revokes the newly rotated refresh token best-effort.
 3. **Non-cancellable receive and store:** receiving the token endpoint's response and writing the rotated pair to disk run under `NonCancellable`, so a WorkManager worker stopped mid-refresh never drops a rotated token that Hardcover already issued.
 
 ### Transient refresh failures retry later instead of signing out immediately
@@ -47,7 +48,7 @@ The reasoning is symmetric:
 ### Rejected refresh, sign-out revocation, and pasted-token transition
 
 - A refresh rejected by Hardcover (401 or 4xx) deletes the stored grant and surfaces `Unauthorized`, so rule 10 marks Hardcover signed out while keeping its owed writes.
-- Signing out calls `POST https://api.hardcover.app/oauth2/revoke` best-effort so the session leaves Hardcover's Authorized Apps list, and always deletes the local access token and grant even when offline.
+- Signing out deletes the local access token and grant first under `NonCancellable` (without waiting on any in-flight refresh), then calls `POST https://api.hardcover.app/oauth2/revoke` best-effort with a bounded timeout so the session leaves Hardcover's Authorized Apps list without stalling or blocking local sign-out when offline or when the user leaves the screen.
 - An already pasted personal access token has no stored grant, so nothing tries to refresh it and it keeps working until it expires. Browser sign-in is the primary action; pasting stays as a secondary action until the owner's live check confirms OAuth against the live service, after which AC-40's paste fallback is removed.
 
 ## Why

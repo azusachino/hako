@@ -24,6 +24,7 @@ import com.azusachino.hako.data.TokenGrant
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.trackers.HardcoverAuth
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -455,6 +456,182 @@ class HardcoverSignInTest {
     assertNull(tokens.grant(TrackerId.HARDCOVER))
   }
 
+  @Test
+  fun signOutDuringInFlightRefreshLeavesNothingStoredAndRevokesRotatedToken() = runBlocking {
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.enqueue(
+      HardcoverReply.Http(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN)),
+      HardcoverReply.Http("", HttpStatusCode.OK),
+      HardcoverReply.Http("", HttpStatusCode.OK),
+    )
+    val session = session()
+    val viewer = RecordingHardcover(TrackerResult.Ok(Viewer("test-reader")))
+    val signIn = accountSignIn(RefreshingHardcover(viewer, session), session = session)
+
+    endpoint.hold(HardcoverAuth.TOKEN_URL)
+    val refreshCall =
+      async(start = CoroutineStart.UNDISPATCHED) {
+        RefreshingHardcover(viewer, session).viewer(ACCESS_TOKEN)
+      }
+    endpoint.awaitFirstRequest()
+
+    // Sign-out completes immediately without waiting for the held refresh endpoint.
+    signIn.signOut(TrackerId.HARDCOVER)
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+    assertNull(tokens.grant(TrackerId.HARDCOVER))
+
+    // Releasing the in-flight refresh must NOT restore the account and must revoke the rotated
+    // token.
+    endpoint.release()
+    refreshCall.await()
+
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+    assertNull(tokens.grant(TrackerId.HARDCOVER))
+    assertTrue(
+      "expected rotated refresh token to be revoked",
+      endpoint.requests.any {
+        it.url == HardcoverAuth.REVOKE_URL && it.body.contains("token=$NEW_REFRESH_TOKEN")
+      },
+    )
+  }
+
+  @Test
+  fun cancellingSignOutWhileRevokeIsHeldStillDeletesLocalFiles() = runBlocking {
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofDays(3))))
+    endpoint.enqueue(HardcoverReply.Http("", HttpStatusCode.OK))
+    val session = session()
+    val signIn = accountSignIn(RecordingHardcover(), session = session)
+
+    endpoint.hold(HardcoverAuth.REVOKE_URL)
+    val signOutJob =
+      launch(start = CoroutineStart.UNDISPATCHED) { signIn.signOut(TrackerId.HARDCOVER) }
+    endpoint.awaitFirstRequest()
+
+    signOutJob.cancel()
+    endpoint.release()
+    signOutJob.join()
+
+    assertNull(tokens.token(TrackerId.HARDCOVER))
+    assertNull(tokens.grant(TrackerId.HARDCOVER))
+  }
+
+  @Test
+  fun pastingOverAnExpiringGrantDeletesTheGrantAndNeverRefreshes() = runTest {
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    val session = session()
+    val viewer =
+      RecordingHardcover(
+        TrackerResult.Ok(Viewer("pasted-reader")),
+        TrackerResult.Ok(Viewer("pasted-reader")),
+      )
+    val wrapped = RefreshingHardcover(viewer, session)
+    val signIn = accountSignIn(wrapped, session = session)
+
+    assertEquals(
+      SignInResult.SignedIn("pasted-reader"),
+      signIn.signIn(TrackerId.HARDCOVER, "pasted-new-token"),
+    )
+    assertEquals("pasted-new-token", tokens.token(TrackerId.HARDCOVER))
+    assertNull(tokens.grant(TrackerId.HARDCOVER))
+
+    assertEquals(TrackerResult.Ok(Viewer("pasted-reader")), wrapped.viewer("pasted-new-token"))
+    assertTrue(endpoint.requests.isEmpty())
+    assertEquals("pasted-new-token", tokens.token(TrackerId.HARDCOVER))
+  }
+
+  @Test
+  fun browserSignInOverAnOldGrantReplacesThePairBeforeDrainStarts() = runTest {
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.enqueue(HardcoverReply.Http(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN)))
+
+    var tokenAtDrain: String? = null
+    var grantAtDrain: TokenGrant? = null
+    val observingScheduler =
+      object : SyncScheduler {
+        override fun enqueueDrain() {
+          tokenAtDrain = tokens.token(TrackerId.HARDCOVER)
+          grantAtDrain = tokens.grant(TrackerId.HARDCOVER)
+        }
+
+        override fun enqueueDrain(delay: kotlin.time.Duration) = Unit
+
+        override fun enqueuePullNow() = Unit
+
+        override fun ensurePeriodicPull() = Unit
+      }
+    val session = session()
+    val viewer = RecordingHardcover(TrackerResult.Ok(Viewer("new-reader")))
+    val wrapped = RefreshingHardcover(viewer, session)
+    val repo =
+      newRepository(
+        database = database,
+        scheduler = observingScheduler,
+        trackers = mapOf(TrackerId.HARDCOVER to wrapped),
+        tokens = tokens,
+      )
+    repo.save(SyncState(signedOut = setOf(TrackerId.HARDCOVER)))
+    val signIn = accountSignIn(wrapped, session = session, repo = repo)
+
+    val authorizeUrl = checkNotNull(signIn.beginHardcoverSignIn())
+    val result =
+      signIn.signInWithHardcoverRedirect(
+        "code=$CODE&state=${queryParam(authorizeUrl, "state")}&iss=${urlEncode(HardcoverAuth.ISSUER)}",
+      )
+
+    assertEquals(SignInResult.SignedIn("new-reader"), result)
+    assertEquals(NEW_ACCESS_TOKEN, tokenAtDrain)
+    assertEquals(NEW_REFRESH_TOKEN, grantAtDrain?.refreshToken)
+  }
+
+  @Test
+  fun refusedNewTokenIsRejectedEvenWhenAValidTokenIsStored() = runTest {
+    val originalGrant = TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofDays(3)))
+    tokens.save(TrackerId.HARDCOVER, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.HARDCOVER, originalGrant)
+    val session = session()
+    val seenTokens = mutableListOf<String>()
+    val viewer =
+      object : Tracker {
+        override val id: TrackerId = TrackerId.HARDCOVER
+
+        override suspend fun viewer(token: String): TrackerResult<Viewer> {
+          seenTokens += token
+          return if (token == ACCESS_TOKEN) TrackerResult.Ok(Viewer("valid-reader"))
+          else TrackerResult.Failed(TrackerFailure.Unauthorized)
+        }
+
+        override suspend fun search(token: String, kind: Kind, query: String) = error("not used")
+
+        override suspend fun facts(token: String, remoteId: String) = error("not used")
+
+        override suspend fun related(token: String, remoteId: String) = error("not used")
+
+        override suspend fun read(token: String, remoteId: String) = error("not used")
+
+        override suspend fun write(
+          token: String,
+          remoteId: String,
+          kind: Kind,
+          status: Status?,
+          progress: Int?,
+        ) = error("not used")
+
+        override suspend fun collection(token: String, kind: Kind) = error("not used")
+      }
+    val signIn = accountSignIn(RefreshingHardcover(viewer, session), session = session)
+
+    val result = signIn.signIn(TrackerId.HARDCOVER, "bad-new-token")
+
+    assertEquals(SignInResult.Rejected, result)
+    assertEquals(listOf("bad-new-token"), seenTokens)
+    assertEquals(ACCESS_TOKEN, tokens.token(TrackerId.HARDCOVER))
+    assertEquals(originalGrant, tokens.grant(TrackerId.HARDCOVER))
+  }
+
   private fun queryParam(url: String, name: String): String =
     checkNotNull(Uri.parse(url).getQueryParameter(name)) { "missing query param $name in $url" }
 
@@ -494,12 +671,14 @@ private class FakeHardcoverEndpoint {
 
   private var gate: CompletableDeferred<Unit>? = null
   private var firstRequestArrived: CompletableDeferred<Unit>? = null
+  private var heldUrl: String? = null
 
   fun enqueue(vararg replies: HardcoverReply) {
     queue.addAll(replies)
   }
 
-  fun hold() {
+  fun hold(url: String? = null) {
+    heldUrl = url
     gate = CompletableDeferred()
     firstRequestArrived = CompletableDeferred()
   }
@@ -520,13 +699,17 @@ private class FakeHardcoverEndpoint {
     }
 
   val engine = MockEngine { request ->
-    requests += RecordedEndpointRequest(request.url.toString(), text(request.body))
-    firstRequestArrived?.complete(Unit)
-    gate?.await()
-    when (val reply = queue.removeFirstOrNull()) {
+    val url = request.url.toString()
+    requests += RecordedEndpointRequest(url, text(request.body))
+    val reply = queue.removeFirstOrNull()
+    if (heldUrl == null || heldUrl == url) {
+      firstRequestArrived?.complete(Unit)
+      gate?.await()
+    }
+    when (reply) {
       is HardcoverReply.Http -> respond(reply.body, reply.status, reply.headers)
       is HardcoverReply.NetworkDown -> throw reply.error
-      null -> error("unexpected request to ${request.url}")
+      null -> error("unexpected request to $url")
     }
   }
 }

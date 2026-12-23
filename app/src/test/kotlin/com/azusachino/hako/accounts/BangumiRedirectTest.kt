@@ -52,4 +52,12 @@ class BangumiRedirectTest {
     )
     assertEquals(BangumiRedirect.Redirect.Missing, BangumiRedirect.parseRedirect("code="))
   }
+
+  @Test
+  fun malformedPercentEncodingReturnsMissing() {
+    assertEquals(
+      BangumiRedirect.Redirect.Missing,
+      BangumiRedirect.parseRedirect("code=%zz&state=test-state"),
+    )
+  }
 }
