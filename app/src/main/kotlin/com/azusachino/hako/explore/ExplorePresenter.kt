@@ -96,8 +96,7 @@ class ExplorePresenter(
     // so), and the one retained read — a new page, a retry, a tag or source swap cancels the
     // still-outstanding one, so an old answer can never write into the new page list.
     // The owner's choices — source, tag and day — outlive a page pushed above the tab, so Back
-    // returns
-    // to the grid they left; the session cache answers its pages.
+    // returns to the grid they left; the session cache answers its pages.
     var selectedSource by rememberRetained { mutableStateOf(ExploreScreen.Source.BANGUMI) }
     var selectedTag by rememberRetained { mutableStateOf<String?>(null) }
     var offset by remember { mutableStateOf(0) }

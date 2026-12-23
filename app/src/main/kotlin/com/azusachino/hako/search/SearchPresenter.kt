@@ -66,9 +66,8 @@ class SearchPresenter(
   @Composable
   override fun present(): SearchScreen.State {
     // What the owner typed and what the trackers answered outlive a page pushed above this screen,
-    // so
-    // Back returns to the same search and asks nothing again. The running job does not: its scope
-    // ends with the composition, so a search left unanswered is asked again on return.
+    // so Back returns to the same search and asks nothing again. The running job does not: its
+    // scope ends with the composition, so a search left unanswered is asked again on return.
     var kind by rememberRetained { mutableStateOf(Kind.ANIME) }
     var query by rememberRetained { mutableStateOf("") }
     var recents by rememberRetained { mutableStateOf(emptyList<String>()) }
