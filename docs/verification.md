@@ -138,16 +138,26 @@ Measured on an API 35 emulator (not a physical phone) on 2026-12-23, comparing t
 
 ## Owner live check
 
-Run by the owner on a real device with real accounts, after `make validate` and `make e2e` pass; agents cannot do this because it needs the owner's tokens.
+Run by the owner on a real device with real accounts, after `make validate` and `make e2e` pass; agents cannot do this because it needs the owner's accounts.
 
 1. Sign in to all three trackers; each shows the right account name.
 2. Add one anime linked to Bangumi and AniList, +1 it, and see both websites show the new episode count.
 3. Add one book linked to Bangumi and Hardcover, set pages and status, and see Hardcover's pages and Bangumi's status.
 4. Change the anime's progress on Bangumi's website, pull in the app, and see AniList follow.
 5. Turn on airplane mode, +1, turn it off, and see the owed writes drain.
-6. For v0.2 (AC-43): walk the four tabs, open a detail page, and check that covers, per-tracker titles, the sync state and the retry look right on the phone, in both themes.
+6. For v0.2 (AC-43): walk the five tabs (`Home`, `Collection`, `Explore`, `Stats`, `Settings`), open a detail page, and check that covers, per-tracker titles, the sync state and the retry look right on the phone, in both themes.
 7. For the settings slices (AC-44 to AC-56): pick another preset and turn on Pure black, see the app change without a restart, restart it and see them kept; create a backup file, restore it, and check with a text editor that it holds no token, secret or account name; set a daily auto backup into a folder and see the files appear and the old ones drop off.
-8. For v0.3 (AC-78): walk `Home`, `Collection` (Grid and List, inline search), and `Stats` on a physical phone in light, dark, and Pure Black themes (confirming tonal cards stay visibly raised on OLED); search unsigned-in and add a 0-tracker item; sign in, use Global Search `Mark Finished` and `Add to Collection`, open `TrackingSheet` to bind/retry/set offset, verify a pulled unmatched entry triggers the Home triage banner -> `TriageSheet`, and round-trip a Backup v3 file.
+8. For v0.3 (AC-78): walk `Home`, `Collection` (Grid and List, inline search), and `Stats` on a physical phone in light, dark, and Pure Black themes (confirming tonal cards stay visibly raised on OLED); search unsigned-in and add a 0-tracker item; sign in, use Global Search `Mark Finished` and `Add to Collection`, open `TrackingSheet` to bind/retry/set offset, verify a pulled ambiguous entry triggers the Home triage banner -> `TriageSheet`, and round-trip a Backup v3 file.
+
+### v0.5
+
+1. **Move to the release build (D1):** in the debug build, open Settings → Backup → *Create backup* (`hako-backup` v3) and save the file outside the app; uninstall the debug build (the debug and release builds are signed with different keys, so Android will not update one with the other, and uninstalling deletes hako's local data); install the signed release APK and open Settings → Backup → *Restore*. Confirm the item count — your collection, links, and settings should return intact, with all trackers signed out (backups carry no tokens, secrets, or account names).
+2. **Browser sign-in and Hardcover renewal (AC-3, AC-83, AC-84):** open Settings → Trackers and sign in to Bangumi, AniList, and Hardcover in the Auth Tab that opens over hako (falling back to Custom Tabs if the browser does not support Auth Tab). Cancel one sign-in once before authorizing — you should return to hako with no error — then finish all three and see each account name and green check. Keep Hardcover signed in for more than one week (its access token life; refresh tokens last six months and rotate on every use) and sync again — Hardcover should renew silently without asking you to sign in again.
+3. **Log and pull round-trip:** log one unit (`+1`) on Home and see the updated progress on each linked tracker's website; then change an item's progress on a tracker's website, pull-to-refresh in hako, and see hako adopt it and fan it out to the other linked tracker.
+4. **Pull speed (AC-79):** pull-to-refresh twice and note how long the second pull takes. Because a pull reads each enabled, signed-in tracker's collection at most once per kind and rewrites nothing when nothing changed, the second pull should finish quickly with no UI stall.
+5. **"Airs today" on Home (AC-85):** check today's list in Explore's weekly calendar, then open Home. Any `CURRENT` anime card on Home whose Bangumi link is in today's calendar should show `Airs today` in its unit line (`Episode · Airs today`) without changing card order; other cards should show no mark.
+6. **Shared-element cover flight (AC-86):** tap a card on Home, Collection (grid or list), Explore (calendar or trending), or Search — its cover should fly into the detail hero poster and fly back on Back. Start a system back gesture and hold it — the previous screen should appear at its old scroll position with the cover tracking under your finger; releasing completes the flight home, and cancelling the gesture leaves the detail page whole. Turn on Android's *Remove animations* setting and repeat — nothing should fly.
+7. **Back from a search result:** run a search in Global Search with a kind chip selected, open a result, and press Back (both the top-bar arrow and system Back). The query, selected kind chip, and results should still be there with no new search running, and a saved result should carry *In Collection*.
 
 ## Not covered by the gates
 
@@ -155,3 +165,5 @@ Run by the owner on a real device with real accounts, after `make validate` and 
 - Rate limits under real load.
 - OEM background-work restrictions on the owner's devices.
 - What each document provider does with a Storage Access Framework request (Google Drive, a USB stick, a download folder), and restoring a backup onto a second device; the live check covers the owner's usual provider only.
+- Real browser rendering of Auth Tab and fallback to Custom Tabs on a physical device (the live check covers it; AC-84).
+- Shared-element cover flight in motion on a physical device — corner morphing, crop continuity, and overlay clipping against the bars (AC-86).
