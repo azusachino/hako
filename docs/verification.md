@@ -7,7 +7,8 @@ How each acceptance criterion in the [spec](spec.md) is proven, and what the gat
 | Target | Runs | When |
 | --- | --- | --- |
 | `make check` | Kotlin formatting check, `:core` and `:trackers` JVM tests, `:app` unit tests (Robolectric) | Every commit |
-| `make validate` | `check`, Android lint, debug APK and test APK assembly | Before a PR; the acceptance gate |
+| `make validate` | `check`, Android lint, debug APK, test APK, and release R8 assembly | Before a PR; the acceptance gate |
+| `make release` | Signed, R8-optimized release APK plus `apksigner verify` | Building a release APK |
 | `make e2e` | The instrumented journey on an emulator with fake trackers | Before marking v0.1 done, and on any slice that touches the journey |
 
 The local gate is the acceptance; hako has no CI in v0.1.

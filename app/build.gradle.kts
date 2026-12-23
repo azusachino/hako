@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -13,16 +14,43 @@ plugins {
  * Machine-specific build properties from gitignored `local.properties`, which an owner's checkout
  * fills in; a checkout without them still builds. `local.properties` is never committed, so no
  * value read here reaches the repository, a test, a fixture or a log.
+ *
+ * Pass `-Phako.localPropertiesFile=<path>` to point lookups at another file (for example an empty
+ * file in `.tmp/`) when testing the no-key path without touching `local.properties`.
  */
-fun localProperty(name: String): String =
-  Properties()
-    .apply {
-      val file = rootProject.file("local.properties")
-      if (file.exists()) file.inputStream().use { load(it) }
-    }
-    .getProperty(name)
-    .orEmpty()
-    .trim()
+val localPropertiesPath: String =
+  (findProperty("hako.localPropertiesFile") as? String)?.takeIf { it.isNotBlank() }
+    ?: "local.properties"
+
+val localProperties: Properties by lazy {
+  Properties().apply {
+    val file = rootProject.file(localPropertiesPath)
+    if (file.exists()) file.inputStream().use { load(it) }
+  }
+}
+
+fun localProperty(name: String): String = localProperties.getProperty(name).orEmpty().trim()
+
+fun resolveStoreFile(rawPath: String): File =
+  if (rawPath.startsWith("~/")) {
+    File(System.getProperty("user.home"), rawPath.removePrefix("~/"))
+  } else {
+    rootProject.file(rawPath)
+  }
+
+val releaseSigningPropertyNames =
+  listOf(
+    "hako.release.storeFile",
+    "hako.release.storePassword",
+    "hako.release.keyAlias",
+    "hako.release.keyPassword",
+  )
+
+val missingReleaseSigningProperties: List<String> = releaseSigningPropertyNames.filter {
+  localProperty(it).isEmpty()
+}
+
+val releaseSigningConfigured: Boolean = missingReleaseSigningProperties.isEmpty()
 
 /**
  * AC-3: AniList's implicit grant needs this app's client id, which is machine-specific and lives in
@@ -63,6 +91,33 @@ android {
     buildConfigField("String", "BANGUMI_CLIENT_SECRET", quoted(bangumiClientSecret))
   }
 
+  signingConfigs {
+    if (releaseSigningConfigured) {
+      create("release") {
+        storeFile = resolveStoreFile(localProperty("hako.release.storeFile"))
+        storePassword = localProperty("hako.release.storePassword")
+        keyAlias = localProperty("hako.release.keyAlias")
+        keyPassword = localProperty("hako.release.keyPassword")
+      }
+    }
+  }
+
+  /**
+   * Release builds run R8 code optimization and resource shrinking through AGP 9.3+'s unified
+   * `optimization` block, which applies the default Android optimization rules and reads variant
+   * `.keep` files from `app/src/release/keepRules/`. Sources:
+   * <https://developer.android.com/topic/performance/app-optimization/enable-app-optimization>,
+   * <https://developer.android.com/topic/performance/app-optimization/add-keep-rules>.
+   */
+  buildTypes {
+    release {
+      optimization { enable = true }
+      if (releaseSigningConfigured) {
+        signingConfig = signingConfigs.getByName("release")
+      }
+    }
+  }
+
   buildFeatures {
     compose = true
     buildConfig = true
@@ -74,6 +129,20 @@ android {
   }
 
   testOptions { unitTests.isIncludeAndroidResources = true }
+}
+
+tasks.register("verifyReleaseSigningConfig") {
+  group = "verification"
+  description = "Fails early if any release signing property is missing from local.properties."
+  val missing = missingReleaseSigningProperties
+  doLast {
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+        "Release signing is not configured. Set the missing properties in local.properties: " +
+          missing.joinToString(", "),
+      )
+    }
+  }
 }
 
 /**

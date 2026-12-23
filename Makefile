@@ -2,7 +2,7 @@
 
 ANDROID := ./gradlew --no-daemon
 
-.PHONY: help setup fmt fmt-check check validate e2e
+.PHONY: help setup fmt fmt-check check validate release e2e
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -21,8 +21,11 @@ fmt-check: ## Check Markdown and Kotlin formatting
 check: fmt-check ## Fast checks plus every module's unit tests
 	$(ANDROID) :core:test :trackers:test :app:testDebugUnitTest
 
-validate: check ## Check plus lint and debug APK packaging
-	$(ANDROID) :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+validate: check ## Check plus lint, debug APKs and release R8 assembly
+	$(ANDROID) :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+
+release: ## Build and verify the signed, R8-optimized release APK
+	./scripts/release.sh $(GRADLE_ARGS)
 
 e2e: ## Run the instrumented journey on the device named by ANDROID_SERIAL
 	@test -n "$(ANDROID_SERIAL)" || { echo 'Set ANDROID_SERIAL to the task-owned emulator serial' >&2; exit 2; }

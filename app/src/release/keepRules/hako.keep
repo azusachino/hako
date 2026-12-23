@@ -1,0 +1,20 @@
+# Variant keep rules for release builds, picked up automatically by AGP 9.3+'s
+# `optimization { enable = true }` block from `app/src/release/keepRules/*.keep`.
+# Sources:
+#   https://developer.android.com/topic/performance/app-optimization/enable-app-optimization
+#   https://developer.android.com/topic/performance/app-optimization/add-keep-rules
+#
+# No custom keep rules are currently required; libraries ship their own consumer
+# rules (verified against `app/build/outputs/mapping/release/`):
+# - WorkManager (`work-runtime`): `-keepnames class * extends androidx.work.ListenableWorker`
+#   preserves `DrainWorker`, `PullWorker`, and `AutoBackupWorker` class names.
+# - kotlinx.serialization (`kotlinx-serialization-core`) and Circuit (`circuit-codegen`):
+#   consumer rules keep `Companion`, `INSTANCE`, `serializer(...)`, and `$$serializer.descriptor`.
+# - Room 3 (`room3-runtime`): `-keep class * extends androidx.room3.RoomDatabase { void <init>(); }`
+#   preserves `HakoDatabase` and `HakoDatabase_Impl`.
+# - Ktor (`ktor-utils`) and OkHttp (`okhttp`): consumer rules keep volatile fields and
+#   `OkHttpEngineContainer`.
+# - Metro (`metro-runtime`): compile-time DI with no runtime reflection.
+#
+# Add a rule here only when a concrete runtime failure or R8 mapping proof shows
+# a class or member is stripped or renamed unsafely, with a comment naming it.
