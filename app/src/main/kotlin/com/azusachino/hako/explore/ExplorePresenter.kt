@@ -2,9 +2,9 @@ package com.azusachino.hako.explore
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -21,9 +21,9 @@ import com.azusachino.hako.search.openTarget
 import com.azusachino.hako.search.ownedBy
 import com.azusachino.hako.search.row
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.foundation.NonPausablePresenter
 import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
@@ -78,7 +78,7 @@ class ExplorePresenter(
   private val clock: Clock,
   private val session: ExploreSessionCache,
   private val calendar: ExploreCalendar,
-) : Presenter<ExploreScreen.State> {
+) : NonPausablePresenter<ExploreScreen.State> {
   @CircuitInject(ExploreScreen::class, AppScope::class)
   @AssistedFactory
   fun interface Factory {
@@ -87,46 +87,51 @@ class ExplorePresenter(
 
   @Composable
   override fun present(): ExploreScreen.State {
-    var cards by remember { mutableStateOf(emptyList<SearchScreen.Row>()) }
-    var loading by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    // Paging state the Ui never draws: the source the grid reads (§5.3's switch), the tag it reads
-    // on Bangumi (null is trending; kept across a source swap), the paging cursor — Bangumi pages
-    // by offset, AniList by page number — whether the tracker has no more pages (an empty page says
-    // so), and the one retained read — a new page, a retry, a tag or source swap cancels the
-    // still-outstanding one, so an old answer can never write into the new page list.
-    // The owner's choices — source, tag and day — outlive a page pushed above the tab, so Back
-    // returns to the grid they left; the session cache answers its pages.
+    // Retain the settled grid, calendar and paging state across pushed detail pages so predictive
+    // back draws the real Explore screen on frame 1 (AC-86) and starting/cancelling a gesture
+    // sends no network request.
     var selectedSource by rememberRetained { mutableStateOf(ExploreScreen.Source.BANGUMI) }
     var selectedTag by rememberRetained { mutableStateOf<String?>(null) }
-    var offset by remember { mutableStateOf(0) }
-    var page by remember { mutableStateOf(1) }
-    var endReached by remember { mutableStateOf(false) }
+    var cards by rememberRetained { mutableStateOf(emptyList<SearchScreen.Row>()) }
+    var loading by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var failed by rememberRetained { mutableStateOf(false) }
+    var offset by rememberRetained { mutableStateOf(0) }
+    var page by rememberRetained { mutableStateOf(1) }
+    var endReached by rememberRetained { mutableStateOf(false) }
+    var gridAsked by rememberRetained { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     // §12's error with its reason (owner review 2026-12-20): the failed first page's sentence, the
     // rate limit's ticking countdown, and the one automatic retry it ends in — a later automatic
     // retry is never scheduled, and a Retry, tag or source swap starts a fresh episode.
-    var error by remember { mutableStateOf<ExploreScreen.Error?>(null) }
+    var error by rememberRetained { mutableStateOf<ExploreScreen.Error?>(null) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
-    var autoRetrySpent by remember { mutableStateOf(false) }
+    var autoRetrySpent by rememberRetained { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // §5.2's calendar state: the week's rows per day key, the day on screen — today until the
     // owner picks another — and the one retained read, which a retry cancels like the grid's.
     val today = remember { LocalDate.now(clock).dayOfWeek.value }
-    var calendarDays by remember {
+    var calendarDays by rememberRetained {
       mutableStateOf(emptyMap<Int, List<SearchScreen.Row>>())
     }
     var selectedDay by rememberRetained { mutableStateOf(today) }
     var calendarLoading by remember { mutableStateOf(false) }
-    var calendarFailed by remember { mutableStateOf(false) }
-    var calendarError by remember { mutableStateOf<ExploreScreen.Error?>(null) }
+    var calendarFailed by rememberRetained { mutableStateOf(false) }
+    var calendarError by rememberRetained { mutableStateOf<ExploreScreen.Error?>(null) }
+    var calendarAsked by rememberRetained { mutableStateOf(false) }
     var calendarJob by remember { mutableStateOf<Job?>(null) }
     var calendarCountdownJob by remember { mutableStateOf<Job?>(null) }
-    var calendarAutoRetrySpent by remember { mutableStateOf(false) }
+    var calendarAutoRetrySpent by rememberRetained { mutableStateOf(false) }
 
-    val tracked by repository.items().collectAsState(initial = emptyList())
+    var lastTracked by rememberRetained { mutableStateOf(emptyList<Item>()) }
+    val tracked by
+      produceState(lastTracked) {
+        repository.items().collect {
+          lastTracked = it
+          value = it
+        }
+      }
 
     /** One page read of the source on screen, first page or append; the caller's guards decide. */
     fun read(firstPage: Boolean) {
@@ -331,11 +336,17 @@ class ExplorePresenter(
     }
 
     // The first page loads when the tab first shows — the session's snapshot when it holds one,
-    // the network only when it does not — and a tab revisit does not ask again (owner review
-    // 2026-12-20). The calendar loads alongside it, the same rule.
+    // the network only when it does not — and a tab revisit or predictive back gesture does not
+    // ask again (owner review 2026-12-20, AC-86). The calendar loads alongside it, the same rule.
     LaunchedEffect(Unit) {
-      if (cards.isEmpty() && !failed && !loading) restart(force = false)
-      if (calendarDays.isEmpty() && !calendarFailed && !calendarLoading) loadCalendar(force = false)
+      if (cards.isEmpty() && !failed && !loading && !gridAsked) {
+        gridAsked = true
+        restart(force = false)
+      }
+      if (calendarDays.isEmpty() && !calendarFailed && !calendarLoading && !calendarAsked) {
+        calendarAsked = true
+        loadCalendar(force = false)
+      }
     }
 
     // One snapshot per event (Molecule recomposes on every write, so an event's writes must land

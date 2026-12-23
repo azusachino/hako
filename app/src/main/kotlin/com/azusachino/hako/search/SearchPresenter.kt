@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -12,6 +13,7 @@ import androidx.compose.runtime.snapshotFlow
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.add.SearchOutcome
 import com.azusachino.hako.core.model.Candidate
+import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerPlugin
@@ -19,9 +21,9 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.foundation.NonPausablePresenter
 import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
@@ -56,7 +58,7 @@ class SearchPresenter(
   private val tokens: TokenStore,
   private val registry: TrackerPluginRegistry,
   private val repository: HakoRepository,
-) : Presenter<SearchScreen.State> {
+) : NonPausablePresenter<SearchScreen.State> {
   @CircuitInject(SearchScreen::class, AppScope::class)
   @AssistedFactory
   fun interface Factory {
@@ -98,7 +100,14 @@ class SearchPresenter(
     // AC-72: the pinned plugins are the settings' answer, live — a pin or an Enable change reaches
     // the chips and the next search without a restart.
     val pinned by registry.pinnedFor(kind).collectAsState(initial = emptyList())
-    val tracked by repository.items().collectAsState(initial = emptyList())
+    var lastTracked by rememberRetained { mutableStateOf(emptyList<Item>()) }
+    val tracked by
+      produceState(lastTracked) {
+        repository.items().collect {
+          lastTracked = it
+          value = it
+        }
+      }
 
     /** AC-59: (plugin, remote id) -> item id, for the `In Collection` badge and its tap. */
     val ownedBy = remember(tracked) { tracked.ownedBy() }

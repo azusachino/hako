@@ -48,6 +48,7 @@ internal constructor(
   val animatedVisibilityScope: AnimatedVisibilityScope,
   val activeKey: String?,
   val animationsEnabled: Boolean,
+  val isActiveScreen: Boolean = true,
   private val onArm: (String) -> Unit,
 ) {
   /** Arms [key] as the one card cover allowed to fly into the next pushed screen. */

@@ -294,7 +294,9 @@ private fun ExploreGrid(state: ExploreScreen.State, columns: Int) {
   // presenter answers each ask at most once, so the flow may repeat itself while it stays near the
   // end waiting for a page.
   val nearEndPx = with(LocalDensity.current) { NEAR_END.toPx() }
-  LaunchedEffect(gridState) {
+  val isActiveScreen = coverTransition?.isActiveScreen != false
+  LaunchedEffect(gridState, isActiveScreen) {
+    if (!isActiveScreen) return@LaunchedEffect
     snapshotFlow { nearEnd(gridState.layoutInfo, nearEndPx) }
       .filter { it }
       .collect { state.eventSink(ExploreScreen.Event.LoadMore) }

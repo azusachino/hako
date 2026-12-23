@@ -2,7 +2,6 @@ package com.azusachino.hako.home
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -27,8 +26,9 @@ import com.azusachino.hako.shell.switchTab
 import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.triage.TriageSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.foundation.NonPausablePresenter
+import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
@@ -57,7 +57,7 @@ class HomePresenter(
   private val store: SettingsStore,
   private val calendar: ExploreCalendar,
   private val clock: Clock,
-) : Presenter<HomeScreen.State> {
+) : NonPausablePresenter<HomeScreen.State> {
   @CircuitInject(HomeScreen::class, AppScope::class)
   @AssistedFactory
   fun interface Factory {
@@ -70,10 +70,26 @@ class HomePresenter(
     // before it the desk is unknown, not empty, so a read still waiting behind a pull can never
     // draw "Nothing in progress" — the same gate CollectionPresenter holds. Room always emits
     // the current table first, so the first non-null value here is that first real load.
-    val library by produceState<Library?>(null) { repository.library().collect { value = it } }
+    // Retaining the last emitted snapshot across a pushed detail screen lets predictive back draw
+    // the real desk on frame 1 (AC-86) without waiting for Room to re-emit.
+    var lastLibrary by rememberRetained { mutableStateOf<Library?>(null) }
+    val library by
+      produceState(lastLibrary) {
+        repository.library().collect {
+          lastLibrary = it
+          value = it
+        }
+      }
     // AC-69: the DAO's inbox query already leaves the ignored entries out, so the count is the
     // open one — the banner's own number.
-    val inbox by repository.inbox().collectAsState(emptyList())
+    var lastInboxCount by rememberRetained { mutableStateOf(0) }
+    val inboxCount by
+      produceState(lastInboxCount) {
+        repository.inbox().collect {
+          lastInboxCount = it.size
+          value = it.size
+        }
+      }
     val triage = remember(repository) { TriageSheetPresenter(repository) }.present()
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -81,11 +97,20 @@ class HomePresenter(
     // AC-85: Bangumi's weekly calendar marks current anime linked to Bangumi that air today.
     // Wait for both the library and the stored enabled-plugins set before asking, so disabled
     // Bangumi or a desk without eligible anime never triggers a request.
+    var lastBangumiEnabled by rememberRetained { mutableStateOf<Boolean?>(null) }
     val bangumiEnabled by
-      produceState<Boolean?>(null) {
-        store.settings.collect { value = TrackerId.BANGUMI in it.enabledPlugins }
+      produceState(lastBangumiEnabled) {
+        store.settings.collect {
+          val enabled = TrackerId.BANGUMI in it.enabledPlugins
+          lastBangumiEnabled = enabled
+          value = enabled
+        }
       }
-    var calendarDays by remember(calendar) { mutableStateOf(calendar.cached()) }
+    var calendarDays by rememberRetained(calendar) { mutableStateOf(calendar.cached()) }
+    if (calendarDays == null) {
+      calendar.cached()?.let { calendarDays = it }
+    }
+    var calendarRequested by rememberRetained(calendar) { mutableStateOf(false) }
     var today by remember(clock) { mutableStateOf(LocalDate.now(clock).dayOfWeek.value) }
     val hasEligibleAnime =
       library?.items?.any {
@@ -94,7 +119,8 @@ class HomePresenter(
     val shouldReadCalendar = bangumiEnabled == true && hasEligibleAnime
 
     LaunchedEffect(shouldReadCalendar) {
-      if (!shouldReadCalendar) return@LaunchedEffect
+      if (!shouldReadCalendar || calendarRequested) return@LaunchedEffect
+      calendarRequested = true
       when (val result = calendar.read(force = false)) {
         is TrackerResult.Ok -> calendarDays = result.value
         // AC-85: a failure or rate limit is silent on Home — no error, no spinner, no retry loop.
@@ -110,10 +136,14 @@ class HomePresenter(
       }
 
     // AC-14 and AC-48: the pull before the owner asks for anything — unless the owner turned
-    // *sync on app open* off. The answer comes from the store rather than from the composition's
-    // copy of it, so it is the stored one.
+    // *sync on app open* off. Retained per screen record so starting and cancelling a predictive
+    // back gesture never triggers a second app-open pull (AC-86).
+    var appOpenPulled by rememberRetained { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-      if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
+      if (!appOpenPulled) {
+        appOpenPulled = true
+        if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
+      }
     }
 
     // AC-14: the pull runs in WorkManager, so the indicator is not tied to the worker; it stops
@@ -127,7 +157,7 @@ class HomePresenter(
 
     return HomeScreen.State(
       cards = (library ?: Library()).desk(airingTodayIds),
-      inboxCount = inbox.size,
+      inboxCount = inboxCount,
       triage = triage,
       refreshing = refreshing,
       loaded = library != null,

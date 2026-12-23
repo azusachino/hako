@@ -87,9 +87,12 @@ import kotlin.math.abs
  * the transform's z-index is the target's stack depth, so the moving screens draw in a fixed order
  * with no flicker.
  *
- * Container transform (design §2's cover shared element, §14 slice 5) is deliberately absent:
- * shared axis carries no scale and no shared-element coupling, so the later
- * `SharedTransitionLayout` can wrap this content without fighting this spec.
+ * **Shared-element covers (AC-86, design §2 & §14 slice 5)**: `SharedTransitionLayout` wraps
+ * `NavigableCircuitContent` in both `CompactShell` and `WideShell`, and this decorator supplies the
+ * `AnimatedVisibilityScope` and the single active cover key for the current parent-child flight via
+ * [LocalCoverTransition]. Tapped card covers on Home, Collection, Explore and Search fly into the
+ * detail poster on push, button back, and predictive back gestures while shared axis and
+ * fade-through continue to drive everything else.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 internal class HakoNavDecoratorFactory(
@@ -145,6 +148,9 @@ private class HakoNavDecorator<T : NavArgument>(
   /** The active shared-element cover key for the transition currently running or settled. */
   private var activeFlightKey by mutableStateOf<String?>(null)
 
+  /** The screen record currently at the top of the nav stack (not a back-gesture preview). */
+  private var activeRecord by mutableStateOf<T?>(null)
+
   override fun updateNavigator(navigator: Navigator) {
     this.navigator = navigator
   }
@@ -154,6 +160,7 @@ private class HakoNavDecorator<T : NavArgument>(
   @Composable
   override fun updateTransition(args: NavStackList<T>): Transition<HakoNavState<T>> {
     flightTracker.syncStack(args)
+    activeRecord = args.active
     val current = remember(args) { targetState(args) }
     // The state a pop would land on — what the gesture seeks toward and shows behind the sliding
     // screen. Null at a tab's root, where back leaves the app and the shell's own back handler
@@ -283,13 +290,22 @@ private class HakoNavDecorator<T : NavArgument>(
     targetState: HakoNavState<T>,
     innerContent: @Composable (T) -> Unit,
   ) {
+    val isActiveScreen = targetState.navStack.active == activeRecord
     val coverTransition =
-      remember(sharedTransitionScope, this, activeFlightKey, animationsEnabled, flightTracker) {
+      remember(
+        sharedTransitionScope,
+        this,
+        activeFlightKey,
+        animationsEnabled,
+        isActiveScreen,
+        flightTracker,
+      ) {
         CoverTransition(
           sharedTransitionScope = sharedTransitionScope,
           animatedVisibilityScope = this,
           activeKey = activeFlightKey,
           animationsEnabled = animationsEnabled,
+          isActiveScreen = isActiveScreen,
           onArm = flightTracker::arm,
         )
       }

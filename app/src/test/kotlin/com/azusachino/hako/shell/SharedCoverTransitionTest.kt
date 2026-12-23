@@ -1,10 +1,6 @@
 package com.azusachino.hako.shell
 
 import android.provider.Settings
-import androidx.activity.BackEventCompat
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,8 +15,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleRegistry
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.azusachino.hako.collection.CollectionUi
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
@@ -72,7 +71,7 @@ class SharedCoverTransitionTest {
   @get:Rule val compose = createComposeRule()
 
   private lateinit var navStack: NavStack<out NavStack.Record>
-  private lateinit var backDispatcher: OnBackPressedDispatcher
+  private lateinit var backInput: DirectNavigationEventInput
   private var previousAnimatorScale: Float = 1f
 
   @Before
@@ -226,16 +225,37 @@ class SharedCoverTransitionTest {
     compose.onNodeWithTag("item.poster").assertIsDisplayed()
     assertEquals(2, navStack.size)
 
-    // Start predictive back, swipe half way, then cancel.
+    // Start predictive back, hold half way (both covers active mid-gesture), then cancel.
     compose.runOnIdle {
-      backDispatcher.dispatchOnBackStarted(
-        BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT),
+      backInput.backStarted(
+        NavigationEvent(
+          swipeEdge = NavigationEvent.EDGE_LEFT,
+          progress = 0f,
+          touchX = 10f,
+          touchY = 200f,
+        ),
       )
-      backDispatcher.dispatchOnBackProgressed(
-        BackEventCompat(40f, 0f, 0.4f, BackEventCompat.EDGE_LEFT),
+      backInput.backProgressed(
+        NavigationEvent(
+          swipeEdge = NavigationEvent.EDGE_LEFT,
+          progress = 0.05f,
+          touchX = 20f,
+          touchY = 200f,
+        ),
       )
-      backDispatcher.dispatchOnBackCancelled()
+      backInput.backProgressed(
+        NavigationEvent(
+          swipeEdge = NavigationEvent.EDGE_LEFT,
+          progress = 0.4f,
+          touchX = 120f,
+          touchY = 200f,
+        ),
+      )
     }
+    compose.waitForIdle()
+    assertEquals(2, sharedCoverNodes().size)
+
+    compose.runOnIdle { backInput.backCancelled() }
     compose.waitForIdle()
 
     assertEquals("cancelled gesture did not pop", 2, navStack.size)
@@ -312,6 +332,67 @@ class SharedCoverTransitionTest {
     compose.onNodeWithTag("item.poster").assertIsDisplayed()
   }
 
+  @Test
+  fun relatedWorkDoesNotFlyAndBackFromFirstStillFliesHome() {
+    val cards = listOf(homeCard("item-1", "Clockwork Harbor"))
+    val related =
+      ItemScreen.Related(
+        cards =
+          listOf(
+            ItemScreen.RelatedCard(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "9002",
+              kind = Kind.ANIME,
+              title = "Clockwork Harbor: Winter Bell",
+              relation = "Special",
+              coverUrl = null,
+              inLibrary = true,
+            ),
+          ),
+      )
+    showShell(root = HomeScreen, homeCards = cards, relatedForFirst = related)
+
+    // 1. Open item-1 from Home (arms "home:item-1").
+    compose.onNodeWithText("Clockwork Harbor").performClick()
+    compose.waitForIdle()
+    compose.onNodeWithTag("item.poster").assertIsDisplayed()
+
+    // 2. Open related work item-2 from item-1: no cover flies between the two.
+    compose.mainClock.autoAdvance = false
+    compose.onNodeWithText("Clockwork Harbor: Winter Bell").performClick()
+    compose.mainClock.advanceTimeBy(120)
+    compose.waitForIdle()
+    assertEquals("no cover flies between two detail pages", 0, sharedCoverNodes().size)
+
+    compose.mainClock.autoAdvance = true
+    compose.waitForIdle()
+    assertEquals(3, navStack.size)
+
+    // 3. Pop back from item-2 to item-1: still no cover flies.
+    compose.mainClock.autoAdvance = false
+    compose.runOnIdle { Snapshot.withMutableSnapshot { navStack.pop() } }
+    compose.mainClock.advanceTimeBy(120)
+    compose.waitForIdle()
+    assertEquals("no cover flies popping related back to first", 0, sharedCoverNodes().size)
+
+    compose.mainClock.autoAdvance = true
+    compose.waitForIdle()
+    assertEquals(2, navStack.size)
+
+    // 4. Pop back from item-1 to Home: original flight still flies home!
+    compose.mainClock.autoAdvance = false
+    compose.runOnIdle { Snapshot.withMutableSnapshot { navStack.pop() } }
+    compose.mainClock.advanceTimeBy(120)
+    compose.waitForIdle()
+    val flyingHome = sharedCoverNodes()
+    assertEquals("original flight still flies home", 2, flyingHome.size)
+    assertEquals(setOf("home:item-1"), flyingHome.map { it.config[SharedCoverKey] }.toSet())
+
+    compose.mainClock.autoAdvance = true
+    compose.waitForIdle()
+    assertEquals(1, navStack.size)
+  }
+
   private fun sharedCoverNodes() =
     compose
       .onAllNodes(SemanticsMatcher("has SharedCoverKey") { it.config.contains(SharedCoverKey) })
@@ -323,6 +404,7 @@ class SharedCoverTransitionTest {
     collectionEntries: List<CollectionScreen.Entry> = emptyList(),
     searchResults: List<SearchScreen.Row> = emptyList(),
     exploreState: ExploreScreen.State? = null,
+    relatedForFirst: ItemScreen.Related = ItemScreen.Related(),
   ) {
     val cardsById = homeCards.associateBy { it.id }
     val collectionById = collectionEntries.associateBy { it.id }
@@ -424,6 +506,8 @@ class SharedCoverTransitionTest {
                   return itemState(
                     itemId = screen.itemId,
                     title = title,
+                    related =
+                      if (screen.itemId == "item-1") relatedForFirst else ItemScreen.Related(),
                     navigator = navigator,
                   )
                 }
@@ -459,13 +543,18 @@ class SharedCoverTransitionTest {
         }
         .build()
 
-    val backOwner = FakeBackOwner()
-    backDispatcher = backOwner.onBackPressedDispatcher
+    val input = DirectNavigationEventInput()
+    backInput = input
+    val navOwner =
+      object : NavigationEventDispatcherOwner {
+        override val navigationEventDispatcher =
+          NavigationEventDispatcher().apply { addInput(input) }
+      }
     compose.setContent {
       CircuitCompositionLocals(circuit) {
         CompositionLocalProvider(
           LocalCircuitSaver provides CircuitSaver.NoOp,
-          LocalOnBackPressedDispatcherOwner provides backOwner,
+          LocalNavigationEventDispatcherOwner provides navOwner,
         ) {
           val stack = rememberSaveableNavStack(root = root)
           navStack = stack
@@ -484,15 +573,6 @@ class SharedCoverTransitionTest {
       }
     }
     compose.waitForIdle()
-  }
-
-  private class FakeBackOwner : OnBackPressedDispatcherOwner {
-    private val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
-
-    override val lifecycle: Lifecycle
-      get() = registry
-
-    override val onBackPressedDispatcher: OnBackPressedDispatcher = OnBackPressedDispatcher()
   }
 
   private fun homeCard(id: String, title: String) =
@@ -519,7 +599,12 @@ class SharedCoverTransitionTest {
       total = 12,
     )
 
-  private fun itemState(itemId: String, title: String, navigator: Navigator) =
+  private fun itemState(
+    itemId: String,
+    title: String,
+    related: ItemScreen.Related = ItemScreen.Related(),
+    navigator: Navigator,
+  ) =
     ItemScreen.State(
       gone = false,
       loaded = true,
@@ -529,7 +614,7 @@ class SharedCoverTransitionTest {
       kind = Kind.ANIME,
       status = Status.CURRENT,
       progress = 3,
-      total = 12,
+      total = if (related.shown) null else 12,
       trackers = emptyList(),
       trackingSummary = "Local only",
       tracking =
@@ -541,8 +626,14 @@ class SharedCoverTransitionTest {
           eventSink = {},
         ),
       activity = emptyList(),
-      related = ItemScreen.Related(),
+      related = related,
       correcting = null,
-      eventSink = { if (it == ItemScreen.Event.Back) navigator.pop() },
+      eventSink = { event ->
+        when (event) {
+          ItemScreen.Event.Back -> navigator.pop()
+          is ItemScreen.Event.OpenRelated -> navigator.goTo(ItemScreen("item-2"))
+          else -> {}
+        }
+      },
     )
 }
