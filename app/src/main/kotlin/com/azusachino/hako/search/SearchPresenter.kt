@@ -19,6 +19,7 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
@@ -64,27 +65,31 @@ class SearchPresenter(
 
   @Composable
   override fun present(): SearchScreen.State {
-    var kind by remember { mutableStateOf(Kind.ANIME) }
-    var query by remember { mutableStateOf("") }
-    var recents by remember { mutableStateOf(emptyList<String>()) }
-    var rows by remember { mutableStateOf(emptyList<SearchScreen.Row>()) }
+    // What the owner typed and what the trackers answered outlive a page pushed above this screen,
+    // so
+    // Back returns to the same search and asks nothing again. The running job does not: its scope
+    // ends with the composition, so a search left unanswered is asked again on return.
+    var kind by rememberRetained { mutableStateOf(Kind.ANIME) }
+    var query by rememberRetained { mutableStateOf("") }
+    var recents by rememberRetained { mutableStateOf(emptyList<String>()) }
+    var rows by rememberRetained { mutableStateOf(emptyList<SearchScreen.Row>()) }
     // The previous search's rows, held while the running search has none of its own yet: the old
     // results stay visible until new ones arrive, with no flash of empty between queries.
     var keptRows by remember { mutableStateOf(emptyList<SearchScreen.Row>()) }
-    var failures by remember { mutableStateOf(emptyMap<TrackerId, String>()) }
-    var signedOut by remember { mutableStateOf(emptyList<TrackerId>()) }
+    var failures by rememberRetained { mutableStateOf(emptyMap<TrackerId, String>()) }
+    var signedOut by rememberRetained { mutableStateOf(emptyList<TrackerId>()) }
     var searching by remember { mutableStateOf(false) }
     // The (query, kind) pair whose search completed — every plugin answered — or `null` while the
     // standing search has not. One value, written whole: the state's `searched` is this pair
     // equaling what is on screen, so *No results* can only name a query whose own search has run,
     // and a composition between two writes can never name one that has not.
-    var answeredFor by remember { mutableStateOf<Pair<String, Kind>?>(null) }
+    var answeredFor by rememberRetained { mutableStateOf<Pair<String, Kind>?>(null) }
     // The search's identity: the query and kind the running — or completed — search was for. The
     // dedup asks nothing for a pair already in flight or answered; the debounced flow cancels the
     // standing job the moment a different pair arrives; and `searched` on the state is true only
     // while the completed search is this pair.
-    var askedQuery by remember { mutableStateOf<String?>(null) }
-    var askedKind by remember { mutableStateOf<Kind?>(null) }
+    var askedQuery by rememberRetained { mutableStateOf<String?>(null) }
+    var askedKind by rememberRetained { mutableStateOf<Kind?>(null) }
     // The search runs as one retained job: a new query or kind cancels it, so a slow plugin's
     // still-outstanding ask from the last search can never write its rows or failures — or settle
     // `searching`/`searched` with its own outstanding count — into the answer now on screen.
