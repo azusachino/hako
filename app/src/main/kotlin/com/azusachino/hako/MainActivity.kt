@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.azusachino.hako.accounts.AniListAuth
 import com.azusachino.hako.accounts.BangumiRedirect
+import com.azusachino.hako.accounts.HardcoverRedirect
 import com.azusachino.hako.di.AppGraph
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     handleAniListRedirect(intent)
     handleBangumiRedirect(intent)
+    handleHardcoverRedirect(intent)
     // AC-48 and AC-45: one read of the settings file, before the activity draws. The stored Sync
     // settings schedule the periodic pull — an interval the owner chose is kept, and an *off* that
     // cancelled the request stays cancelled — and the same read is the appearance this cold start
@@ -91,6 +93,7 @@ class MainActivity : ComponentActivity() {
     setIntent(intent)
     handleAniListRedirect(intent)
     handleBangumiRedirect(intent)
+    handleHardcoverRedirect(intent)
   }
 
   override fun onDestroy() {
@@ -119,6 +122,17 @@ class MainActivity : ComponentActivity() {
     if (data.scheme != BangumiRedirect.REDIRECT_SCHEME) return
     if (data.host != BangumiRedirect.REDIRECT_HOST) return
     scope.launch { graph.accountSignIn.signInWithBangumiRedirect(data.query) }
+  }
+
+  /**
+   * AC-83: Hardcover's authorization code + PKCE grant returns
+   * `hako://hardcover-auth?code=...&state=...&iss=...`.
+   */
+  private fun handleHardcoverRedirect(intent: Intent?) {
+    val data = intent?.data ?: return
+    if (data.scheme != HardcoverRedirect.REDIRECT_SCHEME) return
+    if (data.host != HardcoverRedirect.REDIRECT_HOST) return
+    scope.launch { graph.accountSignIn.signInWithHardcoverRedirect(data.query) }
   }
 }
 

@@ -19,14 +19,13 @@ fun TrackerId.label(): String =
 fun TrackerId.initial(): Char = label().first()
 
 /**
- * AC-3: Bangumi and AniList sign in through the browser only — their token fields and paste
- * fallbacks are gone — so the browser grant is the whole way in for both.
+ * AC-3 and AC-83: all three trackers sign in through the browser (Bangumi, AniList, and Hardcover).
  */
-fun TrackerId.signsInWithBrowser(): Boolean = !takesToken()
+fun TrackerId.signsInWithBrowser(): Boolean = true
 
 /**
- * AC-40: Hardcover issues personal tokens and has no browser grant of its own, so its token is the
- * one paste the app still offers.
+ * AC-40: Hardcover keeps pasting a personal access token as a secondary action until the owner's
+ * live check confirms OAuth against the live service.
  */
 fun TrackerId.takesToken(): Boolean = this == TrackerId.HARDCOVER
 
@@ -43,5 +42,6 @@ fun TrackerId.browserSignInBlocked(): String? =
       "Set hako.bangumi.clientId and hako.bangumi.clientSecret in local.properties to sign in " +
         "with Bangumi."
     TrackerId.ANILIST -> "Set hako.anilist.clientId in local.properties to sign in with AniList."
-    TrackerId.HARDCOVER -> null
+    TrackerId.HARDCOVER ->
+      "Set hako.hardcover.clientId in local.properties to sign in with Hardcover."
   }

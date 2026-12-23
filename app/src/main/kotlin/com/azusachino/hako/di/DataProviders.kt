@@ -8,7 +8,9 @@ import androidx.work.WorkManager
 import com.azusachino.hako.BuildConfig
 import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.accounts.BangumiSession
+import com.azusachino.hako.accounts.HardcoverSession
 import com.azusachino.hako.accounts.RefreshingBangumi
+import com.azusachino.hako.accounts.RefreshingHardcover
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
@@ -36,6 +38,7 @@ import com.azusachino.hako.trackers.AniListTracker
 import com.azusachino.hako.trackers.BangumiAuth
 import com.azusachino.hako.trackers.BangumiTracker
 import com.azusachino.hako.trackers.Collected
+import com.azusachino.hako.trackers.HardcoverAuth
 import com.azusachino.hako.trackers.HardcoverTracker
 import com.azusachino.hako.ui.theme.AppNightMode
 import dev.zacsweers.metro.AppScope
@@ -167,9 +170,23 @@ object DataProviders {
     )
 
   /**
-   * AC-39: Bangumi's entry is the one client wrapped by [RefreshingBangumi], so every call — the
-   * driver's pull and drain, a search, the add flow's facts — reads its token through [TokenStore]
-   * and renews it there, with no caller knowing a token can expire.
+   * AC-83: Hardcover's OAuth 2.1 public client and serialized rotating refresh, on the shared HTTP
+   * engine. The client id is gitignored `local.properties`'s `hako.hardcover.clientId` (no secret);
+   * absent, the browser button is disabled and pasting a token still works as a secondary action.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideHardcoverSession(engine: HttpClientEngine, tokenStore: TokenStore): HardcoverSession =
+    HardcoverSession(
+      auth = HardcoverAuth(engine),
+      store = tokenStore,
+      clientId = BuildConfig.HARDCOVER_CLIENT_ID,
+    )
+
+  /**
+   * AC-39 and AC-83: Bangumi and Hardcover are wrapped by [RefreshingBangumi] and
+   * [RefreshingHardcover] so every call — pull, drain, search, facts — renews its token at one
+   * serialized seam without callers knowing tokens expire.
    */
   @Provides
   fun provideTrackers(
@@ -177,11 +194,12 @@ object DataProviders {
     aniList: AniListTracker,
     hardcover: HardcoverTracker,
     bangumiSession: BangumiSession,
+    hardcoverSession: HardcoverSession,
   ): Map<TrackerId, Tracker> =
     mapOf(
       TrackerId.BANGUMI to RefreshingBangumi(bangumi, bangumiSession),
       TrackerId.ANILIST to aniList,
-      TrackerId.HARDCOVER to hardcover,
+      TrackerId.HARDCOVER to RefreshingHardcover(hardcover, hardcoverSession),
     )
 
   @Provides fun provideDriver(trackers: Map<TrackerId, Tracker>): SyncDriver = SyncDriver(trackers)
@@ -287,6 +305,7 @@ object DataProviders {
     tokenStore: TokenStore,
     repository: HakoRepository,
     bangumiSession: BangumiSession,
+    hardcoverSession: HardcoverSession,
   ): AccountSignIn =
     AccountSignIn(
       trackers = trackers,
@@ -294,5 +313,6 @@ object DataProviders {
       repository = repository,
       aniListClientId = BuildConfig.ANILIST_CLIENT_ID,
       bangumi = bangumiSession,
+      hardcover = hardcoverSession,
     )
 }

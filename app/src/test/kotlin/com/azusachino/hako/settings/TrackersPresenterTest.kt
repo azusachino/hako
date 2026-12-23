@@ -3,6 +3,8 @@ package com.azusachino.hako.settings
 import android.content.Context
 import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.accounts.HARDCOVER_TOKEN_PAGE
+import com.azusachino.hako.accounts.HardcoverSession
+import com.azusachino.hako.accounts.browserSignInBlocked
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
@@ -18,9 +20,12 @@ import com.azusachino.hako.importer.ImportScreen
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.trackers.TrackersPresenter
 import com.azusachino.hako.settings.trackers.TrackersScreen
+import com.azusachino.hako.trackers.HardcoverAuth
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respondOk
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
@@ -65,14 +70,29 @@ class TrackersPresenterTest {
     trackers: List<FakeTracker>,
     tokens: TokenStore,
     clientId: String? = "test-client-id",
+    hardcoverClientId: String? = null,
     navigator: FakeNavigator = FakeNavigator(TrackersScreen),
     store: RecordingSettingsStore = RecordingSettingsStore(),
   ): TrackersPresenter {
     val byId = trackers.associateBy { it.id }
     val repository = newRepository(database, FakeScheduler(), byId, tokens)
+    val hardcoverSession = hardcoverClientId?.let { id ->
+      HardcoverSession(
+        auth = HardcoverAuth(MockEngine { respondOk("") }),
+        store = tokens,
+        clientId = id,
+      )
+    }
     return TrackersPresenter(
       navigator = navigator,
-      accountSignIn = AccountSignIn(byId, tokens, repository, clientId),
+      accountSignIn =
+        AccountSignIn(
+          trackers = byId,
+          tokenStore = tokens,
+          repository = repository,
+          aniListClientId = clientId,
+          hardcover = hardcoverSession,
+        ),
       settingsStore = store,
       registry = TrackerPluginRegistry(store),
       importJob =
@@ -235,7 +255,11 @@ class TrackersPresenterTest {
 
       val sheet = awaitState { it.sheet != null }
       assertEquals(
-        TrackersScreen.Sheet.Token(TrackerId.HARDCOVER, HARDCOVER_TOKEN_PAGE),
+        TrackersScreen.Sheet.Token(
+          TrackerId.HARDCOVER,
+          HARDCOVER_TOKEN_PAGE,
+          browserSignInBlocked = TrackerId.HARDCOVER.browserSignInBlocked(),
+        ),
         sheet.sheet,
       )
 
@@ -257,6 +281,33 @@ class TrackersPresenterTest {
       )
       assertEquals("hc-token", tokens.token(TrackerId.HARDCOVER))
       assertTrue(signedIn.tokenInput.isEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-83: with `hako.hardcover.clientId` configured, Hardcover's sheet enables browser OAuth. */
+  @Test
+  fun hardcoverSheetEnablesBrowserOAuthWhenConfigured() = runTest {
+    presenter(emptyList(), tokenStore(), hardcoverClientId = "test-hc-client").test {
+      val signedOut = awaitState { it.rows.size == TrackerId.entries.size }
+      val hardcover = signedOut.rows.first { it.tracker == TrackerId.HARDCOVER }
+      assertTrue(hardcover.browserSignIn)
+      assertNull(hardcover.browserSignInBlocked)
+
+      signedOut.eventSink(TrackersScreen.Event.Tap(TrackerId.HARDCOVER))
+
+      val sheet = awaitState { it.sheet != null }
+      assertEquals(
+        TrackersScreen.Sheet.Token(
+          TrackerId.HARDCOVER,
+          HARDCOVER_TOKEN_PAGE,
+          browserSignInBlocked = null,
+        ),
+        sheet.sheet,
+      )
+      val url = checkNotNull(sheet.browserAuthorizeUrl(TrackerId.HARDCOVER))
+      assertTrue(url.startsWith("${HardcoverAuth.AUTHORIZE_URL}?"))
+      assertTrue(url.contains("client_id=test-hc-client"))
       cancelAndIgnoreRemainingEvents()
     }
   }

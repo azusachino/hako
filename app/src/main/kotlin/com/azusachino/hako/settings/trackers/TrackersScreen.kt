@@ -96,8 +96,16 @@ data object TrackersScreen : Screen {
       val canImport: Boolean = false,
     ) : Sheet
 
-    /** AC-40: Hardcover's token, typed or pasted, and the page it is copied from. */
-    data class Token(val tracker: TrackerId, val tokenPageUrl: String?) : Sheet
+    /**
+     * AC-83 and AC-40: Hardcover's sign-in sheet. Browser OAuth is the primary action (disabled
+     * with [browserSignInBlocked] naming `hako.hardcover.clientId` when absent); pasting a personal
+     * access token stays as a secondary action until the owner's live check confirms OAuth.
+     */
+    data class Token(
+      val tracker: TrackerId,
+      val tokenPageUrl: String?,
+      val browserSignInBlocked: String? = null,
+    ) : Sheet
   }
 
   /**

@@ -6,6 +6,7 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.trackers.HardcoverAuth
 import java.security.SecureRandom
 import java.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ class AccountSignIn(
   private val repository: HakoRepository,
   aniListClientId: String?,
   private val bangumi: BangumiSession? = null,
+  private val hardcover: HardcoverSession? = null,
 ) {
   /**
    * AC-3: the implicit grant's authorize URL, or `null` when no client id was configured, which
@@ -42,11 +44,24 @@ class AccountSignIn(
     get() = bangumi?.configured == true
 
   /**
+   * AC-83: whether Hardcover's OAuth public client is configured (`hako.hardcover.clientId`).
+   * Absent, the browser button is disabled and the screen names the property.
+   */
+  val hardcoverConfigured: Boolean
+    get() = hardcover?.configured == true
+
+  /**
    * AC-39: the `state` of the attempt whose authorize page was handed to the browser. It is read
    * and dropped by [signInWithBangumiRedirect], so one attempt's redirect is answered once, and a
    * state this app did not generate is refused.
    */
   private var pendingState: String? = null
+
+  /**
+   * AC-83: the `state` and PKCE `code_verifier` for one Hardcover attempt, dropped as soon as a
+   * redirect is read so a redirect cannot be replayed.
+   */
+  private var pendingHardcover: HardcoverAttempt? = null
 
   private val _changes = MutableStateFlow(0)
 
@@ -163,8 +178,71 @@ class AccountSignIn(
       }
     }
 
-  /** AC-4: signing out deletes the token and clears the signed-out flag rule 10 set. */
+  /**
+   * AC-83: one Hardcover PKCE attempt — a fresh `state` and `code_verifier` kept in memory until a
+   * redirect is read, and the authorize URL carrying `code_challenge`.
+   */
+  fun beginHardcoverSignIn(): String? {
+    val session = hardcover ?: return null
+    if (!session.configured) return null
+    val state = randomState()
+    val verifier = HardcoverAuth.generateCodeVerifier(random)
+    val challenge = HardcoverAuth.codeChallenge(verifier)
+    pendingHardcover = HardcoverAttempt(state = state, codeVerifier = verifier)
+    return session.authorizeUrl(state = state, codeChallenge = challenge)
+  }
+
+  /**
+   * AC-83: handles `hako://hardcover-auth`. Drops the pending attempt immediately; rejects any
+   * redirect with a wrong `state`, a wrong or missing `iss`, no pending attempt, or no `code`
+   * without exchanging or storing anything.
+   */
+  suspend fun signInWithHardcoverRedirect(query: String?): SignInResult {
+    val session = hardcover
+    val attempt = pendingHardcover.also { pendingHardcover = null }
+    val result =
+      when (val redirect = HardcoverRedirect.parseRedirect(query)) {
+        is HardcoverRedirect.Redirect.Code ->
+          when {
+            session == null ||
+              attempt == null ||
+              redirect.state != attempt.state ||
+              redirect.iss != HardcoverAuth.ISSUER -> SignInResult.Mismatched
+            else -> signInWithHardcoverCode(session, redirect.code, attempt.codeVerifier)
+          }
+        is HardcoverRedirect.Redirect.Denied -> SignInResult.Rejected
+        HardcoverRedirect.Redirect.Missing -> SignInResult.Mismatched
+      }
+    report(TrackerId.HARDCOVER, result)
+    return result
+  }
+
+  private suspend fun signInWithHardcoverCode(
+    session: HardcoverSession,
+    code: String,
+    codeVerifier: String,
+  ): SignInResult =
+    when (val exchange = session.exchange(code, codeVerifier)) {
+      is TrackerResult.Failed ->
+        when (exchange.failure) {
+          TrackerFailure.Unauthorized,
+          is TrackerFailure.Rejected -> SignInResult.Rejected
+          TrackerFailure.Transient,
+          is TrackerFailure.RateLimited -> SignInResult.Unchecked
+        }
+      is TrackerResult.Ok -> {
+        val signedIn = signIn(TrackerId.HARDCOVER, exchange.value.accessToken)
+        if (signedIn is SignInResult.SignedIn) session.remember(exchange.value)
+        signedIn
+      }
+    }
+
+  /**
+   * AC-4 and AC-83: signing out revokes Hardcover's OAuth grant best-effort, then always deletes
+   * the local token/grant and clears the signed-out flag rule 10 set.
+   */
   suspend fun signOut(tracker: TrackerId) {
+    if (tracker == TrackerId.HARDCOVER) hardcover?.revoke()
     repository.signOut(tracker)
     _changes.value += 1
   }
@@ -187,6 +265,8 @@ class AccountSignIn(
   /** AC-39: 256 random bits, base64url, so one attempt's state cannot be guessed from another's. */
   private fun randomState(): String =
     Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
+
+  private data class HardcoverAttempt(val state: String, val codeVerifier: String)
 
   private companion object {
     val random = SecureRandom()

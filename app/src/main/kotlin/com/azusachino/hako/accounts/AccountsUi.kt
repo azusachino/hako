@@ -127,6 +127,7 @@ private fun AccountRow(
   ) {
     Text(text = tracker.label(), style = MaterialTheme.typography.titleMedium)
   }
+  if (account.browserSignIn) BrowserSignInButton(account, browserAuthorizeUrl)
   if (account.tokenField) {
     OutlinedTextField(
       value = account.tokenInput,
@@ -144,7 +145,6 @@ private fun AccountRow(
       Text("Sign in")
     }
   }
-  if (account.browserSignIn) BrowserSignInButton(account, browserAuthorizeUrl)
 }
 
 /**

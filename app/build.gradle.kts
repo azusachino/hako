@@ -69,6 +69,13 @@ val bangumiClientId: String = localProperty("hako.bangumi.clientId")
 
 val bangumiClientSecret: String = localProperty("hako.bangumi.clientSecret")
 
+/**
+ * AC-83: Hardcover's OAuth 2.1 public client id, read from gitignored `local.properties` as
+ * `hako.hardcover.clientId` (no client secret). Absent, the build still succeeds and the Hardcover
+ * browser button is disabled.
+ */
+val hardcoverClientId: String = localProperty("hako.hardcover.clientId")
+
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
@@ -90,6 +97,7 @@ android {
     buildConfigField("String", "ANILIST_CLIENT_ID", quoted(aniListClientId))
     buildConfigField("String", "BANGUMI_CLIENT_ID", quoted(bangumiClientId))
     buildConfigField("String", "BANGUMI_CLIENT_SECRET", quoted(bangumiClientSecret))
+    buildConfigField("String", "HARDCOVER_CLIENT_ID", quoted(hardcoverClientId))
   }
 
   signingConfigs {
