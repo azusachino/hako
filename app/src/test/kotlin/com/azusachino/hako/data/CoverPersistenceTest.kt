@@ -291,7 +291,7 @@ class CoverPersistenceTest {
     assertNotNull(born)
     assertNull(repository.library().first().cover(A1))
 
-    bangumi.entry = PULLED
+    bangumi.collectionEntries = listOf(PULLED)
     repository.pull()
 
     assertEquals(PULLED.coverUrl, repository.library().first().cover(A1))

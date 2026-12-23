@@ -21,6 +21,7 @@ import com.azusachino.hako.search.openTarget
 import com.azusachino.hako.search.ownedBy
 import com.azusachino.hako.search.row
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
@@ -94,8 +95,10 @@ class ExplorePresenter(
     // by offset, AniList by page number — whether the tracker has no more pages (an empty page says
     // so), and the one retained read — a new page, a retry, a tag or source swap cancels the
     // still-outstanding one, so an old answer can never write into the new page list.
-    var selectedSource by remember { mutableStateOf(ExploreScreen.Source.BANGUMI) }
-    var selectedTag by remember { mutableStateOf<String?>(null) }
+    // The owner's choices — source, tag and day — outlive a page pushed above the tab, so Back
+    // returns to the grid they left; the session cache answers its pages.
+    var selectedSource by rememberRetained { mutableStateOf(ExploreScreen.Source.BANGUMI) }
+    var selectedTag by rememberRetained { mutableStateOf<String?>(null) }
     var offset by remember { mutableStateOf(0) }
     var page by remember { mutableStateOf(1) }
     var endReached by remember { mutableStateOf(false) }
@@ -114,7 +117,7 @@ class ExplorePresenter(
     var calendarDays by remember {
       mutableStateOf(emptyMap<Int, List<SearchScreen.Row>>())
     }
-    var selectedDay by remember { mutableStateOf(today) }
+    var selectedDay by rememberRetained { mutableStateOf(today) }
     var calendarLoading by remember { mutableStateOf(false) }
     var calendarFailed by remember { mutableStateOf(false) }
     var calendarError by remember { mutableStateOf<ExploreScreen.Error?>(null) }
