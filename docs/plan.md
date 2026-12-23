@@ -146,21 +146,21 @@ The Kazumi-study implementation slices of [design.md](design.md) §14, Explore f
 - Slices 1 -> 2 -> 3 -> 4 -> 5 form the serial spine; once Slice 5 lands, Slices 6, 7, 8, and 10 can run in parallel lanes with disjoint `Owns` directories.
 - Slice 9 depends on Slice 8's `Add & Track` sheet entry point for related works; Slice 11 removes legacy `inbox/` once Slice 6 replaces it with Home triage.
 
-## v0.5 (proposed)
+## v0.5
 
-**Status: proposed 2026-12-23, waiting for the owner's decisions below.** The evidence is in [the December 2026 landscape](research/2026-12-23-landscape.md).
-The goal is a hako that syncs quickly and politely, runs as a real release build, and is quicker to log from.
-Acceptance criteria get their `AC-n` numbers in slice 1, once the owner settles the scope.
+**Status: accepted by the owner on 2026-12-23**, with the decisions below. The evidence is in [the December 2026 landscape](research/2026-12-23-landscape.md).
+The goal is a hako that syncs quickly and politely, runs as a real release build, and signs in to every tracker through the browser.
+Acceptance criteria get their `AC-n` numbers in slice 1.
 
-### Decisions for the owner
+### Owner decisions, 2026-12-23
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 | --- | --- | --- |
 | D1 | Which key signs the release build? | A new key, kept outside the repository and backed up. The first install replaces the debug build, so back up in hako, uninstall, install, restore, then sign in again |
-| D2 | Install Android SDK Platform 37.1 on the build machine? | Yes. It releases both held-back pins |
-| D3 | Register hako as a Hardcover OAuth app? | Yes: type *Mobile, desktop, or CLI*, redirect `hako://hardcover-auth`, Device Authorization Grant off |
-| D4 | Add a home screen widget? Widgets are out of scope in v0.1 to v0.3 | Yes: it makes +1 one tap from the home screen |
-| D5 | Sync scores? They are out of scope in v0.1 and v0.3 | Not in v0.5. It needs a new sync rule and three score formats, so it gets its own spec first |
+| D2 | Install Android SDK Platform 37.1 on the build machine? | Yes; installed 2026-12-23 |
+| D3 | Register hako as a Hardcover OAuth app? | Yes, by the owner: type *Mobile, desktop, or CLI*, redirect `hako://hardcover-auth`, Device Authorization Grant off, scopes `read:me:content`, `read:catalog`, `read:library`, `write:library` and `offline_access`. The client id goes in `local.properties` as `hako.hardcover.clientId` |
+| D4 | Add a home screen widget? | No |
+| D5 | Sync scores? | After v0.5 is live. It needs a new sync rule and three score formats, so it gets its own spec first |
 
 ### Slices
 
@@ -179,21 +179,20 @@ Test names are proposals until slice 1 records them in [verification.md](verific
 | 8 | **Screenshot tests.** Roborazzi over Home, Collection (grid and list), Explore, Search, Detail and Stats, light and dark, with fixed data and no network covers | `app/src/test/`, Gradle files, `Makefile` | 5 | `make check` verifies the images, and moving one element on purpose makes it fail |
 | 9 | **Hardcover OAuth.** Authorization code with PKCE, checked `state` and `iss`, only the scopes hako uses. One refresh at a time, and the new refresh token is stored before the new access token is used. An existing pasted token works until it expires | `trackers/` Hardcover auth, `accounts/`, `settings/trackers/` | 1, D3 | `MockEngine` tests cover the exchange, a wrong `state`, two callers causing one refresh, and a rejected refresh signing out with owed writes kept |
 | 10 | **Auth Tab for all three sign-ins.** `androidx.browser` Auth Tab, with the present redirect filters kept for the fallback | `accounts/`, `MainActivity.kt` | 9 | Tests cover result, cancel and fallback, and one redirect is never handled twice |
-| 11 | **Widget.** A Glance list of current titles with +1, through `HakoRepository.increment`, so rules 1, 2 and 13 hold unchanged. It redraws after a local log or a pull | new `widget/`, `AndroidManifest.xml` | 1, 5, D4 | Tests show a tap writes one log row and one owed write per link; on an emulator the widget works with the app closed and offline |
-| 12 | **Airing today.** Home marks a tracked title that Bangumi's weekly calendar lists for today. It reuses Explore's calendar read and session cache; no notification | `home/`, `explore/` | 1 | A fixed clock shows the mark on the right day only, and a failed calendar read leaves Home as it is now |
-| 13 | **Shared-element covers and stock components.** Design §14 slices 5 and 6: a cover flies from card to detail, and Material 3's stable `ButtonGroup` replaces `ConnectedButtonGroup.kt` | `shell/`, `ui/components/`, card call sites | 5, 8 | Design §14's own done-when for both, plus updated screenshots |
-| 14 | **Journey and owner check.** Extend `E2eJourneyTest` with Back to search, and with the widget if D4 is yes; add the live-check steps | `app/src/androidTest/`, `docs/verification.md` | all chosen slices | `make validate` and `make e2e` exit 0, then the owner signs off on the release build |
+| 11 | **Airing today.** Home marks a tracked title that Bangumi's weekly calendar lists for today. It reuses Explore's calendar read and session cache; no notification | `home/`, `explore/` | 1 | A fixed clock shows the mark on the right day only, and a failed calendar read leaves Home as it is now |
+| 12 | **Shared-element covers and stock components.** Design §14 slices 5 and 6: a cover flies from card to detail, and Material 3's stable `ButtonGroup` replaces `ConnectedButtonGroup.kt` | `shell/`, `ui/components/`, card call sites | 5, 8 | Design §14's own done-when for both, plus updated screenshots |
+| 13 | **Journey and owner check.** Extend `E2eJourneyTest` with Back to search; add the live-check steps | `app/src/androidTest/`, `docs/verification.md` | all chosen slices | `make validate` and `make e2e` exit 0, then the owner signs off on the release build |
 
 ### Order
 
 1. **Fix first:** 2, 3, 4. They repair what exists, need no new dependency, and 3 and 4 lower the risk of AniList blocking the app.
 2. **Foundation:** 5, 6, 7, 8. The release build comes early, so every later phone check runs on what the owner keeps.
 3. **Sign-in:** 9, 10.
-4. **Everyday use:** 11, 12, 13.
-5. **Close:** 14.
+4. **Everyday use:** 11, 12.
+5. **Close:** 13.
 
 Slice 2 needs no owner decision and can start at once. Slices 3 and 4 change sync rules, so their spec text lands in the same commit as the code if slice 1 has not landed yet.
-If v0.5 has to shrink, drop 12 first, then 13, then 10.
+If v0.5 has to shrink, drop 11 first, then 12, then 10.
 
 ### Risks
 

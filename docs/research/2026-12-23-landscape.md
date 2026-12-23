@@ -1,6 +1,6 @@
 # Landscape, December 2026: Android, trackers and comparable apps
 
-Researched 2026-12-23 against `main` at `300b18f`, to feed [the v0.5 plan](../plan.md#v05-proposed).
+Researched 2026-12-23 against `main` at `300b18f`, to feed [the v0.5 plan](../plan.md#v05).
 Each finding is **sourced** (a first-party page or release), **read** (from hako's code) or **inferred**.
 Nothing here was run or measured on a phone.
 
@@ -44,7 +44,7 @@ Nothing here was run or measured on a phone.
 | R8 | From AGP 9.3, `optimization { enable = true }` turns on code and resource shrinking ([guide](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization)) | **Adopt.** hako has no release configuration at all |
 | Splash screen | The system draws it from the theme's window background ([guide](https://developer.android.com/develop/ui/views/launch/splash-screen)) | **Adopt.** hako's launch theme is fixed to light |
 | Auth Tab | A browser tab that returns the OAuth redirect through a callback. It supports custom schemes, needs Chrome 137 and falls back to a Custom Tab ([guide](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab)) | **Adopt** together with Hardcover's OAuth |
-| Glance 1.2.0 | Stable since 2026-08-26, with generated widget previews ([releases](https://developer.android.com/jetpack/androidx/releases/glance)). Its AAR needs only compileSdk 35 | **Adopt** if the owner wants a widget |
+| Glance 1.2.0 | Stable since 2026-08-26, with generated widget previews ([releases](https://developer.android.com/jetpack/androidx/releases/glance)). Its AAR needs only compileSdk 35 | **Skip.** The owner decided against a widget on 2026-12-23 |
 | Android 17 | Handoff, Live Update semantic colors, `JobDebugInfo` ([features](https://developer.android.com/about/versions/17/features)) | **Skip.** hako has no ongoing activity to show, and one phone |
 
 ## Libraries hako already uses
