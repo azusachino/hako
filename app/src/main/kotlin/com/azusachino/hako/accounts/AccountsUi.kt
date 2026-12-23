@@ -10,29 +10,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.shell.HakoScreenScaffold
@@ -134,26 +128,13 @@ private fun AccountRow(
     Text(text = tracker.label(), style = MaterialTheme.typography.titleMedium)
   }
   if (account.tokenField) {
-    val tokenState = rememberTextFieldState(initialText = account.tokenInput)
-    val currentTokenInput by rememberUpdatedState(account.tokenInput)
-    LaunchedEffect(account.tokenInput) {
-      if (tokenState.text.toString() != account.tokenInput) {
-        tokenState.setTextAndPlaceCursorAtEnd(account.tokenInput)
-      }
-    }
-    LaunchedEffect(tokenState) {
-      snapshotFlow { tokenState.text.toString() }
-        .collect { text ->
-          if (text != currentTokenInput) {
-            eventSink(AccountsScreen.Event.EditToken(tracker, text))
-          }
-        }
-    }
-    OutlinedSecureTextField(
-      state = tokenState,
+    OutlinedTextField(
+      value = account.tokenInput,
+      onValueChange = { eventSink(AccountsScreen.Event.EditToken(tracker, it)) },
       modifier = Modifier.fillMaxWidth(),
       label = { Text("Personal access token") },
-      textObfuscationMode = TextObfuscationMode.Hidden,
+      singleLine = true,
+      visualTransformation = PasswordVisualTransformation(),
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
     Button(

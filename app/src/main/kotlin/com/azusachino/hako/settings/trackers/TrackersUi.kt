@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -24,16 +21,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,6 +35,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.accounts.label
@@ -269,26 +263,13 @@ private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.
       text = "Paste the personal token this account issues.",
       style = MaterialTheme.typography.bodyMedium,
     )
-    val tokenState = rememberTextFieldState(initialText = state.tokenInput)
-    val currentTokenInput by rememberUpdatedState(state.tokenInput)
-    LaunchedEffect(state.tokenInput) {
-      if (tokenState.text.toString() != state.tokenInput) {
-        tokenState.setTextAndPlaceCursorAtEnd(state.tokenInput)
-      }
-    }
-    LaunchedEffect(tokenState) {
-      snapshotFlow { tokenState.text.toString() }
-        .collect { text ->
-          if (text != currentTokenInput) {
-            state.eventSink(TrackersScreen.Event.EditToken(text))
-          }
-        }
-    }
-    OutlinedSecureTextField(
-      state = tokenState,
+    OutlinedTextField(
+      value = state.tokenInput,
+      onValueChange = { state.eventSink(TrackersScreen.Event.EditToken(it)) },
       modifier = Modifier.fillMaxWidth(),
       label = { Text("Personal access token") },
-      textObfuscationMode = TextObfuscationMode.Hidden,
+      singleLine = true,
+      visualTransformation = PasswordVisualTransformation(),
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
     sheet.tokenPageUrl?.let { url ->
