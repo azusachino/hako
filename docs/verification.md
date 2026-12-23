@@ -119,6 +119,7 @@ The gates stay `make check`, `make validate`, and `make e2e`. Each v0.4 slice is
 | Criteria | Evidence |
 | --- | --- |
 | AC-79 | `:core` `PullCollectionTest` (`nLinkedTitlesAllPresentCauseZeroReadsAndOneCollectionPerKind`, `oneAbsentLinkOnCompleteCollectionsCausesExactlyOneReadAndMarksMissing`, `aFailedCollectionMarksNothingMissingCausesNoFallbackReadsAndCostsOnlyItsLinks`, `aCollectionUnauthorizedMarksTrackerSignedOutAndStopsReadingIt`, `anAlreadyMissingLinkIsNotReadAgainUntilItReappearsInCollection`) and `:app` `PullCollectionTest` (`onePullReadsEachCollectionOncePerKindForBothMergeAndRule14`, `aPullPreservesDisplayDataWhenCollectionReadingOmitsCoverOrTitles`), plus `PullScaleTest` and `MidPullChangeTest` |
+| AC-80 | `:core` `RateLimitTest` (`a429InACollectionReadStopsThatTrackerMarksNothingMissingAndLetsOtherTrackersFinish`, `a429InASingleConfirmationReadStopsThatTrackerAndMarksNothingMissing`, `a429DuringDrainStopsThatTrackerKeepsUnattemptedAttemptsAndLetsOtherTrackerFinish`, `a429DuringDrainReadStopsThatTrackerAndKeepsUnattemptedAttempts`) and `:app` `RateLimitTest` (`a429OnTheFirstTrackerStopsItForTheWholePullWhileTheSecondFinishes`, `aLaterPullOrDrainInsideRetryAfterSendsNothingAndOneAfterItResumes`, `a429DuringDrainBlocksLaterPullUntilRetryAfterAndReschedulesUnattemptedWrites`) |
 
 ## Owner live check
 

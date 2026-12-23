@@ -14,6 +14,7 @@ import com.azusachino.hako.core.model.TrackerResult
 import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -29,43 +30,82 @@ private val BACKOFF: List<Duration> = listOf(30.seconds, 2.minutes, 10.minutes, 
  * - [readings]: one [PullReading] per resolved link, from the collection snapshot or, for an absent
  *   non-missing link on a tracker whose collections all completed, its single confirmation read;
  * - [collections]: the succeeded collections per tracker and kind, reused by Rule 14 so one pull
- *   never downloads a collection twice.
+ *   never downloads a collection twice;
+ * - [rateLimitedUntil]: any tracker that answered 429 during this fetch, with the instant its
+ *   `Retry-After` expires.
  */
 data class PullFetch(
   val state: SyncState,
   val readings: List<PullReading>,
   val collections: Map<TrackerId, Map<Kind, List<RemoteEntry>>>,
+  val rateLimitedUntil: Map<TrackerId, Instant> = emptyMap(),
+)
+
+/** A drain's resulting state plus any tracker rate-limit deadlines learned during the run. */
+data class DrainResult(
+  val state: SyncState,
+  val rateLimitedUntil: Map<TrackerId, Instant> = emptyMap(),
 )
 
 /** The only part of the engine that talks to a tracker: reads before writes, then rules 3 and 4. */
 class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
   /** Rules 3, 4 and 10: drain every owed write that is due. */
-  suspend fun drain(state: SyncState, tokens: Map<TrackerId, String>, now: Instant): SyncState {
+  suspend fun drain(
+    state: SyncState,
+    tokens: Map<TrackerId, String>,
+    now: Instant,
+    rateLimitedUntil: Map<TrackerId, Instant> = emptyMap(),
+  ): SyncState = drainResult(state, tokens, now, rateLimitedUntil).state
+
+  /**
+   * Rules 3, 4 and 10: drain every owed write that is due, stopping any tracker on its first
+   * [TrackerFailure.RateLimited] answer and returning every rate-limit deadline learned.
+   */
+  suspend fun drainResult(
+    state: SyncState,
+    tokens: Map<TrackerId, String>,
+    now: Instant,
+    rateLimitedUntil: Map<TrackerId, Instant> = emptyMap(),
+  ): DrainResult {
     var next = state
+    val limited = rateLimitedUntil.toMutableMap()
+    val stopped = limited.filterValues { !it.isBefore(now) }.keys.toMutableSet()
     for (item in state.items) {
       for (pending in item.links) {
         val current = next.item(item.id) ?: break
         val link = current.link(pending.tracker) ?: continue
         val owed = link.owed ?: continue
         if (link.tracker in next.signedOut) continue
-        if (owed.dueAt?.isAfter(now) == true) continue
         // A rejected write is never retried; only a new log action replaces it.
         if (owed.failure is TrackerFailure.Rejected) continue
         val tracker = trackers[link.tracker] ?: continue
         val token = tokens[link.tracker] ?: continue
+        if (link.tracker in stopped) {
+          val until = limited[link.tracker] ?: now
+          next = next.withLink(item.id, link.copy(owed = deferRateLimited(owed, until, now)))
+          continue
+        }
+        if (owed.dueAt?.isAfter(now) == true) continue
         val drained = drainLink(current, link, owed, tracker, token, now)
         next = next.withLink(item.id, drained)
         if (drained.owed?.failure == TrackerFailure.Unauthorized) {
           next = next.copy(signedOut = next.signedOut + link.tracker)
         }
+        val rateLimited = drained.owed?.failure as? TrackerFailure.RateLimited
+        if (rateLimited != null) {
+          stopped += link.tracker
+          val until =
+            drained.owed.dueAt ?: now.plusMillis(rateLimited.retryAfter.inWholeMilliseconds)
+          limited[link.tracker] = maxOf(limited[link.tracker] ?: until, until)
+        }
       }
     }
-    return next
+    return DrainResult(next, limited)
   }
 
   /** A pull reads each tracker's collections; rule 7's merge is in [SyncEngine.mergePull]. */
   suspend fun pull(state: SyncState, tokens: Map<TrackerId, String>, now: Instant): SyncState {
-    val fetch = readAll(state, tokens)
+    val fetch = readAll(state, tokens, now)
     return SyncEngine.mergePull(fetch.state, fetch.readings, now)
   }
 
@@ -74,19 +114,25 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
    * marked on the way. Reads each signed-in tracker's collection at most once per kind so both the
    * merge and Rule 14 share one snapshot; a link absent from the snapshot is read on its own only
    * when every collection that tracker has for its kinds was read completely and the link is not
-   * already marked missing (rule 11). Runs outside any database transaction (the pullstall report
-   * of 2026-12-20); what the readings decide is merged later onto commit-time state.
+   * already marked missing (rule 11). The first [TrackerFailure.RateLimited] stops that tracker for
+   * the rest of the run while other trackers finish normally. Runs outside any database transaction
+   * (the pullstall report of 2026-12-20); what the readings decide is merged later onto commit-time
+   * state.
    */
   suspend fun readAll(
     state: SyncState,
     tokens: Map<TrackerId, String>,
+    now: Instant = Instant.EPOCH,
+    rateLimitedUntil: Map<TrackerId, Instant> = emptyMap(),
   ): PullFetch {
     var next = state
+    val limited = rateLimitedUntil.toMutableMap()
+    val stopped = limited.filterValues { !it.isBefore(now) }.keys.toMutableSet()
     val collections = mutableMapOf<TrackerId, Map<Kind, List<RemoteEntry>>>()
     val completeTrackers = mutableSetOf<TrackerId>()
 
     for (trackerId in TrackerId.entries) {
-      if (trackerId in next.signedOut) continue
+      if (trackerId in next.signedOut || trackerId in stopped) continue
       val tracker = trackers[trackerId] ?: continue
       val token = tokens[trackerId] ?: continue
       val expectedKinds = Kind.entries.filter { trackerId in it.trackers }
@@ -96,9 +142,18 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
         when (val read = tracker.collection(token, kind)) {
           is TrackerResult.Failed -> {
             allComplete = false
-            if (read.failure is TrackerFailure.Unauthorized) {
-              next = next.copy(signedOut = next.signedOut + trackerId)
-              break
+            when (val failure = read.failure) {
+              is TrackerFailure.Unauthorized -> {
+                next = next.copy(signedOut = next.signedOut + trackerId)
+                break
+              }
+              is TrackerFailure.RateLimited -> {
+                stopped += trackerId
+                val until = now.plusMillis(failure.retryAfter.inWholeMilliseconds)
+                limited[trackerId] = maxOf(limited[trackerId] ?: until, until)
+                break
+              }
+              else -> {}
             }
           }
           is TrackerResult.Ok -> perKind[kind] = read.value
@@ -107,7 +162,7 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
       if (trackerId !in next.signedOut && perKind.isNotEmpty()) {
         collections[trackerId] = perKind
       }
-      if (allComplete && trackerId !in next.signedOut) {
+      if (allComplete && trackerId !in next.signedOut && trackerId !in stopped) {
         completeTrackers += trackerId
       }
     }
@@ -115,7 +170,7 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
     val readings = mutableListOf<PullReading>()
     for (item in state.items) {
       for (link in item.links) {
-        if (link.tracker in next.signedOut) continue
+        if (link.tracker in next.signedOut || link.tracker in stopped) continue
         val tracker = trackers[link.tracker] ?: continue
         val token = tokens[link.tracker] ?: continue
         val fromSnapshot =
@@ -127,15 +182,23 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
         if (link.tracker !in completeTrackers || link.missing) continue
         when (val read = tracker.read(token, link.remoteId)) {
           is TrackerResult.Failed ->
-            if (read.failure is TrackerFailure.Unauthorized) {
-              next = next.copy(signedOut = next.signedOut + link.tracker)
-              collections.remove(link.tracker)
+            when (val failure = read.failure) {
+              is TrackerFailure.Unauthorized -> {
+                next = next.copy(signedOut = next.signedOut + link.tracker)
+                collections.remove(link.tracker)
+              }
+              is TrackerFailure.RateLimited -> {
+                stopped += link.tracker
+                val until = now.plusMillis(failure.retryAfter.inWholeMilliseconds)
+                limited[link.tracker] = maxOf(limited[link.tracker] ?: until, until)
+              }
+              else -> {}
             }
           is TrackerResult.Ok -> readings += PullReading(item.id, link.tracker, read.value)
         }
       }
     }
-    return PullFetch(next, readings, collections)
+    return PullFetch(next, readings, collections, limited)
   }
 
   private suspend fun drainLink(
@@ -231,6 +294,16 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
             ),
         )
     }
+  }
+
+  /**
+   * An owed write skipped because its tracker is already rate-limited keeps its `attempts` count
+   * and gets a due time no earlier than [until], so the existing drain rescheduling picks it up.
+   */
+  private fun deferRateLimited(owed: OwedWrite, until: Instant, now: Instant): OwedWrite {
+    if (owed.dueAt?.isAfter(until) == true) return owed
+    val remaining = java.time.Duration.between(now, until).toMillis().coerceAtLeast(0L).milliseconds
+    return owed.copy(dueAt = until, failure = TrackerFailure.RateLimited(remaining))
   }
 
   private fun failed(owed: OwedWrite, failure: TrackerFailure, now: Instant): OwedWrite {

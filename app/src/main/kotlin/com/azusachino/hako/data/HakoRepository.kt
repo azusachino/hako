@@ -15,6 +15,7 @@ import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.Tracker
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.sync.AutoMerge
@@ -24,6 +25,7 @@ import com.azusachino.hako.core.sync.SyncEngine
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.sync.SyncScheduler
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -74,6 +76,12 @@ class HakoRepository(
   private val clock: () -> Instant = Instant::now,
 ) {
   private val dao = database.hakoDao()
+
+  /**
+   * AC-80: in-memory `Retry-After` deadlines per tracker. Any tracker whose deadline has not yet
+   * passed is skipped by pulls, drains, and best-effort reads until that instant.
+   */
+  private val rateLimitedUntil = ConcurrentHashMap<TrackerId, Instant>()
 
   /** Rule 1's list source: every write lands in Room and the new list arrives as an emission. */
   fun items(): Flow<List<Item>> = dao.observeItemsWithRelations().map { rows -> rows.toItems() }
@@ -639,10 +647,20 @@ class HakoRepository(
 
   /** A link's entry as the tracker holds it now, best-effort (rule 2): `null` unread or offline. */
   private suspend fun readRemote(link: Link): RemoteEntry? {
+    val now = clock()
+    if (rateLimitedUntil[link.tracker]?.isAfter(now) == true) return null
     val tracker = trackers[link.tracker] ?: return null
     val token = tokenStore.all()[link.tracker] ?: return null
     return when (val read = tracker.read(token, link.remoteId)) {
-      is TrackerResult.Failed -> null
+      is TrackerResult.Failed -> {
+        val limited = read.failure as? TrackerFailure.RateLimited
+        if (limited != null) {
+          recordRateLimits(
+            mapOf(link.tracker to now.plusMillis(limited.retryAfter.inWholeMilliseconds)),
+          )
+        }
+        null
+      }
       is TrackerResult.Ok -> read.value
     }
   }
@@ -740,7 +758,9 @@ class HakoRepository(
     val tokens = tokenStore.all().filterKeys { it in enabledPlugins() }
     // AC-26: a drained write stores the entry it re-read whole, so what that read did not carry
     // is put back before the result is saved, exactly as a pull puts it back.
-    val drained = driver.drain(stored, tokens, now).keepingDisplayDataOf(stored)
+    val result = driver.drainResult(stored, tokens, now, activeRateLimits(now))
+    recordRateLimits(result.rateLimitedUntil)
+    val drained = result.state.keepingDisplayDataOf(stored)
     return database.withWriteTransaction {
       val next = dao.readState().applyingDrain(drained, from = stored)
       dao.save(next)
@@ -768,7 +788,8 @@ class HakoRepository(
     // the decisions onto the state as it stands at commit time, the way rule14's transaction
     // applies its own planned decisions (MidPullChangeTest).
     val stored = dao.readState()
-    val fetch = driver.readAll(stored, tokens)
+    val fetch = driver.readAll(stored, tokens, now, activeRateLimits(now))
+    recordRateLimits(fetch.rateLimitedUntil)
     val readFrom = fetch.state
     val readings = fetch.readings
     // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
@@ -776,7 +797,10 @@ class HakoRepository(
     val pulled = SyncEngine.mergePull(readFrom, readings, now).keepingDisplayDataOf(stored)
     // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the merged
     // one, so the step runs again on what the merge produced, from the state it saw.
-    val drained = driver.drain(pulled, tokens, now).keepingDisplayDataOf(pulled)
+    val drainLimits = activeRateLimits(now) + fetch.rateLimitedUntil
+    val drainResult = driver.drainResult(pulled, tokens, now, drainLimits)
+    recordRateLimits(drainResult.rateLimitedUntil)
+    val drained = drainResult.state.keepingDisplayDataOf(pulled)
     val merged = database.withWriteTransaction {
       val current = dao.readState()
       // Rules 6 to 9's merge is pure, so it re-runs on the commit-time state: an edit the owner
@@ -810,7 +834,10 @@ class HakoRepository(
     // rule14 committed — anything committed between the two transactions is in the database
     // only, so its per-link outcomes are applied onto the state as it stands at commit time,
     // never saved over it (MidPullChangeTest).
-    val finalDrained = driver.drain(autoMerged, tokens, now).keepingDisplayDataOf(autoMerged)
+    val finalLimits = activeRateLimits(now) + fetch.rateLimitedUntil + drainResult.rateLimitedUntil
+    val finalDrainResult = driver.drainResult(autoMerged, tokens, now, finalLimits)
+    recordRateLimits(finalDrainResult.rateLimitedUntil)
+    val finalDrained = finalDrainResult.state.keepingDisplayDataOf(autoMerged)
     return database.withWriteTransaction {
       val next = dao.readState().applyingDrain(finalDrained, from = autoMerged)
       dao.save(next)
@@ -888,6 +915,17 @@ class HakoRepository(
   /** AC-72: the plugin ids whose pull, drain and search run, read once per step. */
   private suspend fun enabledPlugins(): Set<TrackerId> =
     plugins.enabled.first().map { it.id }.toSet()
+
+  private fun activeRateLimits(now: Instant): Map<TrackerId, Instant> {
+    rateLimitedUntil.entries.removeIf { !it.value.isAfter(now) }
+    return rateLimitedUntil.toMap()
+  }
+
+  private fun recordRateLimits(limits: Map<TrackerId, Instant>) {
+    for ((tracker, until) in limits) {
+      rateLimitedUntil.merge(tracker, until) { a, b -> maxOf(a, b) }
+    }
+  }
 
   private suspend fun HakoDao.readState(): SyncState =
     rowsToSyncState(items(), links(), owedWrites(), signInState())
