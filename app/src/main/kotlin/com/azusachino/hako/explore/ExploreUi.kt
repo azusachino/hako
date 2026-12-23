@@ -67,6 +67,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.azusachino.hako.R
 import com.azusachino.hako.search.SearchScreen
+import com.azusachino.hako.shell.LocalCoverTransition
+import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
 import com.azusachino.hako.ui.components.TonalCard
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -286,6 +288,7 @@ private fun selectedColor(selected: Boolean): Color =
 @Composable
 private fun ExploreGrid(state: ExploreScreen.State, columns: Int) {
   val gridState = rememberLazyGridState()
+  val coverTransition = LocalCoverTransition.current
   // Kazumi asks for the next page within 200px of the end (popular_page.dart:53-56): the last row
   // being on screen with less than 200px of it still below the viewport's edge is that moment. The
   // presenter answers each ask at most once, so the flow may repeat itself while it stays near the
@@ -313,7 +316,9 @@ private fun ExploreGrid(state: ExploreScreen.State, columns: Int) {
         item(span = { GridItemSpan(maxLineSpan) }) { EmptyState() }
       else ->
         items(state.cards, key = { "${it.tracker.name}:${it.remoteId}" }) { row ->
-          PosterCard(row, modifier = Modifier.fillMaxWidth()) {
+          val coverKey = "explore:grid:${row.tracker.name}:${row.remoteId}"
+          PosterCard(row, coverKey = coverKey, modifier = Modifier.fillMaxWidth()) {
+            coverTransition?.arm(coverKey)
             state.eventSink(ExploreScreen.Event.Open(row.tracker, row.remoteId))
           }
         }
@@ -441,6 +446,7 @@ private fun DaySelector(calendar: ExploreScreen.State.Calendar, onSelect: (Int) 
  */
 @Composable
 private fun DayRow(calendar: ExploreScreen.State.Calendar, onOpen: (SearchScreen.Row) -> Unit) {
+  val coverTransition = LocalCoverTransition.current
   val rows = calendar.days[calendar.selectedDay].orEmpty()
   if (rows.isEmpty()) {
     Text(
@@ -455,7 +461,13 @@ private fun DayRow(calendar: ExploreScreen.State.Calendar, onOpen: (SearchScreen
       modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("explore.calendarRow"),
     ) {
       items(rows.size) { index ->
-        PosterCard(rows[index], modifier = Modifier.width(DAY_CARD_WIDTH)) { onOpen(rows[index]) }
+        val row = rows[index]
+        val coverKey =
+          "explore:calendar:${calendar.selectedDay}:$index:${row.tracker.name}:${row.remoteId}"
+        PosterCard(row, coverKey = coverKey, modifier = Modifier.width(DAY_CARD_WIDTH)) {
+          coverTransition?.arm(coverKey)
+          onOpen(row)
+        }
       }
     }
   }
@@ -504,16 +516,19 @@ private val NEAR_END = 200.dp
 @Composable
 private fun PosterCard(
   row: SearchScreen.Row,
+  coverKey: String,
   modifier: Modifier = Modifier,
   onOpen: () -> Unit,
 ) {
+  val coverShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
   TonalCard(modifier = modifier.testTag("explore.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
       Box(
         modifier =
           Modifier.fillMaxWidth()
             .aspectRatio(POSTER_RATIO)
-            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+            .sharedCover(coverKey, coverShape)
+            .clip(coverShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .testTag("explore.cover"),
       ) {
@@ -544,7 +559,13 @@ private fun Cover(row: SearchScreen.Row) {
     Placeholder(headline)
   } else {
     SubcomposeAsyncImage(
-      model = ImageRequest.Builder(context).data(row.coverUrl).crossfade(true).build(),
+      model =
+        ImageRequest.Builder(context)
+          .data(row.coverUrl)
+          .memoryCacheKey(row.coverUrl)
+          .placeholderMemoryCacheKey(row.coverUrl)
+          .crossfade(true)
+          .build(),
       contentDescription = headline,
       contentScale = ContentScale.Crop,
       modifier = Modifier.fillMaxSize(),

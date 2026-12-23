@@ -59,6 +59,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.triage.TriageSheet
 import com.azusachino.hako.ui.CoverImage
 import com.azusachino.hako.ui.components.TonalCard
@@ -191,15 +192,21 @@ private fun DeskList(
   scope: kotlinx.coroutines.CoroutineScope,
   onKeypad: (String) -> Unit,
 ) {
+  val coverTransition = LocalCoverTransition.current
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxSize().testTag("home.list"),
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     items(state.cards, key = { it.id }) { card ->
+      val coverKey = "home:${card.id}"
       DeskCard(
         card = card,
-        onOpen = { state.eventSink(HomeScreen.Event.OpenItem(card.id)) },
+        coverKey = coverKey,
+        onOpen = {
+          coverTransition?.arm(coverKey)
+          state.eventSink(HomeScreen.Event.OpenItem(card.id))
+        },
         onIncrement = {
           state.eventSink(HomeScreen.Event.Increment(card.id))
           showUndoable(
@@ -225,6 +232,7 @@ private fun DeskList(
 @Composable
 private fun DeskCard(
   card: HomeScreen.Card,
+  coverKey: String,
   onOpen: () -> Unit,
   onIncrement: () -> Unit,
   onKeypad: () -> Unit,
@@ -235,7 +243,12 @@ private fun DeskCard(
       modifier = Modifier.padding(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      CoverImage(card.coverUrl, card.title, modifier = Modifier.size(80.dp, 120.dp))
+      CoverImage(
+        card.coverUrl,
+        card.title,
+        modifier = Modifier.size(80.dp, 120.dp),
+        sharedCoverKey = coverKey,
+      )
       Column(modifier = Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text(

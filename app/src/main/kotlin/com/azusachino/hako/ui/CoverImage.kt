@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.azusachino.hako.shell.sharedCover
 
 /**
  * AC-29, AC-31, AC-34: one cover for every screen that shows a tracker's artwork — the library
@@ -41,7 +42,12 @@ import coil3.request.crossfade
  *   default 2:3 shape.
  */
 @Composable
-fun CoverImage(url: String?, contentDescription: String, modifier: Modifier = Modifier) {
+fun CoverImage(
+  url: String?,
+  contentDescription: String,
+  modifier: Modifier = Modifier,
+  sharedCoverKey: String? = null,
+) {
   val shape = MaterialTheme.shapes.medium
   val surface = MaterialTheme.colorScheme.surfaceVariant
 
@@ -49,6 +55,7 @@ fun CoverImage(url: String?, contentDescription: String, modifier: Modifier = Mo
     modifier =
       modifier
         .aspectRatio(COVER_ASPECT_RATIO)
+        .sharedCover(sharedCoverKey, shape)
         .clip(shape)
         .background(surface)
         .testTag(CoverImageTag),
@@ -58,7 +65,13 @@ fun CoverImage(url: String?, contentDescription: String, modifier: Modifier = Mo
       CoverPlaceholder(contentDescription)
     } else {
       SubcomposeAsyncImage(
-        model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+        model =
+          ImageRequest.Builder(LocalContext.current)
+            .data(url)
+            .memoryCacheKey(url)
+            .placeholderMemoryCacheKey(url)
+            .crossfade(true)
+            .build(),
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),

@@ -1,5 +1,7 @@
 package com.azusachino.hako.shell
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -24,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -58,11 +61,13 @@ class ShellUi : Ui<ShellScreen.State> {
   @Composable
   override fun Content(state: ShellScreen.State, modifier: Modifier) {
     val navigator = rememberCircuitNavigator(state.navStack)
+    val flightTracker = remember { CoverFlightTracker() }
+    val animationsEnabled = rememberAnimationsEnabled()
     BoxWithConstraints(modifier.fillMaxSize()) {
       if (maxWidth >= EXPANDED) {
-        WideShell(state, navigator)
+        WideShell(state, navigator, flightTracker, animationsEnabled)
       } else {
-        CompactShell(state, navigator)
+        CompactShell(state, navigator, flightTracker, animationsEnabled)
       }
     }
   }
@@ -71,8 +76,14 @@ class ShellUi : Ui<ShellScreen.State> {
 /** AC-57: the rail takes over at and above 600dp of width. */
 private val EXPANDED = 600.dp
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun CompactShell(state: ShellScreen.State, navigator: Navigator) {
+private fun CompactShell(
+  state: ShellScreen.State,
+  navigator: Navigator,
+  flightTracker: CoverFlightTracker,
+  animationsEnabled: Boolean,
+) {
   Scaffold(
     modifier = Modifier.fillMaxSize(),
     // The bottom bar pads for the navigation bar and the top bar on screen — the shell's at a tab's
@@ -82,12 +93,20 @@ private fun CompactShell(state: ShellScreen.State, navigator: Navigator) {
     topBar = { ShellTopBarAtRoot(state, navigator) },
     bottomBar = { ShellNavigationBar(state) },
   ) { innerPadding ->
-    NavigableCircuitContent(
-      navigator = navigator,
-      navStack = state.navStack,
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
-      decoratorFactory = HakoNavDecoratorFactory,
-    )
+    SharedTransitionLayout(
+      modifier = Modifier.fillMaxSize().padding(innerPadding).clipToBounds(),
+    ) {
+      val decoratorFactory =
+        remember(this, flightTracker, animationsEnabled) {
+          HakoNavDecoratorFactory(this, flightTracker, animationsEnabled)
+        }
+      NavigableCircuitContent(
+        navigator = navigator,
+        navStack = state.navStack,
+        modifier = Modifier.fillMaxSize(),
+        decoratorFactory = decoratorFactory,
+      )
+    }
   }
 }
 
@@ -101,8 +120,14 @@ private fun ShellTopBarAtRoot(state: ShellScreen.State, navigator: Navigator) {
   if (state.navStack.isAtRoot) ShellTopBar(state, navigator)
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun WideShell(state: ShellScreen.State, navigator: Navigator) {
+private fun WideShell(
+  state: ShellScreen.State,
+  navigator: Navigator,
+  flightTracker: CoverFlightTracker,
+  animationsEnabled: Boolean,
+) {
   Scaffold(
     modifier = Modifier.fillMaxSize(),
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -123,16 +148,24 @@ private fun WideShell(state: ShellScreen.State, navigator: Navigator) {
         }
       }
       // AC-57: the tab content beside the rail is a 16dp left-rounded surface.
-      NavigableCircuitContent(
-        navigator = navigator,
-        navStack = state.navStack,
+      SharedTransitionLayout(
         modifier =
           Modifier.weight(1f)
             .fillMaxSize()
             .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
             .background(MaterialTheme.colorScheme.surface),
-        decoratorFactory = HakoNavDecoratorFactory,
-      )
+      ) {
+        val decoratorFactory =
+          remember(this, flightTracker, animationsEnabled) {
+            HakoNavDecoratorFactory(this, flightTracker, animationsEnabled)
+          }
+        NavigableCircuitContent(
+          navigator = navigator,
+          navStack = state.navStack,
+          modifier = Modifier.fillMaxSize(),
+          decoratorFactory = decoratorFactory,
+        )
+      }
     }
   }
 }
