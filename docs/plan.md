@@ -146,6 +146,69 @@ The Kazumi-study implementation slices of [design.md](design.md) §14, Explore f
 - Slices 1 -> 2 -> 3 -> 4 -> 5 form the serial spine; once Slice 5 lands, Slices 6, 7, 8, and 10 can run in parallel lanes with disjoint `Owns` directories.
 - Slice 9 depends on Slice 8's `Add & Track` sheet entry point for related works; Slice 11 removes legacy `inbox/` once Slice 6 replaces it with Home triage.
 
+## v0.5 (proposed)
+
+**Status: proposed 2026-12-23, waiting for the owner's decisions below.** The evidence is in [the December 2026 landscape](research/2026-12-23-landscape.md).
+The goal is a hako that syncs quickly and politely, runs as a real release build, and is quicker to log from.
+Acceptance criteria get their `AC-n` numbers in slice 1, once the owner settles the scope.
+
+### Decisions for the owner
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| D1 | Which key signs the release build? | A new key, kept outside the repository and backed up. The first install replaces the debug build, so back up in hako, uninstall, install, restore, then sign in again |
+| D2 | Install Android SDK Platform 37.1 on the build machine? | Yes. It releases both held-back pins |
+| D3 | Register hako as a Hardcover OAuth app? | Yes: type *Mobile, desktop, or CLI*, redirect `hako://hardcover-auth`, Device Authorization Grant off |
+| D4 | Add a home screen widget? Widgets are out of scope in v0.1 to v0.3 | Yes: it makes +1 one tap from the home screen |
+| D5 | Sync scores? They are out of scope in v0.1 and v0.3 | Not in v0.5. It needs a new sync rule and three score formats, so it gets its own spec first |
+
+### Slices
+
+Paths under `app/` are relative to `app/src/main/kotlin/com/azusachino/hako/`.
+Test names are proposals until slice 1 records them in [verification.md](verification.md).
+
+| # | Slice | Owns | Depends on | Done when |
+| --- | --- | --- | --- | --- |
+| 1 | **Spec first.** v0.5 scope in `intent.md`; criteria and changed sync rules in `spec.md`; evidence rows in `verification.md`; an ADR for Hardcover OAuth, which corrects ADR 0004's assumption | `docs/**` | D1 to D5 | `make check` exits 0 |
+| 2 | **Search survives Back.** Move `SearchPresenter`'s query, kind and settled results to `rememberRetained`. A search still running when the screen leaves is asked again, not retained as a dead job. Check the other presenters for the same loss | `search/`, its tests | none | A test that opens a result and goes back fails first, then passes with the same query and rows and no second request |
+| 3 | **A pull reads collections, not titles.** One collection snapshot per tracker serves both the merge and Rule 14. Only a link missing from a complete collection is read on its own, to confirm rule 11's *missing* | `core/.../sync/`, `data/HakoRepository.kt` | 1 | With N linked titles all present, a test counts zero single-entry reads during the pull's read phase; a failed or partial collection marks nothing missing; the existing Rule 14 and mid-pull tests pass |
+| 4 | **A 429 stops that tracker.** The first `RateLimited` answer ends that tracker's reads and writes for the run; the other trackers go on. The remainder waits for `Retry-After` under rule 10 | `core/.../sync/SyncDriver.kt`, `data/HakoRepository.kt`, `sync/` | 3 | Tests show no further request to the limited tracker, the others finishing, and a retry no earlier than `Retry-After` |
+| 5 | **SDK 37.1 and dependency updates.** Compose BOM 2026.12.00, Coil 3.7.0, Ktor 3.6.3, activity-compose 1.13.1; delete the two held-back comments | `gradle/libs.versions.toml`, `app/build.gradle.kts` | D2 | `make validate` and `make e2e` exit 0 |
+| 6 | **Release build.** R8 through AGP's `optimization` block, signing values from `local.properties`, a `make release` target; a checkout without a key still passes `make validate` | `app/build.gradle.kts`, `Makefile`, `CONTRIBUTING.md` | 5, D1 | The signed APK installs; sign-in, a pull, a drain, and backup and restore work on it; APK size and cold start are recorded for debug and release |
+| 7 | **Launch theme.** A day and night launch theme that also follows the app's own Light, Dark or System choice | `res/`, `AndroidManifest.xml`, `ui/theme/` | none | A cold start shows no light frame in dark mode, checked on an emulator recording for both system modes |
+| 8 | **Screenshot tests.** Roborazzi over Home, Collection (grid and list), Explore, Search, Detail and Stats, light and dark, with fixed data and no network covers | `app/src/test/`, Gradle files, `Makefile` | 5 | `make check` verifies the images, and moving one element on purpose makes it fail |
+| 9 | **Hardcover OAuth.** Authorization code with PKCE, checked `state` and `iss`, only the scopes hako uses. One refresh at a time, and the new refresh token is stored before the new access token is used. An existing pasted token works until it expires | `trackers/` Hardcover auth, `accounts/`, `settings/trackers/` | 1, D3 | `MockEngine` tests cover the exchange, a wrong `state`, two callers causing one refresh, and a rejected refresh signing out with owed writes kept |
+| 10 | **Auth Tab for all three sign-ins.** `androidx.browser` Auth Tab, with the present redirect filters kept for the fallback | `accounts/`, `MainActivity.kt` | 9 | Tests cover result, cancel and fallback, and one redirect is never handled twice |
+| 11 | **Widget.** A Glance list of current titles with +1, through `HakoRepository.increment`, so rules 1, 2 and 13 hold unchanged. It redraws after a local log or a pull | new `widget/`, `AndroidManifest.xml` | 1, 5, D4 | Tests show a tap writes one log row and one owed write per link; on an emulator the widget works with the app closed and offline |
+| 12 | **Airing today.** Home marks a tracked title that Bangumi's weekly calendar lists for today. It reuses Explore's calendar read and session cache; no notification | `home/`, `explore/` | 1 | A fixed clock shows the mark on the right day only, and a failed calendar read leaves Home as it is now |
+| 13 | **Shared-element covers and stock components.** Design §14 slices 5 and 6: a cover flies from card to detail, and Material 3's stable `ButtonGroup` replaces `ConnectedButtonGroup.kt` | `shell/`, `ui/components/`, card call sites | 5, 8 | Design §14's own done-when for both, plus updated screenshots |
+| 14 | **Journey and owner check.** Extend `E2eJourneyTest` with Back to search, and with the widget if D4 is yes; add the live-check steps | `app/src/androidTest/`, `docs/verification.md` | all chosen slices | `make validate` and `make e2e` exit 0, then the owner signs off on the release build |
+
+### Order
+
+1. **Fix first:** 2, 3, 4. They repair what exists, need no new dependency, and 3 and 4 lower the risk of AniList blocking the app.
+2. **Foundation:** 5, 6, 7, 8. The release build comes early, so every later phone check runs on what the owner keeps.
+3. **Sign-in:** 9, 10.
+4. **Everyday use:** 11, 12, 13.
+5. **Close:** 14.
+
+Slice 2 needs no owner decision and can start at once. Slices 3 and 4 change sync rules, so their spec text lands in the same commit as the code if slice 1 has not landed yet.
+If v0.5 has to shrink, drop 12 first, then 13, then 10.
+
+### Risks
+
+- **Slice 3 touches the sync contract.** A collection that was cut short must never look like deleted entries. Only a complete read may lead to *missing*, and only after the single read confirms it.
+- **Slice 6 can break at run time only.** R8 may remove code that is reached by reflection, so the slice is checked on the installed release build, not by the build passing.
+- **Slice 9 can sign the owner out.** Hardcover revokes the whole token chain when a refresh token is used twice, so a refresh whose answer was lost must ask for a new sign-in, not retry.
+- **Slice 8 images can differ between machines.** Record and verify them on the same machine until that is shown not to matter.
+
+### After v0.5
+
+- **Franchise grouping (AC-33):** needs a stored relation and a new Room version, and it should wait until pulls are cheap (slice 3).
+- **Scores (D5):** decide which side wins a conflict, and how Bangumi, AniList and Hardcover scales map, before any code.
+- **Design §14 slices 7 to 9:** recheck against the current screens first. #70 and #73 already changed the shell and the detail page.
+- **Open issues:** #32 (flaky refresh test) should be fixed with slice 9, which adds the same kind of refresh. #1 looks fixed by the single library read; confirm and close it.
+
 ## Rules for every slice
 
 - `:core` stays free of Android and network dependencies.
