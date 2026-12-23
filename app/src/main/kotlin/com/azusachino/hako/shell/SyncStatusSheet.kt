@@ -91,7 +91,7 @@ fun SyncStatusSheet(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
       )
       statuses.forEach { (tracker, status) ->
-        ListItem(headlineContent = { Text(tracker.label() + " — " + statusText(status)) })
+        ListItem { Text(tracker.label() + " — " + statusText(status)) }
       }
       FilledTonalButton(
         onClick = onSyncNow,

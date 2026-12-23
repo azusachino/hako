@@ -24,11 +24,47 @@ plain Kotlin/JVM modules, so most of it builds and tests without a device.
 | Target | Runs | When |
 | --- | --- | --- |
 | `make check` | Markdown and Kotlin formatting check, `:core` and `:trackers` tests, `:app` unit tests | Every commit |
-| `make validate` | `check`, plus Android lint and debug APK and test APK assembly | Before a pull request |
+| `make validate` | `check`, plus Android lint, debug APK, test APK, and release R8 assembly | Before a pull request |
+| `make release` | Signed, R8-optimized release APK plus `apksigner verify` | Building a release APK |
 | `make e2e` | The instrumented journey on a device named by `ANDROID_SERIAL` | When the journey changes |
 
 A failing or unexecutable gate is a blocker: say so rather than substituting an
 easier check.
+
+## Release build
+
+Release builds enable R8 optimization and resource shrinking. A checkout without
+a signing key still passes `make validate`, while `make release` requires a
+signing keystore configured in `local.properties`.
+
+1. Generate a keystore outside the repository and back it up safely:
+
+   ```sh
+   keytool -genkeypair -v \
+     -keystore /path/to/hako-release.jks \
+     -keyalg RSA -keysize 2048 -validity 10000 \
+     -alias hako
+   ```
+
+2. Add the four signing properties to gitignored `local.properties`:
+
+   ```properties
+   hako.release.storeFile=/path/to/hako-release.jks
+   hako.release.storePassword=change-me-store-password
+   hako.release.keyAlias=hako
+   hako.release.keyPassword=change-me-key-password
+   ```
+
+3. Build and verify the signed APK:
+
+   ```sh
+   make release
+   ```
+
+Keep the keystore and its passwords backed up outside the repository. Android
+requires updates to an installed app to be signed by the same key; losing the
+key means the app can only be updated by uninstalling it first (back up your
+library in hako before uninstalling).
 
 ## The spec comes first
 

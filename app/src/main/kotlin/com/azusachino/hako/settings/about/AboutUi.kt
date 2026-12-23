@@ -38,24 +38,19 @@ class AboutUi : Ui<AboutScreen.State> {
         modifier =
           Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(innerPadding),
       ) {
-        ListItem(
-          headlineContent = { Text("Version") },
-          supportingContent = { Text(state.version) },
-        )
+        ListItem(supportingContent = { Text(state.version) }) { Text("Version") }
+        HorizontalDivider()
+        ListItem(supportingContent = { Text(state.license) }) { Text("License") }
         HorizontalDivider()
         ListItem(
-          headlineContent = { Text("License") },
-          supportingContent = { Text(state.license) },
-        )
-        HorizontalDivider()
-        ListItem(
-          headlineContent = { Text("Source repository") },
           supportingContent = { Text(state.sourceUrl) },
           modifier =
             Modifier.clickable(onClickLabel = "Open source repository") {
               uriHandler.openUri(state.sourceUrl)
             },
-        )
+        ) {
+          Text("Source repository")
+        }
       }
     }
   }

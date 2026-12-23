@@ -87,7 +87,6 @@ class CollectionSettingsUi : Ui<CollectionSettingsScreen.State> {
         }
         HorizontalDivider()
         ListItem(
-          headlineContent = { Text("Progress badges") },
           supportingContent = { Text("Show each title's progress on its cover") },
           trailingContent = {
             Switch(
@@ -97,7 +96,9 @@ class CollectionSettingsUi : Ui<CollectionSettingsScreen.State> {
               },
             )
           },
-        )
+        ) {
+          Text("Progress badges")
+        }
       }
     }
   }
@@ -116,10 +117,11 @@ private fun Heading(text: String) {
 @Composable
 private fun Choice(title: String, chosen: Boolean, onChoose: () -> Unit) {
   ListItem(
-    headlineContent = { Text(title) },
     trailingContent = { RadioButton(selected = chosen, onClick = onChoose) },
     modifier = Modifier.semantics { selected = chosen }.clickable(onClick = onChoose),
-  )
+  ) {
+    Text(title)
+  }
 }
 
 /** AC-73: the tab's name on the screen, which is the Collection's own tab label. */

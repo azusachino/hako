@@ -75,7 +75,6 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
           item(span = { GridItemSpan(maxLineSpan) }) {
             // AC-44: Dynamic (wallpaper) sits below the presets, and is the offer Android 12 makes.
             ListItem(
-              headlineContent = { Text("Dynamic (wallpaper)") },
               supportingContent = { Text("Take the colors from the wallpaper") },
               trailingContent = {
                 if (state.dynamic) Icon(Icons.Filled.Check, contentDescription = "Selected")
@@ -85,7 +84,9 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
                   selected = state.dynamic,
                   onClick = { state.eventSink(AppearanceScreen.Event.ChooseDynamic) },
                 ),
-            )
+            ) {
+              Text("Dynamic (wallpaper)")
+            }
           }
         }
         item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("Theme mode") }
@@ -104,7 +105,6 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
         item(span = { GridItemSpan(maxLineSpan) }) {
           // AC-45: the toggle that draws the dark surfaces as #000000.
           ListItem(
-            headlineContent = { Text("Pure black") },
             supportingContent = { Text("Draw dark surfaces as #000000") },
             trailingContent = {
               // AC-45: the row itself is the control, so the switch draws the value and is not a
@@ -118,7 +118,9 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
                   state.eventSink(AppearanceScreen.Event.SetPureBlack(!state.pureBlack))
                 },
               ),
-          )
+          ) {
+            Text("Pure black")
+          }
         }
       }
     }

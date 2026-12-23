@@ -99,9 +99,6 @@ private fun AccountRow(
 ) {
   val tracker = account.tracker
   ListItem(
-    headlineContent = {
-      Text(text = tracker.label(), style = MaterialTheme.typography.titleMedium)
-    },
     supportingContent = {
       Column {
         Text(text = account.name ?: "Not signed in", style = MaterialTheme.typography.bodyMedium)
@@ -127,7 +124,9 @@ private fun AccountRow(
       } else {
         null
       },
-  )
+  ) {
+    Text(text = tracker.label(), style = MaterialTheme.typography.titleMedium)
+  }
   if (account.tokenField) {
     OutlinedTextField(
       value = account.tokenInput,

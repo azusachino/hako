@@ -88,8 +88,10 @@ class BackKeepsStateTest {
   fun backToSearchKeepsTheQueryAndItsAnswerAndAsksNothing() {
     bangumi.searchResults = mapOf(QUERY to listOf(Candidate("1001", "作品一")))
     show(SearchScreen)
-    awaitSearch { true }.eventSink(SearchScreen.Event.ChooseKind(Kind.MANGA))
-    awaitSearch { it.kind == Kind.MANGA }.eventSink(SearchScreen.Event.ChangeQuery(QUERY))
+    val first = awaitSearch { true }
+    act { first.eventSink(SearchScreen.Event.ChooseKind(Kind.MANGA)) }
+    val manga = awaitSearch { it.kind == Kind.MANGA }
+    act { manga.eventSink(SearchScreen.Event.ChangeQuery(QUERY)) }
     val answered = awaitSearch { it.searched && it.results.isNotEmpty() }
     val asked = bangumi.searches.size + aniList.searches.size
 
@@ -111,10 +113,12 @@ class BackKeepsStateTest {
   @Test
   fun backToExploreKeepsTheSourceTheTagAndTheDay() {
     show(ExploreScreen)
-    awaitExplore { it.cards.isNotEmpty() }.eventSink(ExploreScreen.Event.SelectTag("日常"))
-    awaitExplore { it.selectedTag == "日常" }.eventSink(ExploreScreen.Event.SelectDay(OTHER_DAY))
-    awaitExplore { it.calendar.selectedDay == OTHER_DAY }
-      .eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+    val first = awaitExplore { it.cards.isNotEmpty() }
+    act { first.eventSink(ExploreScreen.Event.SelectTag("日常")) }
+    val tagged = awaitExplore { it.selectedTag == "日常" }
+    act { tagged.eventSink(ExploreScreen.Event.SelectDay(OTHER_DAY)) }
+    val dated = awaitExplore { it.calendar.selectedDay == OTHER_DAY }
+    act { dated.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST)) }
     val chosen = awaitExplore {
       it.source == ExploreScreen.Source.ANILIST && it.cards.map { card -> card.remoteId } == ANILIST
     }
@@ -131,17 +135,21 @@ class BackKeepsStateTest {
   }
 
   /**
-   * Runs [open], waits for the work's page, then pops it and forgets what was drawn before. The
-   * writes go through a snapshot of their own, because a direct call has no input event to publish
-   * them the way a tap does.
+   * Runs [event] in a snapshot of its own, because a direct call has no input event to publish its
+   * writes the way a tap does: whether they arrive otherwise depends on the tests that ran before.
    */
+  private fun act(event: () -> Unit) {
+    compose.runOnIdle { Snapshot.withMutableSnapshot(event) }
+  }
+
+  /** Runs [open], waits for the work's page, then pops it and forgets what was drawn before. */
   private fun leaveAndReturn(open: () -> Unit) {
-    compose.runOnIdle { Snapshot.withMutableSnapshot(open) }
+    act(open)
     compose.waitUntil(TIMEOUT) { workDrawn }
     compose.waitForIdle()
     search = null
     explore = null
-    compose.runOnIdle { Snapshot.withMutableSnapshot { navStack.pop() } }
+    act { navStack.pop() }
   }
 
   private fun awaitSearch(matches: (SearchScreen.State) -> Boolean): SearchScreen.State {

@@ -1,6 +1,7 @@
 package com.azusachino.hako.di
 
 import android.app.Application
+import android.app.UiModeManager
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.work.WorkManager
@@ -36,6 +37,7 @@ import com.azusachino.hako.trackers.BangumiAuth
 import com.azusachino.hako.trackers.BangumiTracker
 import com.azusachino.hako.trackers.Collected
 import com.azusachino.hako.trackers.HardcoverTracker
+import com.azusachino.hako.ui.theme.AppNightMode
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.ContributesTo
@@ -251,6 +253,16 @@ object DataProviders {
     tokenStore: TokenStore,
     repository: HakoRepository,
   ): ImportJob = ImportJob(source, trackers, tokenStore, repository)
+
+  /**
+   * AC-81: persists the app's night mode through [UiModeManager.setApplicationNightMode] (API 31+)
+   * so the system chooses the right `values` / `values-night` launch theme before the process runs.
+   */
+  @SingleIn(AppScope::class)
+  @Provides
+  fun provideAppNightMode(application: Application): AppNightMode = AppNightMode { mode ->
+    application.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)
+  }
 
   /** AC-55: the drain, the pull and the automatic backup, all built from this graph. */
   @Provides

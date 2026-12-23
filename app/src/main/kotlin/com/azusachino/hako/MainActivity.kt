@@ -1,11 +1,15 @@
 package com.azusachino.hako
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -16,8 +20,10 @@ import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.shell.ShellScreen
 import com.azusachino.hako.sync.PeriodicPullScheduling
+import com.azusachino.hako.ui.theme.AppNightMode
 import com.azusachino.hako.ui.theme.HakoTheme
 import com.azusachino.hako.ui.theme.appearance
+import com.azusachino.hako.ui.theme.isDark
 import com.slack.circuit.foundation.CircuitCompositionLocals
 import com.slack.circuit.foundation.CircuitContent
 import kotlinx.coroutines.MainScope
@@ -42,13 +48,34 @@ class MainActivity : ComponentActivity() {
     // cancelled the request stays cancelled — and the same read is the appearance this cold start
     // draws with, so it does not flash the default scheme and switch a frame later.
     val stored = runBlocking {
-      applyStoredSyncSchedule(graph.settingsStore, graph.periodicPullScheduling)
+      applyStoredSyncSchedule(
+        graph.settingsStore,
+        graph.periodicPullScheduling,
+        graph.appNightMode,
+      )
     }
     setContent {
       // AC-44 and AC-45: and from here on every write reaches this call as a new value, so the
       // preset, the mode and Pure black change without a restart.
       val settings by graph.settingsStore.settings.collectAsState(stored)
-      HakoTheme(appearance = settings.appearance()) {
+      val appearance = settings.appearance()
+      val systemDark = isSystemInDarkTheme()
+      val dark = appearance.isDark(systemDark)
+      // AC-81: persist any mode change to UiModeManager so the next cold start's launch window
+      // matches before the process runs; AppNightMode skips no-op repeats.
+      LaunchedEffect(settings.themeMode) { graph.appNightMode.apply(settings.themeMode) }
+      // AC-81: status and navigation bar icon contrast follows the app's effective mode, not only
+      // the system's.
+      LaunchedEffect(dark) {
+        val style =
+          if (dark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+          } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+          }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+      }
+      HakoTheme(appearance = appearance, systemDark = systemDark) {
         CircuitCompositionLocals(graph.circuit) {
           // AC-28: the shell is the app's only screen; it draws the bottom navigation bar over the
           // selected destination's own back stack.
@@ -106,8 +133,10 @@ class MainActivity : ComponentActivity() {
 internal suspend fun applyStoredSyncSchedule(
   store: SettingsStore,
   scheduling: PeriodicPullScheduling,
+  nightMode: AppNightMode? = null,
 ): Settings {
   val stored = store.settings.first()
   scheduling.apply(stored)
+  nightMode?.apply(stored.themeMode)
   return stored
 }
