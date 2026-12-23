@@ -10,4 +10,10 @@
   <color name="ic_launcher_foreground">#E8F5E9</color>
   <color name="ic_launcher_accent">#4CAF50</color>
   <color name="ic_launcher_pink">#F48FB1</color>
+  <!--
+    AC-81: default preset (Kazumi green) light background for the launch window and splash screen.
+    Other presets, Dynamic (wallpaper), and Pure black may differ; the launch theme stays pinned to
+    the default preset.
+  -->
+  <color name="hako_launch_background">#F7FBF1</color>
 </resources>

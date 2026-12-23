@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!--
+    AC-81: night launch theme matching the default preset's dark background. Other presets, Dynamic
+    (wallpaper), and Pure black may differ; the launch theme stays pinned to the default preset.
+    Uses the platform splash screen (minSdk 33). Source:
+    https://developer.android.com/develop/ui/views/launch/splash-screen
+  -->
+  <style name="Theme.Hako" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/hako_launch_background</item>
+    <item name="android:windowSplashScreenBackground">@color/hako_launch_background</item>
+  </style>
+</resources>

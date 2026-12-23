@@ -7,6 +7,7 @@ import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.sync.HakoWorkerFactory
 import com.azusachino.hako.sync.PeriodicPullScheduling
 import com.azusachino.hako.sync.SyncScheduler
+import com.azusachino.hako.ui.theme.AppNightMode
 import com.slack.circuit.foundation.Circuit
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.CircuitSaver
@@ -79,6 +80,12 @@ interface AppGraph {
    * so the theme a cold start draws with is the owner's choice rather than the default.
    */
   val settingsStore: SettingsStore
+
+  /**
+   * AC-81: persists the owner's [com.azusachino.hako.settings.ThemeMode] to `UiModeManager` so the
+   * next cold start's launch window and splash screen match the app's own Light/Dark/System choice.
+   */
+  val appNightMode: AppNightMode
 
   /** The application is a graph input: Room, the token store and WorkManager need it. */
   @DependencyGraph.Factory

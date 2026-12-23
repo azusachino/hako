@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!--
+    AC-81: default preset (Kazumi green) dark background for the launch window and splash screen.
+    Other presets, Dynamic (wallpaper), and Pure black may differ; the launch theme stays pinned to
+    the default preset.
+  -->
+  <color name="hako_launch_background">#10140F</color>
+</resources>
