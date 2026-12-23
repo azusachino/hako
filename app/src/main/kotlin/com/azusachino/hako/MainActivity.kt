@@ -1,21 +1,29 @@
 package com.azusachino.hako
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.browser.auth.AuthTabIntent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import com.azusachino.hako.accounts.AniListAuth
-import com.azusachino.hako.accounts.BangumiRedirect
-import com.azusachino.hako.accounts.HardcoverRedirect
+import com.azusachino.hako.accounts.AUTH_REDIRECT_SCHEME
+import com.azusachino.hako.accounts.AuthTabOpener
+import com.azusachino.hako.accounts.LocalAuthTabOpener
+import com.azusachino.hako.accounts.authRedirectTracker
+import com.azusachino.hako.accounts.redirectDigest
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.di.AppGraph
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
@@ -38,13 +46,44 @@ class MainActivity : ComponentActivity() {
 
   private val scope = MainScope()
 
+  /**
+   * AC-84: the tracker whose Auth Tab is currently open, persisted across recreation so a
+   * verification failure result still names the right tracker.
+   */
+  private var pendingAuthTabTracker: TrackerId? = null
+
+  /**
+   * AC-84: SHA-256 digest of the last redirect intent handled by this activity, persisted in
+   * `savedInstanceState` so activity recreation (including after process death) never re-handles an
+   * old redirect intent or stores a raw token/code in the saved bundle.
+   */
+  private var lastHandledRedirectDigest: String? = null
+
+  /**
+   * AC-84: one Auth Tab launcher registered once before the activity starts, shared by both
+   * Settings → Trackers and Accounts.
+   */
+  private val authTabLauncher: ActivityResultLauncher<Intent> =
+    AuthTabIntent.registerActivityResultLauncher(this) { result ->
+      val tracker = pendingAuthTabTracker
+      pendingAuthTabTracker = null
+      scope.launch {
+        graph.accountSignIn.handleAuthTabResult(result.resultCode, result.resultUri, tracker)
+      }
+    }
+
+  private val authTabOpener = AuthTabOpener { tracker, url -> openAuthTab(tracker, url) }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // AC-35: the app draws behind the system bars, and every screen pads for them itself.
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    handleAniListRedirect(intent)
-    handleBangumiRedirect(intent)
-    handleHardcoverRedirect(intent)
+    pendingAuthTabTracker =
+      savedInstanceState?.getString(STATE_PENDING_AUTH_TAB_TRACKER)?.let { name ->
+        TrackerId.entries.firstOrNull { it.name == name }
+      }
+    lastHandledRedirectDigest = savedInstanceState?.getString(STATE_HANDLED_REDIRECT_DIGEST)
+    handleRedirectIntent(intent)
     // AC-48 and AC-45: one read of the settings file, before the activity draws. The stored Sync
     // settings schedule the periodic pull — an interval the owner chose is kept, and an *off* that
     // cancelled the request stays cancelled — and the same read is the appearance this cold start
@@ -77,23 +116,29 @@ class MainActivity : ComponentActivity() {
           }
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
       }
-      HakoTheme(appearance = appearance, systemDark = systemDark) {
-        CircuitCompositionLocals(graph.circuit) {
-          // AC-28: the shell is the app's only screen; it draws the bottom navigation bar over the
-          // selected destination's own back stack.
-          CircuitContent(screen = ShellScreen, modifier = Modifier.fillMaxSize())
+      CompositionLocalProvider(LocalAuthTabOpener provides authTabOpener) {
+        HakoTheme(appearance = appearance, systemDark = systemDark) {
+          CircuitCompositionLocals(graph.circuit) {
+            // AC-28: the shell is the app's only screen; it draws the bottom navigation bar over
+            // the selected destination's own back stack.
+            CircuitContent(screen = ShellScreen, modifier = Modifier.fillMaxSize())
+          }
         }
       }
     }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    pendingAuthTabTracker?.let { outState.putString(STATE_PENDING_AUTH_TAB_TRACKER, it.name) }
+    lastHandledRedirectDigest?.let { outState.putString(STATE_HANDLED_REDIRECT_DIGEST, it) }
   }
 
   /** `singleTop` sends the browser's redirect here instead of a second activity. */
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    handleAniListRedirect(intent)
-    handleBangumiRedirect(intent)
-    handleHardcoverRedirect(intent)
+    handleRedirectIntent(intent)
   }
 
   override fun onDestroy() {
@@ -102,37 +147,45 @@ class MainActivity : ComponentActivity() {
   }
 
   /**
-   * AC-3: the implicit grant returns `hako://anilist-auth#access_token=...`; the token is validated
-   * with AniList's `viewer` before it is stored, exactly like a pasted one.
+   * AC-84: launches [url] in an Auth Tab for scheme `hako`, catching [ActivityNotFoundException]
+   * when no browser is installed so the screen shows a message instead of crashing.
    */
-  private fun handleAniListRedirect(intent: Intent?) {
-    val data = intent?.data ?: return
-    if (data.scheme != AniListAuth.REDIRECT_SCHEME) return
-    if (data.host != AniListAuth.REDIRECT_HOST) return
-    scope.launch { graph.accountSignIn.signInWithRedirect(data.fragment) }
+  internal fun openAuthTab(
+    tracker: TrackerId,
+    url: String,
+    launcher: () -> Unit = {
+      AuthTabIntent.Builder().build().launch(authTabLauncher, Uri.parse(url), AUTH_REDIRECT_SCHEME)
+    },
+  ) {
+    pendingAuthTabTracker = tracker
+    try {
+      launcher()
+    } catch (_: ActivityNotFoundException) {
+      pendingAuthTabTracker = null
+      graph.accountSignIn.reportNoBrowser(tracker)
+    }
   }
 
   /**
-   * AC-39: Bangumi's authorization code grant returns `hako://bangumi-auth?code=...&state=...`; the
-   * code is exchanged, and the `state` decides whether it is exchanged at all. The tokens are
-   * stored by `AccountSignIn` only after Bangumi's `viewer` accepted the access token.
+   * AC-84: single redirect intent entry point for `onCreate` and `onNewIntent`. Picks the tracker
+   * by host inside [com.azusachino.hako.accounts.AccountSignIn.handleRedirectUri], skips intents
+   * replayed from history or across activity recreation, and logs nothing of the URI.
    */
-  private fun handleBangumiRedirect(intent: Intent?) {
-    val data = intent?.data ?: return
-    if (data.scheme != BangumiRedirect.REDIRECT_SCHEME) return
-    if (data.host != BangumiRedirect.REDIRECT_HOST) return
-    scope.launch { graph.accountSignIn.signInWithBangumiRedirect(data.query) }
+  private fun handleRedirectIntent(intent: Intent?) {
+    if (intent == null) return
+    if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+    val data = intent.data ?: return
+    if (authRedirectTracker(data) == null) return
+    val digest = redirectDigest(data)
+    if (digest == lastHandledRedirectDigest) return
+    lastHandledRedirectDigest = digest
+    scope.launch { graph.accountSignIn.handleRedirectUri(data) }
   }
 
-  /**
-   * AC-83: Hardcover's authorization code + PKCE grant returns
-   * `hako://hardcover-auth?code=...&state=...&iss=...`.
-   */
-  private fun handleHardcoverRedirect(intent: Intent?) {
-    val data = intent?.data ?: return
-    if (data.scheme != HardcoverRedirect.REDIRECT_SCHEME) return
-    if (data.host != HardcoverRedirect.REDIRECT_HOST) return
-    scope.launch { graph.accountSignIn.signInWithHardcoverRedirect(data.query) }
+  private companion object {
+    const val STATE_PENDING_AUTH_TAB_TRACKER = "hako.pending_auth_tab_tracker"
+
+    const val STATE_HANDLED_REDIRECT_DIGEST = "hako.handled_redirect_digest"
   }
 }
 

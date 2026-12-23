@@ -1,7 +1,5 @@
 package com.azusachino.hako.accounts
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +21,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -148,21 +145,20 @@ private fun AccountRow(
 }
 
 /**
- * AC-3 and AC-39: both browser grants open the tracker's authorize page in the browser, which comes
- * back to the manifest's filter. The URL is built on the tap, because Bangumi's carries a fresh
- * `state`; a disabled button says which build property is missing.
+ * AC-3, AC-39, and AC-84: browser grants open the tracker's authorize page in an Auth Tab over
+ * hako, falling back to Custom Tabs and the manifest filters when unsupported. The URL is built on
+ * the tap, because Bangumi's and Hardcover's carry a fresh `state` per attempt; a disabled button
+ * says which build property is missing.
  */
 @Composable
 private fun BrowserSignInButton(
   account: AccountsScreen.Account,
   browserAuthorizeUrl: (TrackerId) -> String?,
 ) {
-  val context = LocalContext.current
+  val authTabOpener = LocalAuthTabOpener.current
   Button(
     onClick = {
-      browserAuthorizeUrl(account.tracker)?.let { url ->
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-      }
+      browserAuthorizeUrl(account.tracker)?.let { url -> authTabOpener.open(account.tracker, url) }
     },
     enabled = account.browserSignInBlocked == null,
   ) {
@@ -193,4 +189,6 @@ private fun AccountsScreen.SignInMessage.text(): String =
       "That ${tracker.label()} sign-in could not be verified; nothing was saved."
     is AccountsScreen.SignInMessage.CouldNotCheck ->
       "Could not check that sign-in with ${tracker.label()}; nothing was saved."
+    is AccountsScreen.SignInMessage.NoBrowser ->
+      "No browser is installed to sign in with ${tracker.label()}."
   }

@@ -127,6 +127,9 @@ data object TrackersScreen : Screen {
 
     data class CouldNotCheck(val tracker: TrackerId) : Message
 
+    /** AC-84: no browser is installed on the device to open the Auth Tab. */
+    data class NoBrowser(val tracker: TrackerId) : Message
+
     /** AC-3: this build has no client id for that tracker, so the browser cannot be opened. */
     data class NotConfigured(val tracker: TrackerId) : Message
 

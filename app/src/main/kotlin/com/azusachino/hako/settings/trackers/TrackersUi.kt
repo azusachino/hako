@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.azusachino.hako.accounts.LocalAuthTabOpener
 import com.azusachino.hako.accounts.label
 import com.azusachino.hako.shell.HakoScreenScaffold
 import com.azusachino.hako.ui.components.TrackerLogo
@@ -69,7 +70,7 @@ import kotlinx.coroutines.launch
 class TrackersUi : Ui<TrackersScreen.State> {
   @Composable
   override fun Content(state: TrackersScreen.State, modifier: Modifier) {
-    val uriHandler = LocalUriHandler.current
+    val authTabOpener = LocalAuthTabOpener.current
     Box(modifier = modifier.fillMaxSize()) {
       HakoScreenScaffold(
         title = "Trackers",
@@ -97,7 +98,9 @@ class TrackersUi : Ui<TrackersScreen.State> {
                       !row.takesToken &&
                       row.browserSignInBlocked == null
                   ) {
-                    state.browserAuthorizeUrl(row.tracker)?.let(uriHandler::openUri)
+                    state.browserAuthorizeUrl(row.tracker)?.let { url ->
+                      authTabOpener.open(row.tracker, url)
+                    }
                   }
                 },
               )
@@ -261,6 +264,7 @@ private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.
   val clipboard = LocalClipboard.current
   val scope = rememberCoroutineScope()
   val uriHandler = LocalUriHandler.current
+  val authTabOpener = LocalAuthTabOpener.current
   Column(
     modifier = Modifier.fillMaxWidth().padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -270,7 +274,7 @@ private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.
       onClick = {
         state.browserAuthorizeUrl(sheet.tracker)?.let { url ->
           state.eventSink(TrackersScreen.Event.DismissSheet)
-          uriHandler.openUri(url)
+          authTabOpener.open(sheet.tracker, url)
         }
       },
       enabled = sheet.browserSignInBlocked == null,
@@ -327,6 +331,8 @@ private fun TrackersScreen.Message.text(): String =
       "That ${tracker.label()} sign-in could not be verified; nothing was saved."
     is TrackersScreen.Message.CouldNotCheck ->
       "Could not check that sign-in with ${tracker.label()}; nothing was saved."
+    is TrackersScreen.Message.NoBrowser ->
+      "No browser is installed to sign in with ${tracker.label()}."
     is TrackersScreen.Message.NotConfigured ->
       "Set this build's ${tracker.label()} client id to sign in with the browser."
     is TrackersScreen.Message.CannotImport ->

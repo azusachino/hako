@@ -1,5 +1,7 @@
 package com.azusachino.hako.accounts
 
+import android.net.Uri
+import androidx.browser.auth.AuthTabIntent
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
@@ -69,6 +71,12 @@ class AccountSignIn(
   private val _changes = MutableStateFlow(0)
 
   private val _redirect = MutableStateFlow<RedirectOutcome?>(null)
+
+  private val redirectLock = Any()
+
+  private val handledRedirects = LinkedHashSet<String>()
+
+  private var redirectSequence: Long = 0L
 
   /**
    * AC-1: every sign-in, sign-out and deep-link result bumps this, so a screen reloads its names.
@@ -289,9 +297,71 @@ class AccountSignIn(
     }
   }
 
+  /**
+   * AC-84: single entry point for every `hako://` OAuth redirect, whether delivered by Auth Tab's
+   * `RESULT_OK` or by `MainActivity.onNewIntent` / `onCreate`. Deduplicates by URI digest so one
+   * redirect is handled at most once even if delivered both ways.
+   */
+  suspend fun handleRedirectUri(uri: Uri?): SignInResult? {
+    val tracker = authRedirectTracker(uri) ?: return null
+    val digest = redirectDigest(uri!!)
+    val firstDelivery =
+      synchronized(redirectLock) {
+        if (!handledRedirects.add(digest)) {
+          false
+        } else {
+          while (handledRedirects.size > MAX_HANDLED_REDIRECTS) {
+            handledRedirects.remove(handledRedirects.first())
+          }
+          true
+        }
+      }
+    if (!firstDelivery) return null
+    return when (tracker) {
+      TrackerId.ANILIST -> signInWithRedirect(uri.encodedFragment)
+      TrackerId.BANGUMI -> signInWithBangumiRedirect(uri.encodedQuery)
+      TrackerId.HARDCOVER -> signInWithHardcoverRedirect(uri.encodedQuery)
+    }
+  }
+
+  /**
+   * AC-84: handles the `ActivityResultLauncher` callback from `AuthTabIntent`.
+   * - `RESULT_OK` routes through [handleRedirectUri] (the same entry point as `onNewIntent`).
+   * - `RESULT_CANCELED` shows no error, keeps any pending attempt (Custom Tabs fallback may deliver
+   *   the redirect after cancel), and never overwrites a finished sign-in result.
+   * - `RESULT_VERIFICATION_FAILED` / `RESULT_VERIFICATION_TIMED_OUT` reports the existing "could
+   *   not check" message.
+   */
+  suspend fun handleAuthTabResult(
+    resultCode: Int,
+    resultUri: Uri?,
+    tracker: TrackerId?,
+  ): SignInResult? =
+    when (resultCode) {
+      AuthTabIntent.RESULT_OK -> handleRedirectUri(resultUri)
+      AuthTabIntent.RESULT_CANCELED -> null
+      AuthTabIntent.RESULT_VERIFICATION_FAILED,
+      AuthTabIntent.RESULT_VERIFICATION_TIMED_OUT ->
+        tracker?.let {
+          report(it, SignInResult.Unchecked)
+          SignInResult.Unchecked
+        }
+      else -> null
+    }
+
+  /** AC-84: no browser is installed on the device to open the Auth Tab. */
+  fun reportNoBrowser(tracker: TrackerId) {
+    report(tracker, SignInResult.NoBrowser)
+  }
+
+  internal fun clearHandledRedirectsForTest() {
+    synchronized(redirectLock) { handledRedirects.clear() }
+  }
+
   /** AC-2 and AC-39: a browser redirect reaches the screen from here, whichever tracker sent it. */
   private fun report(tracker: TrackerId, result: SignInResult) {
-    _redirect.value = RedirectOutcome(tracker, result)
+    val sequence = synchronized(redirectLock) { ++redirectSequence }
+    _redirect.value = RedirectOutcome(tracker, result, sequence)
     _changes.value += 1
   }
 
@@ -303,13 +373,19 @@ class AccountSignIn(
 
   private companion object {
     val random = SecureRandom()
+
+    const val MAX_HANDLED_REDIRECTS: Int = 32
   }
 }
 
 /** AC-2 and AC-39: which tracker a browser redirect was for, and what it did. */
-data class RedirectOutcome(val tracker: TrackerId, val result: SignInResult)
+data class RedirectOutcome(
+  val tracker: TrackerId,
+  val result: SignInResult,
+  val sequence: Long = 0L,
+)
 
-/** What one sign-in attempt did, in the cases AC-2 and AC-39 tell apart. */
+/** What one sign-in attempt did, in the cases AC-2, AC-39, and AC-84 tell apart. */
 sealed interface SignInResult {
   data class SignedIn(val name: String) : SignInResult
 
@@ -319,4 +395,7 @@ sealed interface SignInResult {
   data object Mismatched : SignInResult
 
   data object Unchecked : SignInResult
+
+  /** AC-84: no browser activity was available to launch the Auth Tab. */
+  data object NoBrowser : SignInResult
 }

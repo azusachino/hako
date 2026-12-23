@@ -209,6 +209,7 @@ dependencies {
   implementation(libs.compose.material.icons.core)
   implementation(libs.compose.ui)
   implementation(libs.activity.compose)
+  implementation(libs.browser)
 
   /**
    * AC-44: the theme schemes come from MaterialKolor's `dynamicColorScheme` with

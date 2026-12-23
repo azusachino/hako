@@ -124,6 +124,7 @@ class AccountsPresenter(
       SignInResult.Rejected -> AccountsScreen.SignInMessage.Rejected(tracker)
       SignInResult.Mismatched -> AccountsScreen.SignInMessage.Mismatched(tracker)
       SignInResult.Unchecked -> AccountsScreen.SignInMessage.CouldNotCheck(tracker)
+      SignInResult.NoBrowser -> AccountsScreen.SignInMessage.NoBrowser(tracker)
     }
 
   /**

@@ -322,6 +322,7 @@ private fun SignInResult.message(tracker: TrackerId): TrackersScreen.Message? =
     SignInResult.Rejected -> TrackersScreen.Message.Rejected(tracker)
     SignInResult.Mismatched -> TrackersScreen.Message.Mismatched(tracker)
     SignInResult.Unchecked -> TrackersScreen.Message.CouldNotCheck(tracker)
+    SignInResult.NoBrowser -> TrackersScreen.Message.NoBrowser(tracker)
   }
 
 /**
