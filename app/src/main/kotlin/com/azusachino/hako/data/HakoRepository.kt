@@ -647,16 +647,16 @@ class HakoRepository(
 
   /** A link's entry as the tracker holds it now, best-effort (rule 2): `null` unread or offline. */
   private suspend fun readRemote(link: Link): RemoteEntry? {
-    val now = clock()
-    if (rateLimitedUntil[link.tracker]?.isAfter(now) == true) return null
+    if (rateLimitedUntil[link.tracker]?.isAfter(clock()) == true) return null
     val tracker = trackers[link.tracker] ?: return null
     val token = tokenStore.all()[link.tracker] ?: return null
     return when (val read = tracker.read(token, link.remoteId)) {
       is TrackerResult.Failed -> {
         val limited = read.failure as? TrackerFailure.RateLimited
         if (limited != null) {
+          val receivedAt = clock()
           recordRateLimits(
-            mapOf(link.tracker to now.plusMillis(limited.retryAfter.inWholeMilliseconds)),
+            mapOf(link.tracker to receivedAt.plusMillis(limited.retryAfter.inWholeMilliseconds)),
           )
         }
         null
@@ -758,7 +758,7 @@ class HakoRepository(
     val tokens = tokenStore.all().filterKeys { it in enabledPlugins() }
     // AC-26: a drained write stores the entry it re-read whole, so what that read did not carry
     // is put back before the result is saved, exactly as a pull puts it back.
-    val result = driver.drainResult(stored, tokens, now, activeRateLimits(now))
+    val result = driver.drainResult(stored, tokens, now, activeRateLimits(now), clock = clock)
     recordRateLimits(result.rateLimitedUntil)
     val drained = result.state.keepingDisplayDataOf(stored)
     return database.withWriteTransaction {
@@ -788,8 +788,10 @@ class HakoRepository(
     // the decisions onto the state as it stands at commit time, the way rule14's transaction
     // applies its own planned decisions (MidPullChangeTest).
     val stored = dao.readState()
-    val fetch = driver.readAll(stored, tokens, now, activeRateLimits(now))
+    val runStopped = mutableSetOf<TrackerId>()
+    val fetch = driver.readAll(stored, tokens, now, activeRateLimits(now), clock = clock)
     recordRateLimits(fetch.rateLimitedUntil)
+    runStopped += fetch.stopped
     val readFrom = fetch.state
     val readings = fetch.readings
     // AC-26: the merge replaces each link's confirmed entry with what the pull read, so what the
@@ -797,9 +799,11 @@ class HakoRepository(
     val pulled = SyncEngine.mergePull(readFrom, readings, now).keepingDisplayDataOf(stored)
     // AC-26: the drain re-reads each owed link and stores that fresh entry in place of the merged
     // one, so the step runs again on what the merge produced, from the state it saw.
-    val drainLimits = activeRateLimits(now) + fetch.rateLimitedUntil
-    val drainResult = driver.drainResult(pulled, tokens, now, drainLimits)
+    val drainLimits = activeRateLimits(maxOf(now, clock())) + fetch.rateLimitedUntil
+    val drainResult =
+      driver.drainResult(pulled, tokens, now, drainLimits, stopped = runStopped, clock = clock)
     recordRateLimits(drainResult.rateLimitedUntil)
+    runStopped += drainResult.stopped
     val drained = drainResult.state.keepingDisplayDataOf(pulled)
     val merged = database.withWriteTransaction {
       val current = dao.readState()
@@ -834,8 +838,10 @@ class HakoRepository(
     // rule14 committed — anything committed between the two transactions is in the database
     // only, so its per-link outcomes are applied onto the state as it stands at commit time,
     // never saved over it (MidPullChangeTest).
-    val finalLimits = activeRateLimits(now) + fetch.rateLimitedUntil + drainResult.rateLimitedUntil
-    val finalDrainResult = driver.drainResult(autoMerged, tokens, now, finalLimits)
+    val finalLimits =
+      activeRateLimits(maxOf(now, clock())) + fetch.rateLimitedUntil + drainResult.rateLimitedUntil
+    val finalDrainResult =
+      driver.drainResult(autoMerged, tokens, now, finalLimits, stopped = runStopped, clock = clock)
     recordRateLimits(finalDrainResult.rateLimitedUntil)
     val finalDrained = finalDrainResult.state.keepingDisplayDataOf(autoMerged)
     return database.withWriteTransaction {

@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
+import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
@@ -208,5 +209,56 @@ class RateLimitTest {
     val owed2 = after.item("item-2")!!.link(TrackerId.BANGUMI)!!.owed!!
     assertEquals(0, owed2.attempts)
     assertEquals(T1.plusSeconds(60), owed2.dueAt)
+  }
+
+  @Test
+  fun retryAfterCountsFromWhenThe429ArrivedAcrossCollectionAndDrain() = runTest {
+    var clock = T1
+    val inner = FakeTracker(TrackerId.BANGUMI)
+    val bangumi =
+      object : Tracker by inner {
+        override suspend fun collection(
+          token: String,
+          kind: Kind,
+        ): TrackerResult<List<RemoteEntry>> {
+          clock = T1.plusSeconds(180)
+          return TrackerResult.Failed(TrackerFailure.RateLimited(60.seconds))
+        }
+
+        override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
+          clock = T1.plusSeconds(180)
+          return TrackerResult.Failed(TrackerFailure.RateLimited(60.seconds))
+        }
+      }
+    val driver = SyncDriver(mapOf(TrackerId.BANGUMI to bangumi))
+    val state =
+      SyncState(
+        items =
+          listOf(
+            Item(
+              "item-1",
+              Kind.ANIME,
+              Status.CURRENT,
+              4,
+              12,
+              T1,
+              listOf(Link(TrackerId.BANGUMI, "b1", owed = OwedWrite(Status.CURRENT, 4))),
+            ),
+          ),
+      )
+
+    val fetch =
+      driver.readAll(state, mapOf(TrackerId.BANGUMI to "token-bangumi"), T1, clock = { clock })
+    assertEquals(T1.plusSeconds(240), fetch.rateLimitedUntil[TrackerId.BANGUMI])
+    assertTrue(TrackerId.BANGUMI in fetch.stopped)
+
+    clock = T1
+    val drained =
+      driver.drainResult(state, mapOf(TrackerId.BANGUMI to "token-bangumi"), T1, clock = { clock })
+    assertEquals(T1.plusSeconds(240), drained.rateLimitedUntil[TrackerId.BANGUMI])
+    assertEquals(
+      T1.plusSeconds(240),
+      drained.state.item("item-1")!!.link(TrackerId.BANGUMI)!!.owed!!.dueAt,
+    )
   }
 }

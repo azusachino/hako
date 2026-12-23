@@ -112,6 +112,10 @@ class PullScaleTest {
 
     override suspend fun read(token: String, remoteId: String): TrackerResult<RemoteEntry?> {
       reads.incrementAndGet()
+      // The pullstall cause 2: a read the write transaction wraps is a read that holds the one
+      // writer for the network's duration. The screens starve behind it. The baseline is the
+      // counter when the pull began, so a transaction the setup left on the books cannot answer
+      // for the pull's own.
       assertEquals(
         "a tracker read must not run inside a database transaction",
         baseline,
