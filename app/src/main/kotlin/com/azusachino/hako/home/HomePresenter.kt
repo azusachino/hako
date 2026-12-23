@@ -26,6 +26,7 @@ import com.azusachino.hako.shell.switchTab
 import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.triage.TriageSheetPresenter
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.foundation.LocalRecordLifecycle
 import com.slack.circuit.foundation.NonPausablePresenter
 import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
@@ -106,21 +107,17 @@ class HomePresenter(
           value = enabled
         }
       }
-    var calendarDays by rememberRetained(calendar) { mutableStateOf(calendar.cached()) }
-    if (calendarDays == null) {
-      calendar.cached()?.let { calendarDays = it }
-    }
-    var calendarRequested by rememberRetained(calendar) { mutableStateOf(false) }
+    var calendarDays by remember(calendar) { mutableStateOf(calendar.cached()) }
     var today by remember(clock) { mutableStateOf(LocalDate.now(clock).dayOfWeek.value) }
     val hasEligibleAnime =
       library?.items?.any {
         it.status == Status.CURRENT && it.kind == Kind.ANIME && it.link(TrackerId.BANGUMI) != null
       } == true
     val shouldReadCalendar = bangumiEnabled == true && hasEligibleAnime
+    val isActive = LocalRecordLifecycle.current.isActive
 
-    LaunchedEffect(shouldReadCalendar) {
-      if (!shouldReadCalendar || calendarRequested) return@LaunchedEffect
-      calendarRequested = true
+    LaunchedEffect(isActive, shouldReadCalendar) {
+      if (!isActive || !shouldReadCalendar) return@LaunchedEffect
       when (val result = calendar.read(force = false)) {
         is TrackerResult.Ok -> calendarDays = result.value
         // AC-85: a failure or rate limit is silent on Home — no error, no spinner, no retry loop.
@@ -139,11 +136,10 @@ class HomePresenter(
     // *sync on app open* off. Retained per screen record so starting and cancelling a predictive
     // back gesture never triggers a second app-open pull (AC-86).
     var appOpenPulled by rememberRetained { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-      if (!appOpenPulled) {
-        appOpenPulled = true
-        if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
-      }
+    LaunchedEffect(isActive) {
+      if (!isActive || appOpenPulled) return@LaunchedEffect
+      appOpenPulled = true
+      if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
     }
 
     // AC-14: the pull runs in WorkManager, so the indicator is not tied to the worker; it stops

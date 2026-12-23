@@ -21,6 +21,7 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.slack.circuit.codegen.annotations.CircuitInject
+import com.slack.circuit.foundation.LocalRecordLifecycle
 import com.slack.circuit.foundation.NonPausablePresenter
 import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
@@ -209,7 +210,9 @@ class SearchPresenter(
     // different pair cancels the standing search *before* the wait, not after it: the old job's
     // outstanding asks may otherwise write rows, failures or a stale settle straight through the
     // quiet window (the `searchJob` rule, honoured at the edit rather than at the settle).
-    LaunchedEffect(Unit) {
+    val isActive = LocalRecordLifecycle.current.isActive
+    LaunchedEffect(isActive) {
+      if (!isActive) return@LaunchedEffect
       snapshotFlow { query.trim() to kind }
         .distinctUntilChanged()
         .collectLatest { (typed, asked) ->
