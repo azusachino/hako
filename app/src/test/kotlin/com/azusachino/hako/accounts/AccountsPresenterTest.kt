@@ -219,8 +219,12 @@ class AccountsPresenterTest {
       assertTrue(bangumi.browserSignIn)
       assertNotNull(bangumi.browserSignInBlocked)
       assertNull(state.browserAuthorizeUrl(TrackerId.BANGUMI))
-      // AC-40 and AC-3: Hardcover has no browser grant of its own.
-      assertFalse(state.accounts.first { it.tracker == TrackerId.HARDCOVER }.browserSignIn)
+      // AC-83: Hardcover also carries a browser button, disabled with the property name when no
+      // client id is configured.
+      val hardcover = state.accounts.first { it.tracker == TrackerId.HARDCOVER }
+      assertTrue(hardcover.browserSignIn)
+      assertTrue(hardcover.browserSignInBlocked.orEmpty().contains("hako.hardcover.clientId"))
+      assertNull(state.browserAuthorizeUrl(TrackerId.HARDCOVER))
       cancelAndIgnoreRemainingEvents()
     }
   }

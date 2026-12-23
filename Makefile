@@ -2,7 +2,7 @@
 
 ANDROID := ./gradlew --no-daemon
 
-.PHONY: help setup fmt fmt-check check validate release e2e
+.PHONY: help setup fmt fmt-check check screenshots validate release e2e
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -18,8 +18,11 @@ fmt-check: ## Check Markdown and Kotlin formatting
 	mise exec -- rumdl check .
 	$(ANDROID) ktfmtCheck
 
-check: fmt-check ## Fast checks plus every module's unit tests
-	$(ANDROID) :core:test :trackers:test :app:testDebugUnitTest
+check: fmt-check ## Fast checks plus every module's unit tests and screenshot verification
+	$(ANDROID) :core:test :trackers:test :app:verifyRoborazziDebug
+
+screenshots: ## Record screenshot test baselines
+	$(ANDROID) :app:recordRoborazziDebug --tests 'com.azusachino.hako.screenshot.*'
 
 validate: check ## Check plus lint, debug APKs and release R8 assembly
 	$(ANDROID) :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease

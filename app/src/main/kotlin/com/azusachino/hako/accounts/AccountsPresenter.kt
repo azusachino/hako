@@ -75,7 +75,7 @@ class AccountsPresenter(
         when (tracker) {
           TrackerId.BANGUMI -> accountSignIn.beginBangumiSignIn()
           TrackerId.ANILIST -> accountSignIn.aniListAuthorizeUrl
-          TrackerId.HARDCOVER -> null
+          TrackerId.HARDCOVER -> accountSignIn.beginHardcoverSignIn()
         }
       },
       message = message,
@@ -124,6 +124,7 @@ class AccountsPresenter(
       SignInResult.Rejected -> AccountsScreen.SignInMessage.Rejected(tracker)
       SignInResult.Mismatched -> AccountsScreen.SignInMessage.Mismatched(tracker)
       SignInResult.Unchecked -> AccountsScreen.SignInMessage.CouldNotCheck(tracker)
+      SignInResult.NoBrowser -> AccountsScreen.SignInMessage.NoBrowser(tracker)
     }
 
   /**
@@ -136,7 +137,8 @@ class AccountsPresenter(
         if (accountSignIn.bangumiConfigured) null else tracker.browserSignInBlocked()
       TrackerId.ANILIST ->
         if (accountSignIn.aniListAuthorizeUrl != null) null else tracker.browserSignInBlocked()
-      TrackerId.HARDCOVER -> null
+      TrackerId.HARDCOVER ->
+        if (accountSignIn.hardcoverConfigured) null else tracker.browserSignInBlocked()
     }
 }
 

@@ -29,7 +29,19 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
 
+        <!--
+          AC-84: UI-less trampoline owning the three OAuth redirect filters so a Custom Tabs
+          fallback sitting above MainActivity in hako's task is cleared via
+          FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP instead of launching a second
+          MainActivity.
+        -->
+        <activity
+            android:name=".accounts.AuthRedirectActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <!--
               AC-3: AniList's implicit grant redirects here with its access token in the fragment.
               Source: https://docs.anilist.co/guide/auth/implicit (the redirect URI is registered
@@ -56,6 +68,19 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data android:scheme="hako" android:host="bangumi-auth" />
+            </intent-filter>
+
+            <!--
+              AC-83: Hardcover's OAuth 2.1 authorization code + PKCE grant redirects here with
+              `code`, `state` and `iss`.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="hako" android:host="hardcover-auth" />
             </intent-filter>
         </activity>
 

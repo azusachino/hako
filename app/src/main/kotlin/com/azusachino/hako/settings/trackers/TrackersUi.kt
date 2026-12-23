@@ -21,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.azusachino.hako.accounts.LocalAuthTabOpener
 import com.azusachino.hako.accounts.label
 import com.azusachino.hako.shell.HakoScreenScaffold
 import com.azusachino.hako.ui.components.TrackerLogo
@@ -68,7 +70,7 @@ import kotlinx.coroutines.launch
 class TrackersUi : Ui<TrackersScreen.State> {
   @Composable
   override fun Content(state: TrackersScreen.State, modifier: Modifier) {
-    val uriHandler = LocalUriHandler.current
+    val authTabOpener = LocalAuthTabOpener.current
     Box(modifier = modifier.fillMaxSize()) {
       HakoScreenScaffold(
         title = "Trackers",
@@ -88,10 +90,17 @@ class TrackersUi : Ui<TrackersScreen.State> {
                 row = row,
                 onClick = {
                   state.eventSink(TrackersScreen.Event.Tap(row.tracker))
-                  // AC-3: a signed-out browser row opens the tracker's authorize page; the row's
-                  // explanation covers the build that has no client id.
-                  if (!row.signedIn && row.browserSignIn && row.browserSignInBlocked == null) {
-                    state.browserAuthorizeUrl(row.tracker)?.let(uriHandler::openUri)
+                  // AC-3: a signed-out browser-only row opens the tracker's authorize page; a
+                  // tracker that also carries the temporary secondary paste opens its sheet first.
+                  if (
+                    !row.signedIn &&
+                      row.browserSignIn &&
+                      !row.takesToken &&
+                      row.browserSignInBlocked == null
+                  ) {
+                    state.browserAuthorizeUrl(row.tracker)?.let { url ->
+                      authTabOpener.open(row.tracker, url)
+                    }
                   }
                 },
               )
@@ -246,21 +255,39 @@ private fun AccountSheet(
 }
 
 /**
- * AC-40: Hardcover's sheet. The token is typed or pasted, the page it comes from opens in a
- * browser, and only the Sign in tap asks Hardcover's `viewer` whether it is a token.
+ * AC-83 and AC-40: Hardcover's sign-in sheet. Browser OAuth is the primary action (disabled with
+ * the missing property explanation when `hako.hardcover.clientId` is absent); pasting a personal
+ * access token stays below as a secondary action until the owner's live check confirms OAuth.
  */
 @Composable
 private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.State) {
   val clipboard = LocalClipboard.current
   val scope = rememberCoroutineScope()
   val uriHandler = LocalUriHandler.current
+  val authTabOpener = LocalAuthTabOpener.current
   Column(
     modifier = Modifier.fillMaxWidth().padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Text(text = sheet.tracker.label(), style = MaterialTheme.typography.titleLarge)
+    Button(
+      onClick = {
+        state.browserAuthorizeUrl(sheet.tracker)?.let { url ->
+          state.eventSink(TrackersScreen.Event.DismissSheet)
+          authTabOpener.open(sheet.tracker, url)
+        }
+      },
+      enabled = sheet.browserSignInBlocked == null,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text("Sign in with ${sheet.tracker.label()}")
+    }
+    sheet.browserSignInBlocked?.let { explanation ->
+      Text(text = explanation, style = MaterialTheme.typography.bodySmall)
+    }
+    HorizontalDivider()
     Text(
-      text = "Paste the personal token this account issues.",
+      text = "Or paste a personal access token.",
       style = MaterialTheme.typography.bodyMedium,
     )
     OutlinedTextField(
@@ -272,19 +299,21 @@ private fun TokenSheet(sheet: TrackersScreen.Sheet.Token, state: TrackersScreen.
       visualTransformation = PasswordVisualTransformation(),
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
-    sheet.tokenPageUrl?.let { url ->
-      TextButton(onClick = { uriHandler.openUri(url) }) { Text("Get a token") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      sheet.tokenPageUrl?.let { url ->
+        TextButton(onClick = { uriHandler.openUri(url) }) { Text("Get a token") }
+      }
+      TextButton(
+        onClick = {
+          scope.launch {
+            clipboard.text()?.let { text -> state.eventSink(TrackersScreen.Event.PasteToken(text)) }
+          }
+        },
+      ) {
+        Text("Paste")
+      }
     }
-    TextButton(
-      onClick = {
-        scope.launch {
-          clipboard.text()?.let { text -> state.eventSink(TrackersScreen.Event.PasteToken(text)) }
-        }
-      },
-    ) {
-      Text("Paste")
-    }
-    Button(
+    OutlinedButton(
       onClick = { state.eventSink(TrackersScreen.Event.SignInWithToken(sheet.tracker)) },
       enabled = state.tokenInput.isNotBlank(),
       modifier = Modifier.fillMaxWidth(),
@@ -302,6 +331,8 @@ private fun TrackersScreen.Message.text(): String =
       "That ${tracker.label()} sign-in could not be verified; nothing was saved."
     is TrackersScreen.Message.CouldNotCheck ->
       "Could not check that sign-in with ${tracker.label()}; nothing was saved."
+    is TrackersScreen.Message.NoBrowser ->
+      "No browser is installed to sign in with ${tracker.label()}."
     is TrackersScreen.Message.NotConfigured ->
       "Set this build's ${tracker.label()} client id to sign in with the browser."
     is TrackersScreen.Message.CannotImport ->

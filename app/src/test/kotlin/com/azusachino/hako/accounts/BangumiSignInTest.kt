@@ -31,11 +31,10 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -270,13 +269,12 @@ class BangumiSignInTest {
   }
 
   /**
-   * hako#23: two calls that reach the refresh window together make one request, and both use the
-   * grant the first stored. The token endpoint holds its answer until the test releases it, so the
-   * second caller is inside the window — past its own read of the stored grant — while the first is
-   * still waiting on Bangumi's answer.
+   * hako#23 and hako#32: two calls that reach the refresh window together make one request, and
+   * both use the grant the first stored. Both callers are held deterministically at a gate before
+   * the endpoint answers, so the interleaving never depends on the coroutine scheduler.
    */
   @Test
-  fun twoCallsInTheRefreshWindowMakeOneRefresh() = runTest {
+  fun twoCallsInTheRefreshWindowMakeOneRefresh() = runBlocking {
     tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
     tokens.saveGrant(TrackerId.BANGUMI, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
     endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
@@ -294,11 +292,11 @@ class BangumiSignInTest {
   }
 
   /**
-   * hako#23: the retry after a 401 follows the same rule — two calls refused with the same token
-   * make one refresh, and the second retries with the token that refresh stored.
+   * hako#23 and hako#32: the retry after a 401 follows the same rule — two calls refused with the
+   * same token make one refresh, and the second retries with the token that refresh stored.
    */
   @Test
-  fun twoUnauthorizedCallsMakeOneRefresh() = runTest {
+  fun twoUnauthorizedCallsMakeOneRefresh() = runBlocking {
     tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
     tokens.saveGrant(TrackerId.BANGUMI, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofDays(3))))
     endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
@@ -315,25 +313,30 @@ class BangumiSignInTest {
   }
 
   /**
-   * Two `viewer` calls through one session, both started before either finishes, answering once
-   * both have run: the token endpoint holds its answer, so a refresh either caller makes is made
-   * from inside the other's window — the interleaving a second request would need.
+   * hako#32: starts the first caller undispatched so it acquires the refresh mutex immediately,
+   * waits until its HTTP request reaches the mock endpoint and parks on the gate, then starts the
+   * second caller undispatched so it reads the pre-refresh state and blocks on the mutex before the
+   * endpoint is released.
    */
-  @OptIn(ExperimentalCoroutinesApi::class)
-  private suspend fun TestScope.twoCalls(
+  private suspend fun twoCalls(
     session: BangumiSession,
-    vararg viewers: Tracker,
-  ): List<TrackerResult<Viewer>> {
-    endpoint.hold()
-    val calls = viewers.map { viewer ->
-      backgroundScope.async { RefreshingBangumi(viewer, session).viewer(ACCESS_TOKEN) }
+    first: Tracker,
+    second: Tracker,
+  ): List<TrackerResult<Viewer>> =
+    kotlinx.coroutines.coroutineScope {
+      endpoint.hold()
+      val firstCall =
+        async(start = CoroutineStart.UNDISPATCHED) {
+          RefreshingBangumi(first, session).viewer(ACCESS_TOKEN)
+        }
+      endpoint.awaitFirstRequest()
+      val secondCall =
+        async(start = CoroutineStart.UNDISPATCHED) {
+          RefreshingBangumi(second, session).viewer(ACCESS_TOKEN)
+        }
+      endpoint.release()
+      awaitAll(firstCall, secondCall)
     }
-    // Every caller has read the stored grant by now; only then does Bangumi answer, so a second
-    // request would already have been sent.
-    advanceUntilIdle()
-    endpoint.release()
-    return calls.awaitAll()
-  }
 
   /**
    * The `state` the authorize page carries, read back out of the URL the app handed to the browser.
@@ -362,9 +365,15 @@ private class FakeTokenEndpoint {
    * The form is recorded before the wait: a request that reached the endpoint is one that was sent.
    */
   private var gate: CompletableDeferred<Unit>? = null
+  private var firstRequestArrived: CompletableDeferred<Unit>? = null
 
   fun hold() {
     gate = CompletableDeferred()
+    firstRequestArrived = CompletableDeferred()
+  }
+
+  suspend fun awaitFirstRequest() {
+    checkNotNull(firstRequestArrived).await()
   }
 
   fun release() {
@@ -385,6 +394,7 @@ private class FakeTokenEndpoint {
 
   val engine = MockEngine { request ->
     forms += text(request.body)
+    firstRequestArrived?.complete(Unit)
     gate?.await()
     respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
   }

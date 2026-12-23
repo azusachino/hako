@@ -41,6 +41,8 @@ The two ways a secret could leak into a file are closed on purpose rather than b
 
 ### Hardcover's token page is an assumption, not a finding
 
+*(Superseded on 2026-12-23 by [ADR 0006](0006-hardcover-oauth.md): Hardcover's API documents OAuth 2.1 authorization code + PKCE, so Hardcover moves to browser sign-in.)*
+
 hako's reading of Hardcover's API is that it issues personal tokens, with no OAuth flow to send the user to a browser page for.
 That reading has not been confirmed against Hardcover's current documentation, so the spec records it as the assumption behind AC-40: Hardcover keeps "Get a token" plus a paste, while Bangumi's and AniList's token fields go away (AC-3).
 If Hardcover's documentation turns out to describe an OAuth flow, Hardcover's sign-in moves to the browser and both criteria are amended; nothing else in the backup or settings design depends on it.

@@ -1,0 +1,542 @@
+package com.azusachino.hako.screenshot
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
+import com.azusachino.hako.collection.CollectionUi
+import com.azusachino.hako.core.activity.ActivitySource
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.explore.ExploreScreen
+import com.azusachino.hako.explore.ExploreUi
+import com.azusachino.hako.home.HomeScreen
+import com.azusachino.hako.home.HomeUi
+import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.item.ItemUi
+import com.azusachino.hako.search.SearchScreen
+import com.azusachino.hako.search.SearchUi
+import com.azusachino.hako.settings.CollectionTab
+import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.SortOrder
+import com.azusachino.hako.settings.ThemeMode
+import com.azusachino.hako.shell.CollectionScreen
+import com.azusachino.hako.shell.StatsScreen
+import com.azusachino.hako.stats.StatsUi
+import com.azusachino.hako.tracking.TrackingSheet
+import com.azusachino.hako.ui.theme.Appearance
+import com.azusachino.hako.ui.theme.HakoTheme
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.Instant
+import java.time.LocalDate
+import java.util.Locale
+import java.util.TimeZone
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * AC-82: visual regression tests for hako's main screens in light and dark mode (14 images).
+ *
+ * Every test renders the screen's real `Ui` inside [HakoTheme] with the default preset, a
+ * hand-written fixed state, invented titles, local cover placeholders (`coverUrl = null`, zero
+ * network), and a fixed viewport, density, locale (`en-US`), time zone (`UTC`) and clock.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class ScreenScreenshotsTest {
+  @get:Rule val compose = createComposeRule()
+
+  private lateinit var previousLocale: Locale
+  private lateinit var previousTimeZone: TimeZone
+
+  @Before
+  fun fixEnvironment() {
+    previousLocale = Locale.getDefault()
+    previousTimeZone = TimeZone.getDefault()
+    Locale.setDefault(Locale.US)
+    TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+  }
+
+  @After
+  fun restoreEnvironment() {
+    Locale.setDefault(previousLocale)
+    TimeZone.setDefault(previousTimeZone)
+  }
+
+  @Test
+  fun homeLight() =
+    capture("home_light", dark = false) { HomeUi().Content(homeState(), Modifier.fillMaxSize()) }
+
+  @Test
+  fun homeDark() =
+    capture("home_dark", dark = true) { HomeUi().Content(homeState(), Modifier.fillMaxSize()) }
+
+  @Test
+  fun collectionGridLight() =
+    capture("collection_grid_light", dark = false) {
+      CollectionUi().Content(collectionState(CollectionViewMode.GRID), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun collectionGridDark() =
+    capture("collection_grid_dark", dark = true) {
+      CollectionUi().Content(collectionState(CollectionViewMode.GRID), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun collectionListLight() =
+    capture("collection_list_light", dark = false) {
+      CollectionUi().Content(collectionState(CollectionViewMode.LIST), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun collectionListDark() =
+    capture("collection_list_dark", dark = true) {
+      CollectionUi().Content(collectionState(CollectionViewMode.LIST), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun exploreLight() =
+    capture("explore_light", dark = false) {
+      ExploreUi().Content(exploreState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun exploreDark() =
+    capture("explore_dark", dark = true) {
+      ExploreUi().Content(exploreState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun searchLight() =
+    capture("search_light", dark = false) {
+      SearchUi().Content(searchState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun searchDark() =
+    capture("search_dark", dark = true) {
+      SearchUi().Content(searchState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun detailLight() =
+    capture("detail_light", dark = false) {
+      ItemUi().Content(detailState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun detailDark() =
+    capture("detail_dark", dark = true) { ItemUi().Content(detailState(), Modifier.fillMaxSize()) }
+
+  @Test
+  fun statsLight() =
+    capture("stats_light", dark = false) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+
+  @Test
+  fun statsDark() =
+    capture("stats_dark", dark = true) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+
+  private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
+    compose.setContent {
+      HakoTheme(
+        appearance = Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT),
+        systemDark = dark,
+      ) {
+        Surface(
+          modifier = Modifier.fillMaxSize(),
+          color = MaterialTheme.colorScheme.background,
+          content = content,
+        )
+      }
+    }
+    compose.onRoot().captureRoboImage("$name.png")
+  }
+}
+
+private val FIXED_NOW: Instant = Instant.parse("2026-12-20T12:00:00Z")
+private val FIXED_TODAY: LocalDate = LocalDate.of(2026, 12, 20)
+
+private fun homeState(): HomeScreen.State =
+  HomeScreen.State(
+    cards =
+      listOf(
+        HomeScreen.Card(
+          id = "item-1",
+          title = "Clockwork Harbor",
+          coverUrl = null,
+          kind = Kind.ANIME,
+          progress = 8,
+          total = 12,
+          progressLabel = "8 / 12",
+          needsAttention = false,
+        ),
+        HomeScreen.Card(
+          id = "item-2",
+          title = "Paper Lantern Alley",
+          coverUrl = null,
+          kind = Kind.MANGA,
+          progress = 34,
+          total = 60,
+          progressLabel = "34 / 60",
+          needsAttention = true,
+        ),
+        HomeScreen.Card(
+          id = "item-3",
+          title = "Quiet Meridian",
+          coverUrl = null,
+          kind = Kind.BOOK,
+          progress = 142,
+          total = 320,
+          progressLabel = "142 / 320",
+          needsAttention = false,
+        ),
+      ),
+    inboxCount = 1,
+    triage = null,
+    refreshing = false,
+    loaded = true,
+    eventSink = {},
+  )
+
+private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.State =
+  CollectionScreen.State(
+    tab = CollectionTab.ALL,
+    kind = null,
+    query = "",
+    sort = SortOrder.LAST_UPDATED,
+    viewMode = viewMode,
+    counts =
+      mapOf(
+        CollectionTab.ALL to 6,
+        CollectionTab.CURRENT to 3,
+        CollectionTab.PLANNING to 1,
+        CollectionTab.COMPLETED to 1,
+        CollectionTab.PAUSED to 1,
+        CollectionTab.DROPPED to 0,
+      ),
+    entries =
+      listOf(
+        CollectionScreen.Entry(
+          id = "item-1",
+          title = "Clockwork Harbor",
+          coverUrl = null,
+          kind = Kind.ANIME,
+          status = Status.CURRENT,
+          progress = 8,
+          progressLabel = "8 / 12",
+        ),
+        CollectionScreen.Entry(
+          id = "item-2",
+          title = "Paper Lantern Alley",
+          coverUrl = null,
+          kind = Kind.MANGA,
+          status = Status.CURRENT,
+          progress = 34,
+          progressLabel = "34 / 60",
+        ),
+        CollectionScreen.Entry(
+          id = "item-3",
+          title = "Quiet Meridian",
+          coverUrl = null,
+          kind = Kind.BOOK,
+          status = Status.CURRENT,
+          progress = 142,
+          progressLabel = "142 / 320",
+        ),
+        CollectionScreen.Entry(
+          id = "item-4",
+          title = "Glass Orchard",
+          coverUrl = null,
+          kind = Kind.ANIME,
+          status = Status.COMPLETED,
+          progress = 24,
+          progressLabel = "24 / 24",
+        ),
+        CollectionScreen.Entry(
+          id = "item-5",
+          title = "Northbound Express",
+          coverUrl = null,
+          kind = Kind.MANGA,
+          status = Status.PLANNING,
+          progress = 0,
+          progressLabel = "0 / 48",
+        ),
+        CollectionScreen.Entry(
+          id = "item-6",
+          title = "Cedar and Ink",
+          coverUrl = null,
+          kind = Kind.BOOK,
+          status = Status.PAUSED,
+          progress = 76,
+          progressLabel = "76 / 240",
+        ),
+      ),
+    refreshing = false,
+    loaded = true,
+    eventSink = {},
+  )
+
+private fun exploreState(): ExploreScreen.State {
+  val calendarRow = { id: String, title: String ->
+    SearchScreen.Row(
+      tracker = TrackerId.BANGUMI,
+      remoteId = id,
+      kind = Kind.ANIME,
+      title = title,
+      originalTitle = null,
+      pickTitle = title,
+      coverUrl = null,
+      total = 12,
+    )
+  }
+  return ExploreScreen.State(
+    cards =
+      listOf(
+        calendarRow("t-1", "Clockwork Harbor"),
+        calendarRow("t-2", "Amber Observatory"),
+        calendarRow("t-3", "Silver Rain Station"),
+        calendarRow("t-4", "Glass Orchard"),
+        calendarRow("t-5", "Tidewater Post"),
+        calendarRow("t-6", "Winter Foundry"),
+      ),
+    source = ExploreScreen.Source.BANGUMI,
+    selectedTag = null,
+    sectionTitle = "Trending on Bangumi",
+    calendar =
+      ExploreScreen.State.Calendar(
+        days =
+          mapOf(
+            1 to listOf(calendarRow("c-1", "Monday Bell")),
+            2 to listOf(calendarRow("c-2", "Bridge of Chalk"), calendarRow("c-3", "Salt Meadow")),
+            3 to
+              listOf(
+                calendarRow("c-4", "Clockwork Harbor"),
+                calendarRow("c-5", "Paper Kite Club"),
+                calendarRow("c-6", "Evening Tram"),
+              ),
+            4 to listOf(calendarRow("c-7", "Harbor Signals")),
+            5 to listOf(calendarRow("c-8", "Lantern Pier"), calendarRow("c-9", "North Wind")),
+            6 to listOf(calendarRow("c-10", "Maple Courtyard")),
+            7 to listOf(calendarRow("c-11", "Sunday Arcade")),
+          ),
+        selectedDay = 3,
+        today = 3,
+      ),
+    loading = false,
+    loadingMore = false,
+    failed = false,
+    error = null,
+    eventSink = {},
+  )
+}
+
+private fun searchState(): SearchScreen.State =
+  SearchScreen.State(
+    kind = Kind.ANIME,
+    pinned = listOf(TrackerId.BANGUMI, TrackerId.ANILIST),
+    query = "Lantern",
+    recents = listOf("Harbor", "Meridian"),
+    results =
+      listOf(
+        SearchScreen.Row(
+          tracker = TrackerId.BANGUMI,
+          remoteId = "s-1",
+          kind = Kind.ANIME,
+          title = "Paper Lantern Alley",
+          originalTitle = "Lantern Alley Chronicles",
+          pickTitle = "Paper Lantern Alley",
+          coverUrl = null,
+          total = 12,
+          titles = Titles(original = "Paper Lantern Alley", english = "Lantern Alley Chronicles"),
+          inCollection = true,
+          itemId = "item-2",
+        ),
+        SearchScreen.Row(
+          tracker = TrackerId.ANILIST,
+          remoteId = "s-2",
+          kind = Kind.ANIME,
+          title = "Lantern Pier",
+          originalTitle = "Harbor of Lanterns",
+          pickTitle = "Lantern Pier",
+          coverUrl = null,
+          total = 24,
+        ),
+        SearchScreen.Row(
+          tracker = TrackerId.BANGUMI,
+          remoteId = "s-3",
+          kind = Kind.ANIME,
+          title = "Red Lantern Express",
+          originalTitle = null,
+          pickTitle = "Red Lantern Express",
+          coverUrl = null,
+          total = 13,
+        ),
+      ),
+    failures = emptyMap(),
+    signedOut = emptyList(),
+    searching = false,
+    searched = true,
+    eventSink = {},
+  )
+
+private fun detailState(): ItemScreen.State =
+  ItemScreen.State(
+    gone = false,
+    loaded = true,
+    title = "Clockwork Harbor",
+    coverUrl = null,
+    otherTitles = listOf("Tokei Minato", "Harbor of Gears"),
+    kind = Kind.ANIME,
+    status = Status.CURRENT,
+    progress = 8,
+    total = 12,
+    trackers =
+      listOf(
+        ItemScreen.TrackerRow(
+          tracker = TrackerId.BANGUMI,
+          title = "Clockwork Harbor",
+          status = Status.CURRENT,
+          progress = 8,
+          state = LinkSync.Synced,
+        ),
+        ItemScreen.TrackerRow(
+          tracker = TrackerId.ANILIST,
+          title = "Clockwork Harbor",
+          status = Status.CURRENT,
+          progress = 8,
+          state = LinkSync.Synced,
+        ),
+      ),
+    trackingSummary = "2 trackers · Synced",
+    tracking =
+      TrackingSheet.State(
+        itemId = "item-1",
+        kind = Kind.ANIME,
+        rows = emptyList(),
+        picking = null,
+        eventSink = {},
+      ),
+    activity =
+      listOf(
+        ItemScreen.ActivityRow(
+          summary = "+1 → 8",
+          badge = "Local",
+          source = ActivitySource.LOCAL,
+          timestamp = FIXED_NOW.minusSeconds(3600),
+        ),
+        ItemScreen.ActivityRow(
+          summary = "+1 → 7",
+          badge = "via Bangumi",
+          source = ActivitySource.REMOTE_PULL,
+          timestamp = FIXED_NOW.minusSeconds(86_400),
+        ),
+      ),
+    subject =
+      ItemScreen.Subject(
+        summary =
+          "An apprentice watchmaker arrives at a tidal port where the municipal clock regulates every ferry and market bell. Together with a cartographer, she traces a quiet fault running beneath the sea wall.",
+        tags = listOf("Slice of Life", "Mystery", "Original", "2026"),
+        date = "2026-10-04",
+        platform = "TV",
+        score = 8.4,
+        totalEpisodes = 12,
+      ),
+    bangumiId = "9001",
+    related =
+      ItemScreen.Related(
+        cards =
+          listOf(
+            ItemScreen.RelatedCard(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "9002",
+              kind = Kind.ANIME,
+              title = "Clockwork Harbor: Winter Bell",
+              relation = "Special",
+              coverUrl = null,
+              inLibrary = false,
+            ),
+            ItemScreen.RelatedCard(
+              tracker = TrackerId.BANGUMI,
+              remoteId = "9003",
+              kind = Kind.MANGA,
+              title = "Clockwork Harbor Side Stories",
+              relation = "Adaptation",
+              coverUrl = null,
+              inLibrary = true,
+            ),
+          ),
+      ),
+    correcting = null,
+    eventSink = {},
+  )
+
+private fun statsState(): StatsScreen.State {
+  val dayCounts = listOf(1, 0, 3, 2, 0, 4, 2, 1, 5, 2, 0, 3, 4, 2)
+  val days = dayCounts.mapIndexed { index, units ->
+    StatsScreen.DayUnits(FIXED_TODAY.minusDays((dayCounts.lastIndex - index).toLong()), units)
+  }
+  val weeks =
+    (11 downTo 0).map { weekOffset ->
+      (6 downTo 0).map { dayOffset ->
+        val day = FIXED_TODAY.minusDays(weekOffset * 7L + dayOffset)
+        val units = (weekOffset + dayOffset * 2) % 5
+        StatsScreen.DayUnits(day, units)
+      }
+    }
+  return StatsScreen.State(
+    completed = 28,
+    completedByKind = mapOf(Kind.ANIME to 14, Kind.MANGA to 9, Kind.BOOK to 5),
+    active = 5,
+    thisMonth = 42,
+    days = days,
+    weeks = weeks,
+    inProgressByKind = mapOf(Kind.ANIME to 2, Kind.MANGA to 2, Kind.BOOK to 1),
+    inProgressUnits = 184,
+    inProgressTotalUnits = 392,
+    recent =
+      listOf(
+        StatsScreen.RecentEntry(
+          itemId = "item-1",
+          title = "Clockwork Harbor",
+          coverUrl = null,
+          kind = Kind.ANIME,
+          summary = "+1 → 8",
+          badge = "Local",
+          timestamp = FIXED_NOW.minusSeconds(1800),
+        ),
+        StatsScreen.RecentEntry(
+          itemId = "item-2",
+          title = "Paper Lantern Alley",
+          coverUrl = null,
+          kind = Kind.MANGA,
+          summary = "+2 → 34",
+          badge = "via AniList",
+          timestamp = FIXED_NOW.minusSeconds(7200),
+        ),
+        StatsScreen.RecentEntry(
+          itemId = "item-3",
+          title = "Quiet Meridian",
+          coverUrl = null,
+          kind = Kind.BOOK,
+          summary = "+18 → 142",
+          badge = "Local",
+          timestamp = FIXED_NOW.minusSeconds(86_400),
+        ),
+      ),
+    eventSink = {},
+  )
+}

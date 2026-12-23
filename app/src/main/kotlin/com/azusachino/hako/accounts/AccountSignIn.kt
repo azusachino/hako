@@ -1,16 +1,22 @@
 package com.azusachino.hako.accounts
 
+import android.net.Uri
+import androidx.browser.auth.AuthTabIntent
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.trackers.HardcoverAuth
+import com.azusachino.hako.trackers.HardcoverTokens
 import java.security.SecureRandom
 import java.util.Base64
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Signing in and out of the three trackers, with the order AC-1 to AC-4 require: the tracker's
@@ -25,6 +31,7 @@ class AccountSignIn(
   private val repository: HakoRepository,
   aniListClientId: String?,
   private val bangumi: BangumiSession? = null,
+  private val hardcover: HardcoverSession? = null,
 ) {
   /**
    * AC-3: the implicit grant's authorize URL, or `null` when no client id was configured, which
@@ -42,15 +49,34 @@ class AccountSignIn(
     get() = bangumi?.configured == true
 
   /**
+   * AC-83: whether Hardcover's OAuth public client is configured (`hako.hardcover.clientId`).
+   * Absent, the browser button is disabled and the screen names the property.
+   */
+  val hardcoverConfigured: Boolean
+    get() = hardcover?.configured == true
+
+  /**
    * AC-39: the `state` of the attempt whose authorize page was handed to the browser. It is read
    * and dropped by [signInWithBangumiRedirect], so one attempt's redirect is answered once, and a
    * state this app did not generate is refused.
    */
   private var pendingState: String? = null
 
+  /**
+   * AC-83: the `state` and PKCE `code_verifier` for one Hardcover attempt, dropped as soon as a
+   * redirect is read so a redirect cannot be replayed.
+   */
+  private var pendingHardcover: HardcoverAttempt? = null
+
   private val _changes = MutableStateFlow(0)
 
   private val _redirect = MutableStateFlow<RedirectOutcome?>(null)
+
+  private val redirectLock = Any()
+
+  private val handledRedirects = LinkedHashSet<String>()
+
+  private var redirectSequence: Long = 0L
 
   /**
    * AC-1: every sign-in, sign-out and deep-link result bumps this, so a screen reloads its names.
@@ -75,11 +101,20 @@ class AccountSignIn(
    * leaves [TokenStore] untouched and reports rejection; a transient failure leaves it untouched
    * too, because the app could not check the token rather than knowing it is bad.
    */
-  suspend fun signIn(tracker: TrackerId, token: String): SignInResult {
+  suspend fun signIn(tracker: TrackerId, token: String): SignInResult =
+    signIn(tracker, token, hardcoverTokens = null)
+
+  private suspend fun signIn(
+    tracker: TrackerId,
+    token: String,
+    hardcoverTokens: HardcoverTokens?,
+  ): SignInResult {
     val pasted = token.trim()
     if (pasted.isEmpty()) return SignInResult.Rejected
     val client = trackers[tracker] ?: return SignInResult.Unchecked
-    return when (val viewer = client.viewer(pasted)) {
+    val viewer =
+      if (client is RefreshingHardcover) client.validateViewer(pasted) else client.viewer(pasted)
+    return when (viewer) {
       is TrackerResult.Failed ->
         when (viewer.failure) {
           TrackerFailure.Unauthorized,
@@ -88,7 +123,16 @@ class AccountSignIn(
           is TrackerFailure.RateLimited -> SignInResult.Unchecked
         }
       is TrackerResult.Ok -> {
-        tokenStore.save(tracker, pasted)
+        if (tracker == TrackerId.HARDCOVER) {
+          if (hardcover != null) {
+            hardcover.replace(pasted, hardcoverTokens)
+          } else {
+            tokenStore.deleteGrant(TrackerId.HARDCOVER)
+            tokenStore.save(TrackerId.HARDCOVER, pasted)
+          }
+        } else {
+          tokenStore.save(tracker, pasted)
+        }
         // AC-4: a tracker a 401 marked signed out now gets its owed writes retried.
         repository.signIn(tracker)
         _changes.value += 1
@@ -163,10 +207,85 @@ class AccountSignIn(
       }
     }
 
-  /** AC-4: signing out deletes the token and clears the signed-out flag rule 10 set. */
+  /**
+   * AC-83: one Hardcover PKCE attempt — a fresh `state` and `code_verifier` kept in memory until a
+   * redirect is read, and the authorize URL carrying `code_challenge`.
+   */
+  fun beginHardcoverSignIn(): String? {
+    val session = hardcover ?: return null
+    if (!session.configured) return null
+    val state = randomState()
+    val verifier = HardcoverAuth.generateCodeVerifier(random)
+    val challenge = HardcoverAuth.codeChallenge(verifier)
+    pendingHardcover = HardcoverAttempt(state = state, codeVerifier = verifier)
+    return session.authorizeUrl(state = state, codeChallenge = challenge)
+  }
+
+  /**
+   * AC-83: handles `hako://hardcover-auth`. Drops the pending attempt immediately; rejects any
+   * redirect with a wrong `state`, a wrong or missing `iss`, no pending attempt, or no `code`
+   * without exchanging or storing anything.
+   */
+  suspend fun signInWithHardcoverRedirect(query: String?): SignInResult {
+    val session = hardcover
+    val attempt = pendingHardcover.also { pendingHardcover = null }
+    val result =
+      when (val redirect = HardcoverRedirect.parseRedirect(query)) {
+        is HardcoverRedirect.Redirect.Code ->
+          when {
+            session == null ||
+              attempt == null ||
+              redirect.state != attempt.state ||
+              redirect.iss != HardcoverAuth.ISSUER -> SignInResult.Mismatched
+            else -> signInWithHardcoverCode(session, redirect.code, attempt.codeVerifier)
+          }
+        is HardcoverRedirect.Redirect.Denied -> SignInResult.Rejected
+        HardcoverRedirect.Redirect.Missing -> SignInResult.Mismatched
+      }
+    report(TrackerId.HARDCOVER, result)
+    return result
+  }
+
+  private suspend fun signInWithHardcoverCode(
+    session: HardcoverSession,
+    code: String,
+    codeVerifier: String,
+  ): SignInResult =
+    when (val exchange = session.exchange(code, codeVerifier)) {
+      is TrackerResult.Failed ->
+        when (exchange.failure) {
+          TrackerFailure.Unauthorized,
+          is TrackerFailure.Rejected -> SignInResult.Rejected
+          TrackerFailure.Transient,
+          is TrackerFailure.RateLimited -> SignInResult.Unchecked
+        }
+      is TrackerResult.Ok ->
+        signIn(
+          tracker = TrackerId.HARDCOVER,
+          token = exchange.value.accessToken,
+          hardcoverTokens = exchange.value,
+        )
+    }
+
+  /**
+   * AC-4 and AC-83: signing out deletes local tokens and clears the signed-out flag first under
+   * [NonCancellable] (so leaving the screen cannot abort local cleanup), then revokes Hardcover's
+   * OAuth grant best-effort with a bounded timeout.
+   */
   suspend fun signOut(tracker: TrackerId) {
-    repository.signOut(tracker)
-    _changes.value += 1
+    if (tracker == TrackerId.HARDCOVER) {
+      val refreshToken =
+        withContext(NonCancellable) {
+          val token = hardcover?.clearLocal()
+          repository.signOut(tracker)
+          _changes.value += 1
+          token
+        }
+      hardcover?.revokeToken(refreshToken)
+    } else {
+      repository.signOut(tracker)
+      _changes.value += 1
+    }
   }
 
   private suspend fun name(tracker: TrackerId): String? {
@@ -178,9 +297,61 @@ class AccountSignIn(
     }
   }
 
+  /**
+   * AC-84: single entry point for every `hako://` OAuth redirect, whether delivered by Auth Tab's
+   * `RESULT_OK` or by `MainActivity.onNewIntent` / `onCreate`. Deduplicates by URI digest so one
+   * redirect is handled at most once even if delivered both ways.
+   */
+  suspend fun handleRedirectUri(uri: Uri?): SignInResult? {
+    val tracker = authRedirectTracker(uri) ?: return null
+    val digest = redirectDigest(uri!!)
+    val firstDelivery =
+      synchronized(redirectLock) {
+        if (!handledRedirects.add(digest)) {
+          false
+        } else {
+          while (handledRedirects.size > MAX_HANDLED_REDIRECTS) {
+            handledRedirects.remove(handledRedirects.first())
+          }
+          true
+        }
+      }
+    if (!firstDelivery) return null
+    return when (tracker) {
+      TrackerId.ANILIST -> signInWithRedirect(uri.encodedFragment)
+      TrackerId.BANGUMI -> signInWithBangumiRedirect(uri.encodedQuery)
+      TrackerId.HARDCOVER -> signInWithHardcoverRedirect(uri.encodedQuery)
+    }
+  }
+
+  /**
+   * AC-84: handles the `ActivityResultLauncher` callback from `AuthTabIntent`.
+   * - `RESULT_OK` with a URI routes through [handleRedirectUri] (the same entry point as
+   *   `onNewIntent`).
+   * - Every other result is silent: `RESULT_CANCELED` shows no error, keeps any pending attempt
+   *   (Custom Tabs fallback may deliver the redirect after cancel), and never overwrites a finished
+   *   sign-in result; `RESULT_VERIFICATION_FAILED` and `RESULT_VERIFICATION_TIMED_OUT` are
+   *   documented only for HTTPS redirects, which hako does not use (custom scheme `hako`).
+   */
+  suspend fun handleAuthTabResult(resultCode: Int, resultUri: Uri?): SignInResult? =
+    when (resultCode) {
+      AuthTabIntent.RESULT_OK -> handleRedirectUri(resultUri)
+      else -> null
+    }
+
+  /** AC-84: no browser is installed on the device to open the Auth Tab. */
+  fun reportNoBrowser(tracker: TrackerId) {
+    report(tracker, SignInResult.NoBrowser)
+  }
+
+  internal fun clearHandledRedirectsForTest() {
+    synchronized(redirectLock) { handledRedirects.clear() }
+  }
+
   /** AC-2 and AC-39: a browser redirect reaches the screen from here, whichever tracker sent it. */
   private fun report(tracker: TrackerId, result: SignInResult) {
-    _redirect.value = RedirectOutcome(tracker, result)
+    val sequence = synchronized(redirectLock) { ++redirectSequence }
+    _redirect.value = RedirectOutcome(tracker, result, sequence)
     _changes.value += 1
   }
 
@@ -188,15 +359,23 @@ class AccountSignIn(
   private fun randomState(): String =
     Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
 
+  private data class HardcoverAttempt(val state: String, val codeVerifier: String)
+
   private companion object {
     val random = SecureRandom()
+
+    const val MAX_HANDLED_REDIRECTS: Int = 32
   }
 }
 
 /** AC-2 and AC-39: which tracker a browser redirect was for, and what it did. */
-data class RedirectOutcome(val tracker: TrackerId, val result: SignInResult)
+data class RedirectOutcome(
+  val tracker: TrackerId,
+  val result: SignInResult,
+  val sequence: Long = 0L,
+)
 
-/** What one sign-in attempt did, in the cases AC-2 and AC-39 tell apart. */
+/** What one sign-in attempt did, in the cases AC-2, AC-39, and AC-84 tell apart. */
 sealed interface SignInResult {
   data class SignedIn(val name: String) : SignInResult
 
@@ -206,4 +385,7 @@ sealed interface SignInResult {
   data object Mismatched : SignInResult
 
   data object Unchecked : SignInResult
+
+  /** AC-84: no browser activity was available to launch the Auth Tab. */
+  data object NoBrowser : SignInResult
 }

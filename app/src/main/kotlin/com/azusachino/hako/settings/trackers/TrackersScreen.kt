@@ -96,8 +96,16 @@ data object TrackersScreen : Screen {
       val canImport: Boolean = false,
     ) : Sheet
 
-    /** AC-40: Hardcover's token, typed or pasted, and the page it is copied from. */
-    data class Token(val tracker: TrackerId, val tokenPageUrl: String?) : Sheet
+    /**
+     * AC-83 and AC-40: Hardcover's sign-in sheet. Browser OAuth is the primary action (disabled
+     * with [browserSignInBlocked] naming `hako.hardcover.clientId` when absent); pasting a personal
+     * access token stays as a secondary action until the owner's live check confirms OAuth.
+     */
+    data class Token(
+      val tracker: TrackerId,
+      val tokenPageUrl: String?,
+      val browserSignInBlocked: String? = null,
+    ) : Sheet
   }
 
   /**
@@ -118,6 +126,9 @@ data object TrackersScreen : Screen {
     data class Mismatched(val tracker: TrackerId) : Message
 
     data class CouldNotCheck(val tracker: TrackerId) : Message
+
+    /** AC-84: no browser is installed on the device to open the Auth Tab. */
+    data class NoBrowser(val tracker: TrackerId) : Message
 
     /** AC-3: this build has no client id for that tracker, so the browser cannot be opened. */
     data class NotConfigured(val tracker: TrackerId) : Message

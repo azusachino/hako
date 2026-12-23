@@ -68,6 +68,9 @@ data object AccountsScreen : Screen {
     data class Mismatched(val tracker: TrackerId) : SignInMessage
 
     data class CouldNotCheck(val tracker: TrackerId) : SignInMessage
+
+    /** AC-84: no browser is installed on the device to open the Auth Tab. */
+    data class NoBrowser(val tracker: TrackerId) : SignInMessage
   }
 
   sealed interface Event : CircuitUiEvent {

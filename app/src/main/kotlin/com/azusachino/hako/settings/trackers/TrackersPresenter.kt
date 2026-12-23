@@ -136,7 +136,7 @@ class TrackersPresenter(
         when (tracker) {
           TrackerId.BANGUMI -> accountSignIn.beginBangumiSignIn()
           TrackerId.ANILIST -> accountSignIn.aniListAuthorizeUrl
-          TrackerId.HARDCOVER -> null
+          TrackerId.HARDCOVER -> accountSignIn.beginHardcoverSignIn()
         }
       },
       eventSink = { event ->
@@ -155,11 +155,17 @@ class TrackersPresenter(
                       canImport = ImportEntry.importsCollection(row.tracker),
                     )
                 }
-              // AC-40: Hardcover's token is the one paste left.
+              // AC-83 and AC-40: Hardcover's sheet offers browser OAuth as the main action and
+              // keeps pasting a personal token as a secondary action until the owner's live check.
               row.takesToken -> {
                 tokenInput = ""
                 message = null
-                sheet = TrackersScreen.Sheet.Token(row.tracker, row.tracker.tokenPageUrl())
+                sheet =
+                  TrackersScreen.Sheet.Token(
+                    tracker = row.tracker,
+                    tokenPageUrl = row.tracker.tokenPageUrl(),
+                    browserSignInBlocked = row.browserSignInBlocked,
+                  )
               }
               // AC-3: a browser row is opened by the composable; a build without the client id
               // cannot, so the list says which property is missing.
@@ -297,12 +303,12 @@ class TrackersPresenter(
       TrackerId.HARDCOVER -> null
     }
 
-  /** AC-3 and AC-39: whether this build carries the client id that tracker's grant needs. */
+  /** AC-3, AC-39 and AC-83: whether this build carries the client id that tracker's grant needs. */
   private fun browserReady(tracker: TrackerId): Boolean =
     when (tracker) {
       TrackerId.BANGUMI -> accountSignIn.bangumiConfigured
       TrackerId.ANILIST -> accountSignIn.aniListAuthorizeUrl != null
-      TrackerId.HARDCOVER -> false
+      TrackerId.HARDCOVER -> accountSignIn.hardcoverConfigured
     }
 }
 
@@ -316,6 +322,7 @@ private fun SignInResult.message(tracker: TrackerId): TrackersScreen.Message? =
     SignInResult.Rejected -> TrackersScreen.Message.Rejected(tracker)
     SignInResult.Mismatched -> TrackersScreen.Message.Mismatched(tracker)
     SignInResult.Unchecked -> TrackersScreen.Message.CouldNotCheck(tracker)
+    SignInResult.NoBrowser -> TrackersScreen.Message.NoBrowser(tracker)
   }
 
 /**

@@ -1,6 +1,9 @@
 package com.azusachino.hako.data
 
+import com.azusachino.hako.core.model.TrackerId
 import java.io.File
+import java.nio.file.Files
+import java.time.Instant
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -57,6 +60,22 @@ class BackupRulesTest {
 
     assertTrue(manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""))
     assertTrue(manifest.contains("android:fullBackupContent=\"@xml/backup_rules\""))
+  }
+
+  /** AC-83: Hardcover's refresh token grant lives inside the backup-excluded `tokens/` dir. */
+  @Test
+  fun hardcoverGrantLivesInsideTheExcludedTokenDirectory() {
+    val tempRoot = Files.createTempDirectory("hako-backup-rules").toFile()
+    try {
+      val tokenDir = File(tempRoot, TokenStore.DIR_NAME)
+      val store = TokenStore(tokenDir)
+      store.save(TrackerId.HARDCOVER, "hc_at_test")
+      store.saveGrant(TrackerId.HARDCOVER, TokenGrant("hc_rt_test", Instant.EPOCH))
+      assertTrue(File(tokenDir, "hardcover").isFile)
+      assertTrue(File(tokenDir, "hardcover.grant").isFile)
+    } finally {
+      tempRoot.deleteRecursively()
+    }
   }
 
   /** The `exclude` element for [domain] (and [section], when given) whose path is the token one. */

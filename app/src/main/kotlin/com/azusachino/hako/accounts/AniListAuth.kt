@@ -32,7 +32,7 @@ object AniListAuth {
   }
 
   fun parseRedirect(fragment: String?): Redirect {
-    val parameters = parameters(fragment)
+    val parameters = parameters(fragment) ?: return Redirect.Missing
     val error = parameters["error"]?.takeIf { it.isNotBlank() }
     if (error != null) {
       return Redirect.Denied(parameters["error_description"]?.takeIf { it.isNotBlank() } ?: error)
@@ -41,16 +41,20 @@ object AniListAuth {
     return Redirect.Token(token)
   }
 
-  private fun parameters(fragment: String?): Map<String, String> =
-    fragment
-      .orEmpty()
-      .split('&')
-      .mapNotNull { part ->
-        val separator = part.indexOf('=')
-        if (separator <= 0) null
-        else decode(part.substring(0, separator)) to decode(part.substring(separator + 1))
-      }
-      .toMap()
+  private fun parameters(fragment: String?): Map<String, String>? =
+    try {
+      fragment
+        .orEmpty()
+        .split('&')
+        .mapNotNull { part ->
+          val separator = part.indexOf('=')
+          if (separator <= 0) null
+          else decode(part.substring(0, separator)) to decode(part.substring(separator + 1))
+        }
+        .toMap()
+    } catch (_: IllegalArgumentException) {
+      null
+    }
 
   private fun decode(value: String): String = URLDecoder.decode(value, "UTF-8")
 }

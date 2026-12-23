@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.ksp)
   alias(libs.plugins.metro)
+  alias(libs.plugins.roborazzi)
   alias(libs.plugins.ktfmt)
 }
 
@@ -68,6 +69,13 @@ val bangumiClientId: String = localProperty("hako.bangumi.clientId")
 
 val bangumiClientSecret: String = localProperty("hako.bangumi.clientSecret")
 
+/**
+ * AC-83: Hardcover's OAuth 2.1 public client id, read from gitignored `local.properties` as
+ * `hako.hardcover.clientId` (no client secret). Absent, the build still succeeds and the Hardcover
+ * browser button is disabled.
+ */
+val hardcoverClientId: String = localProperty("hako.hardcover.clientId")
+
 fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
@@ -89,6 +97,7 @@ android {
     buildConfigField("String", "ANILIST_CLIENT_ID", quoted(aniListClientId))
     buildConfigField("String", "BANGUMI_CLIENT_ID", quoted(bangumiClientId))
     buildConfigField("String", "BANGUMI_CLIENT_SECRET", quoted(bangumiClientSecret))
+    buildConfigField("String", "HARDCOVER_CLIENT_ID", quoted(hardcoverClientId))
   }
 
   signingConfigs {
@@ -128,7 +137,18 @@ android {
     targetCompatibility = JavaVersion.VERSION_17
   }
 
-  testOptions { unitTests.isIncludeAndroidResources = true }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware" }
+    }
+  }
+}
+
+roborazzi {
+  outputDir.set(file("src/test/screenshots"))
+  @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
+  compare { outputDir.set(layout.buildDirectory.dir("outputs/roborazzi/compare")) }
 }
 
 tasks.register("verifyReleaseSigningConfig") {
@@ -189,6 +209,7 @@ dependencies {
   implementation(libs.compose.material.icons.core)
   implementation(libs.compose.ui)
   implementation(libs.activity.compose)
+  implementation(libs.browser)
 
   /**
    * AC-44: the theme schemes come from MaterialKolor's `dynamicColorScheme` with
@@ -242,6 +263,9 @@ dependencies {
    * <https://github.com/android/android-test/issues/2507>.
    */
   testImplementation(libs.espresso.core)
+  testImplementation(libs.roborazzi)
+  testImplementation(libs.roborazzi.compose)
+  testImplementation(libs.roborazzi.junit.rule)
 
   androidTestImplementation(libs.androidx.test.junit)
   androidTestImplementation(libs.androidx.test.runner)
