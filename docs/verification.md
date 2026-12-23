@@ -122,6 +122,13 @@ The gates stay `make check`, `make validate`, and `make e2e`. Each v0.4 slice is
 | AC-79 | `:core` `PullCollectionTest` (`nLinkedTitlesAllPresentCauseZeroReadsAndOneCollectionPerKind`, `oneAbsentLinkOnCompleteCollectionsCausesExactlyOneReadAndMarksMissing`, `aFailedCollectionMarksNothingMissingCausesNoFallbackReadsAndCostsOnlyItsLinks`, `aCollectionUnauthorizedMarksTrackerSignedOutAndStopsReadingIt`, `anAlreadyMissingLinkIsNotReadAgainUntilItReappearsInCollection`) and `:app` `PullCollectionTest` (`onePullReadsEachCollectionOncePerKindForBothMergeAndRule14`, `aPullPreservesDisplayDataWhenCollectionReadingOmitsCoverOrTitles`), plus `PullScaleTest` and `MidPullChangeTest` |
 | AC-80 | `:core` `RateLimitTest` (`a429InACollectionReadStopsThatTrackerMarksNothingMissingAndLetsOtherTrackersFinish`, `a429InASingleConfirmationReadStopsThatTrackerAndMarksNothingMissing`, `a429DuringDrainStopsThatTrackerKeepsUnattemptedAttemptsAndLetsOtherTrackerFinish`, `a429DuringDrainReadStopsThatTrackerAndKeepsUnattemptedAttempts`, `retryAfterCountsFromWhenThe429ArrivedAcrossCollectionAndDrain`) and `:app` `RateLimitTest` (`a429OnTheFirstTrackerStopsItForTheWholePullWhileTheSecondFinishes`, `aLaterPullOrDrainInsideRetryAfterSendsNothingAndOneAfterItResumes`, `a429DuringDrainBlocksLaterPullUntilRetryAfterAndReschedulesUnattemptedWrites`, `a429ReceivedThreeMinutesIntoAPullCountsRetryAfterFromArrival`, `a429ReceivedThreeMinutesIntoADrainCountsRetryAfterAndDueAtFromArrival`, `aTrackerStoppedBy429StaysStoppedForTheWholePullEvenIfAnotherTrackerOutlastsRetryAfter`) |
 
+### Release build measurement (2026-12-23)
+
+Measured on an API 35 emulator (not a physical phone) on 2026-12-23, comparing the debug APK to the signed, R8-optimized release APK (`cd752a6`):
+
+- **APK size:** 56.2 MB (debug) → 5.1 MB (release)
+- **Cold start (median of 5 launches):** 1230 ms (debug) → 620 ms (release)
+
 ## Owner live check
 
 Run by the owner on a real device with real accounts, after `make validate` and `make e2e` pass; agents cannot do this because it needs the owner's tokens.

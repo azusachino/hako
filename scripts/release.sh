@@ -14,28 +14,32 @@ find_apksigner() {
     command -v apksigner
     return 0
   fi
-  local sdk_dir candidate
-  for sdk_dir in \
-    "${ANDROID_HOME:-}" \
-    "${ANDROID_SDK_ROOT:-}" \
-    "/opt/homebrew/share/android-commandlinetools" \
-    "$HOME/Library/Android/sdk" \
-    "$HOME/Android/Sdk"; do
-    [[ -n "$sdk_dir" && -d "$sdk_dir/build-tools" ]] || continue
+
+  local sdk_dir="${ANDROID_HOME:-}"
+  if [[ -z "$sdk_dir" && -f "local.properties" ]]; then
+    sdk_dir="$(
+      awk '/^[[:space:]]*sdk\.dir[[:space:]]*=/{sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); gsub(/\\:/, ":"); gsub(/\\\\/, "\\"); print; exit}' local.properties
+    )"
+  fi
+
+  if [[ -z "$sdk_dir" ]]; then
+    echo "Android SDK not found: set ANDROID_HOME or sdk.dir in local.properties" >&2
+    return 1
+  fi
+
+  local candidate=""
+  if [[ -d "$sdk_dir/build-tools" ]]; then
     candidate="$(find "$sdk_dir/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-    if [[ -n "$candidate" && -x "$candidate" ]]; then
-      echo "$candidate"
-      return 0
-    fi
-  done
-  return 1
+  fi
+
+  if [[ -z "$candidate" || ! -x "$candidate" ]]; then
+    echo "apksigner not found in Android SDK build-tools (checked ANDROID_HOME / sdk.dir in local.properties)" >&2
+    return 1
+  fi
+
+  echo "$candidate"
 }
 
-apksigner_bin="$(find_apksigner || true)"
-if [[ -z "$apksigner_bin" ]]; then
-  echo "apksigner not found on PATH or in Android SDK build-tools" >&2
-  exit 1
-fi
-
+apksigner_bin="$(find_apksigner)"
 echo "APK: $apk"
 "$apksigner_bin" verify --verbose "$apk"
