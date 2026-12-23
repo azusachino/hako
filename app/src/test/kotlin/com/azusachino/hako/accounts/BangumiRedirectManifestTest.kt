@@ -24,7 +24,7 @@ class BangumiRedirectManifestTest {
 
     assertTrue(
       "No activity answers ${BangumiRedirect.REDIRECT_URI}",
-      handlers.any { it.activityInfo.name.endsWith("MainActivity") },
+      handlers.any { it.activityInfo.name.endsWith("AuthRedirectActivity") },
     )
   }
 }

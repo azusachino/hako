@@ -8,7 +8,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
-/** AC-83: the manifest answers `hako://hardcover-auth` in [com.azusachino.hako.MainActivity]. */
+/** AC-83: the manifest answers `hako://hardcover-auth` in [AuthRedirectActivity]. */
 @RunWith(RobolectricTestRunner::class)
 class HardcoverRedirectManifestTest {
   @Test
@@ -20,7 +20,7 @@ class HardcoverRedirectManifestTest {
 
     assertTrue(
       "No activity answers ${HardcoverRedirect.REDIRECT_URI}",
-      handlers.any { it.activityInfo.name.endsWith("MainActivity") },
+      handlers.any { it.activityInfo.name.endsWith("AuthRedirectActivity") },
     )
   }
 }
