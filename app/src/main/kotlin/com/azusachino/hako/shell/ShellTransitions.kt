@@ -88,7 +88,7 @@ import kotlin.math.abs
  * with no flicker.
  *
  * **Shared-element covers (AC-86, design §2 & §14 slice 5)**: `SharedTransitionLayout` wraps
- * `NavigableCircuitContent` in both `CompactShell` and `WideShell`, and this decorator supplies the
+ * `NavigableCircuitContent` at both widths in `ShellUi`, and this decorator supplies the
  * `AnimatedVisibilityScope` and the single active cover key for the current parent-child flight via
  * [LocalCoverTransition]. Tapped card covers on Home, Collection, Explore and Search fly into the
  * detail poster on push, button back, and predictive back gestures while shared axis and

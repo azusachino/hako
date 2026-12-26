@@ -64,11 +64,7 @@ class ShellUi : Ui<ShellScreen.State> {
     val flightTracker = remember { CoverFlightTracker() }
     val animationsEnabled = rememberAnimationsEnabled()
     BoxWithConstraints(modifier.fillMaxSize()) {
-      if (maxWidth >= EXPANDED) {
-        WideShell(state, navigator, flightTracker, animationsEnabled)
-      } else {
-        CompactShell(state, navigator, flightTracker, animationsEnabled)
-      }
+      Shell(state, navigator, flightTracker, animationsEnabled, wide = maxWidth >= EXPANDED)
     }
   }
 }
@@ -76,13 +72,20 @@ class ShellUi : Ui<ShellScreen.State> {
 /** AC-57: the rail takes over at and above 600dp of width. */
 private val EXPANDED = 600.dp
 
+/**
+ * Both widths in one layout: the bar and the rail come and go around content that stays at one
+ * place in the composition. Circuit and Compose key what the screens keep — retained and saveable
+ * state alike — by that place, so a second [NavigableCircuitContent] for the other width would
+ * start every screen afresh when a rotation crosses [EXPANDED] (#85).
+ */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun CompactShell(
+private fun Shell(
   state: ShellScreen.State,
   navigator: Navigator,
   flightTracker: CoverFlightTracker,
   animationsEnabled: Boolean,
+  wide: Boolean,
 ) {
   Scaffold(
     modifier = Modifier.fillMaxSize(),
@@ -91,69 +94,23 @@ private fun CompactShell(
     // neither a second time (AC-35).
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = { ShellTopBarAtRoot(state, navigator) },
-    bottomBar = { ShellNavigationBar(state) },
-  ) { innerPadding ->
-    SharedTransitionLayout(
-      modifier = Modifier.fillMaxSize().padding(innerPadding).clipToBounds(),
-    ) {
-      val decoratorFactory =
-        remember(this, flightTracker, animationsEnabled) {
-          HakoNavDecoratorFactory(this, flightTracker, animationsEnabled)
-        }
-      NavigableCircuitContent(
-        navigator = navigator,
-        navStack = state.navStack,
-        modifier = Modifier.fillMaxSize(),
-        decoratorFactory = decoratorFactory,
-      )
-    }
-  }
-}
-
-/**
- * The shell's top bar, drawn only while the tab shows its root. A pushed screen brings its own bar
- * through [HakoScreenScaffold] (or its own back arrow, as the Detail page does), so a second one
- * here would stack a tab's title over that screen's — the defect the owner saw.
- */
-@Composable
-private fun ShellTopBarAtRoot(state: ShellScreen.State, navigator: Navigator) {
-  if (state.navStack.isAtRoot) ShellTopBar(state, navigator)
-}
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-private fun WideShell(
-  state: ShellScreen.State,
-  navigator: Navigator,
-  flightTracker: CoverFlightTracker,
-  animationsEnabled: Boolean,
-) {
-  Scaffold(
-    modifier = Modifier.fillMaxSize(),
-    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    topBar = { ShellTopBarAtRoot(state, navigator) },
+    bottomBar = { if (!wide) ShellNavigationBar(state) },
   ) { innerPadding ->
     Row(Modifier.fillMaxSize().padding(innerPadding)) {
-      NavigationRail(
-        modifier = Modifier.testTag("shell.navigationRail"),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-      ) {
-        Destination.entries.forEach { destination ->
-          NavigationRailItem(
-            selected = state.selected == destination,
-            onClick = { state.eventSink(ShellScreen.Event.Select(destination)) },
-            label = { Text(destination.label) },
-            icon = { DestinationIcon(destination) },
-          )
-        }
-      }
-      // AC-57: the tab content beside the rail is a 16dp left-rounded surface.
+      if (wide) ShellNavigationRail(state)
       SharedTransitionLayout(
         modifier =
           Modifier.weight(1f)
             .fillMaxSize()
-            .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-            .background(MaterialTheme.colorScheme.surface),
+            .then(
+              if (wide) {
+                // AC-57: the tab content beside the rail is a 16dp left-rounded surface.
+                Modifier.clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                  .background(MaterialTheme.colorScheme.surface)
+              } else {
+                Modifier.clipToBounds()
+              },
+            ),
       ) {
         val decoratorFactory =
           remember(this, flightTracker, animationsEnabled) {
@@ -168,6 +125,16 @@ private fun WideShell(
       }
     }
   }
+}
+
+/**
+ * The shell's top bar, drawn only while the tab shows its root. A pushed screen brings its own bar
+ * through [HakoScreenScaffold] (or its own back arrow, as the Detail page does), so a second one
+ * here would stack a tab's title over that screen's — the defect the owner saw.
+ */
+@Composable
+private fun ShellTopBarAtRoot(state: ShellScreen.State, navigator: Navigator) {
+  if (state.navStack.isAtRoot) ShellTopBar(state, navigator)
 }
 
 /**
@@ -254,6 +221,23 @@ private fun ShellNavigationBar(state: ShellScreen.State) {
   NavigationBar(modifier = Modifier.testTag("shell.navigationBar")) {
     Destination.entries.forEach { destination ->
       NavigationBarItem(
+        selected = state.selected == destination,
+        onClick = { state.eventSink(ShellScreen.Event.Select(destination)) },
+        label = { Text(destination.label) },
+        icon = { DestinationIcon(destination) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun ShellNavigationRail(state: ShellScreen.State) {
+  NavigationRail(
+    modifier = Modifier.testTag("shell.navigationRail"),
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+  ) {
+    Destination.entries.forEach { destination ->
+      NavigationRailItem(
         selected = state.selected == destination,
         onClick = { state.eventSink(ShellScreen.Event.Select(destination)) },
         label = { Text(destination.label) },
