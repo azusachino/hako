@@ -623,13 +623,22 @@ badge and press motion. Sections are 16dp `TonalCard`s
 **hako will.** Keep the hero's shape, now counting works finished this year (the
 primary number), this month and all time; a `COMPLETED` item finishes on the
 earlier of `statusChangedAt` and `updatedAt`, computed in `:core` on the
-device's zone. Finished by month is a stacked bar chart of the chosen year —
-twelve bars, one fixed color per kind independent of the theme (Anime `#0072B2`, Manga `#D55E00`, Book `#009E73`, each at least 3:1 against the card in every preset and mode), a legend giving
-each kind's count for the year, and a year control stepping between the first
-year with a finished work and the current one; a future month is an empty bar,
-not a missing one. Tapping a month shows its per-kind counts as text, and each
-bar carries a content description naming its month and counts so color is
-never the only carrier. By year lists one row per year, newest first, with the
+device's zone; a finish dated after today counts on today, so no future month
+or year appears. Finished by month is a stacked bar chart of the chosen year —
+twelve bars in two rows of six on narrow screens or one row of twelve where
+each month can be 48dp wide, on one shared height scale, each month's touch
+area at least 48dp by 48dp and neighbours touching but never overlapping — one
+fixed color per kind independent of the theme (Anime `#0072B2`, Manga
+`#D55E00`, Book `#009E73`, each at least 3:1 against the card in every preset
+and mode), a legend giving each kind's count for the year, and a year control
+stepping between the first year with a finished work and the current one,
+following the current year until the owner picks one and then keeping the
+picked year; the page re-reads the clock and zone once a minute while open and
+recomputes totals only when the library, date or zone changed; a future month
+is an empty bar, not a missing one. Tapping a month marks it, shows its
+per-kind counts as text and clears on a second tap, and each bar carries a
+content description naming its month and counts; the Recent log's times
+render in the device zone. By year lists one row per year, newest first, with the
 total and each kind's count; tapping a row chooses that year in the chart. One
 line under the chart reads *Imported works count on the date their tracker
 last changed them.* With nothing finished the page says so in one sentence in

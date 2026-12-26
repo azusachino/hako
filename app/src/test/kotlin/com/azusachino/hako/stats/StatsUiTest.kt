@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
@@ -43,9 +46,12 @@ import com.azusachino.hako.ui.theme.Appearance
 import com.azusachino.hako.ui.theme.HakoTheme
 import com.azusachino.hako.ui.theme.ThemePresets
 import com.azusachino.hako.ui.theme.schemeFor
+import java.time.Instant
 import java.time.Month
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -157,7 +163,8 @@ class StatsUiTest {
 
   @Test
   @GraphicsMode(GraphicsMode.Mode.NATIVE)
-  fun monthLabelsFoldToOneLetterWithoutOverlapAt200PercentFontScale() {
+  @Config(qualifiers = "w412dp-h1200dp")
+  fun monthLabelsStayReadableWithoutOverlapAt200PercentFontScale() {
     compose.setContent {
       val base = LocalDensity.current
       CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
@@ -172,6 +179,7 @@ class StatsUiTest {
       }
     }
 
+    val locale = Locale.getDefault()
     val bounds =
       (1..12).map { value ->
         val node =
@@ -179,15 +187,85 @@ class StatsUiTest {
             .onNodeWithTag("stats.monthLabel.$value", useUnmergedTree = true)
             .fetchSemanticsNode()
         val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
-        assertEquals("month $value folds to one letter at 200%", 1, text?.length ?: 0)
+        val month = Month.of(value)
+        val allowed =
+          setOf(
+            month.getDisplayName(TextStyle.SHORT, locale),
+            month.getDisplayName(TextStyle.NARROW, locale),
+          )
+        assertTrue("month $value label '$text' is short or narrow", text in allowed)
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult]?.action?.invoke(layouts)
+        assertTrue("month $value has a text layout", layouts.isNotEmpty())
+        assertTrue("month $value has no visual overflow", !layouts.first().hasVisualOverflow)
         compose
           .onNodeWithTag("stats.monthLabel.$value", useUnmergedTree = true)
           .getUnclippedBoundsInRoot()
       }
-    for (index in 0 until bounds.lastIndex) {
-      assertTrue(
-        "label ${index + 1} at ${bounds[index]} does not overlap ${index + 2} at ${bounds[index + 1]}",
-        bounds[index].right <= bounds[index + 1].left + 0.5.dp,
+    for (row in listOf(0 until 6, 6 until 12)) {
+      for (index in row.start until row.endInclusive) {
+        assertTrue(
+          "label ${index + 1} at ${bounds[index]} does not overlap ${index + 2} at ${bounds[index + 1]}",
+          bounds[index].right <= bounds[index + 1].left + 0.5.dp,
+        )
+      }
+    }
+  }
+
+  @Test
+  fun monthTouchAreasAreAtLeast48dpAt412dpAndFormTwoRows() {
+    show(state())
+
+    assertMonthTouchAreas()
+    val firstRow = boundsOfMonth(1).top
+    assertEquals("six months in the first row", 0f, abs((boundsOfMonth(6).top - firstRow).value))
+    val secondRow = boundsOfMonth(7).top
+    assertTrue("the second row starts below the first", secondRow > firstRow)
+    assertEquals("six months in the second row", 0f, abs((boundsOfMonth(12).top - secondRow).value))
+  }
+
+  @Test
+  @Config(qualifiers = "w360dp-h915dp")
+  fun monthTouchAreasAreAtLeast48dpAt360dp() {
+    show(state())
+
+    assertMonthTouchAreas()
+    assertTrue("two rows at 360dp", boundsOfMonth(7).top > boundsOfMonth(1).top)
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  @Config(qualifiers = "w412dp-h1200dp")
+  fun monthTouchAreasAreAtLeast48dpAt200PercentFontScale() {
+    compose.setContent {
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        HakoTheme(appearance = Appearance(mode = ThemeMode.LIGHT), systemDark = false) {
+          Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+          ) {
+            StatsUi().Content(state(), Modifier.fillMaxSize())
+          }
+        }
+      }
+    }
+
+    assertMonthTouchAreas()
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h1200dp")
+  fun monthTouchAreasUseOneRowWhenEachCanBe48dp() {
+    show(state())
+
+    assertMonthTouchAreas()
+    val top = boundsOfMonth(1).top
+    for (month in 1..12) {
+      assertEquals(
+        "month $month shares the single row",
+        0f,
+        abs((boundsOfMonth(month).top - top).value),
       )
     }
   }
@@ -302,7 +380,7 @@ class StatsUiTest {
   @Test
   fun tappingAYearRowChoosesThatYearInTheChart() {
     show(state())
-    compose.onNode(hasScrollAction()).performScrollToNode(hasText("By year"))
+    compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("stats.year.2025"))
 
     compose.onNodeWithTag("stats.year.2025").performClick()
 
@@ -405,26 +483,107 @@ class StatsUiTest {
     }
   }
 
+  @Test
+  fun theChartFollowsTheCurrentYearUntilTheOwnerPicksOneThenKeepsIt() {
+    val current = mutableStateOf(state())
+    compose.setContent { StatsUi().Content(current.value, Modifier) }
+
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2026")
+    current.value = state(finished = finishedStats(currentYear = 2027))
+    compose.waitForIdle()
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2027")
+
+    compose.onNodeWithContentDescription("Previous year").performClick()
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2026")
+    current.value = state(finished = finishedStats(currentYear = 2028))
+    compose.waitForIdle()
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2026")
+  }
+
+  @Test
+  fun theRecentLogShowsTheDeviceZoneSoAnEntryCanFallOnAnotherDay() {
+    val original = TimeZone.getDefault()
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+      val entry =
+        StatsScreen.RecentEntry(
+          itemId = "a1",
+          title = "Alpha",
+          coverUrl = null,
+          kind = Kind.ANIME,
+          summary = "+1 → 1",
+          badge = "Local",
+          // 23:30 UTC on December 20 is 08:30 on December 21 in Tokyo.
+          timestamp = Instant.parse("2026-12-20T23:30:00Z"),
+        )
+      compose.setContent {
+        val base = LocalConfiguration.current
+        val config = Configuration(base).apply { setLocale(Locale.US) }
+        CompositionLocalProvider(LocalConfiguration provides config) {
+          StatsUi().Content(state(recent = listOf(entry)), Modifier)
+        }
+      }
+      compose.onNode(hasScrollAction()).performScrollToNode(hasText("Recent log"))
+
+      assertTrue(
+        "Tokyo day 12/21 shown",
+        compose.onAllNodesWithText("12/21", substring = true).fetchSemanticsNodes().isNotEmpty(),
+      )
+      assertTrue(
+        "UTC day 12/20 is not shown",
+        compose.onAllNodesWithText("12/20", substring = true).fetchSemanticsNodes().isEmpty(),
+      )
+    } finally {
+      TimeZone.setDefault(original)
+    }
+  }
+
+  private fun boundsOfMonth(month: Int) =
+    compose.onNodeWithTag("stats.monthBar.$month").getUnclippedBoundsInRoot()
+
+  private fun assertMonthTouchAreas() {
+    val bounds = (1..12).map { boundsOfMonth(it) }
+    for ((index, b) in bounds.withIndex()) {
+      val width = b.right - b.left
+      val height = b.bottom - b.top
+      assertTrue("month ${index + 1} touch width $width >= 48dp", width >= 47.9.dp)
+      assertTrue("month ${index + 1} touch height $height >= 48dp", height >= 47.9.dp)
+    }
+    for (i in bounds.indices) {
+      for (j in i + 1 until bounds.size) {
+        val overlapX =
+          minOf(bounds[i].right, bounds[j].right) - maxOf(bounds[i].left, bounds[j].left)
+        val overlapY =
+          minOf(bounds[i].bottom, bounds[j].bottom) - maxOf(bounds[i].top, bounds[j].top)
+        assertTrue(
+          "month touch areas ${i + 1} and ${j + 1} do not overlap: ${bounds[i]} vs ${bounds[j]}",
+          overlapX <= 0.5.dp || overlapY <= 0.5.dp,
+        )
+      }
+    }
+  }
+
   private fun show(state: StatsScreen.State) {
     compose.setContent { StatsUi().Content(state, Modifier) }
   }
 
   private fun state(
     finished: FinishedStats = finishedStats(),
+    recent: List<StatsScreen.RecentEntry> = emptyList(),
   ): StatsScreen.State =
     StatsScreen.State(
       finished = finished,
       inProgressByKind = mapOf(Kind.ANIME to 1, Kind.MANGA to 1, Kind.BOOK to 0),
-      recent = emptyList(),
+      recent = recent,
       eventSink = {},
     )
 
-  private fun finishedStats(): FinishedStats =
+  private fun finishedStats(currentYear: Int = 2026): FinishedStats =
     FinishedStats(
       thisYear = 3,
       thisMonth = 1,
       allTime = 6,
-      currentYear = 2026,
+      currentYear = currentYear,
       firstYear = 2024,
       years =
         listOf(
