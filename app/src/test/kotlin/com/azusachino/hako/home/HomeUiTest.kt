@@ -8,11 +8,13 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -22,6 +24,7 @@ import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.triage.TriageSheet
+import com.azusachino.hako.ui.CoverImageTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -246,6 +249,104 @@ class HomeUiTest {
     assertTrue("unit=$airingUnit progress=$airingProgress", airingUnit.bottom <= airingProgress.top)
   }
 
+  /**
+   * AC-94: a card with no cover drops the cover box and its gap, starts its text at the row's own
+   * padding and is only as tall as that text; a covered card keeps its box.
+   */
+  @Test
+  fun aCardWithNoCoverLeavesOutTheCoverBoxAndItsSpace() {
+    val shown =
+      state(
+        cards =
+          listOf(
+            card(
+              "a1",
+              "Covered",
+              progress = 12,
+              total = 24,
+              coverUrl = "file:///hako-fixture/cover.jpg",
+            ),
+            card("a2", "Uncovered", progress = 11, total = 24, coverUrl = null),
+          ),
+      )
+    var density = Density(1f)
+    compose.setContent {
+      density = LocalDensity.current
+      HomeUi().Content(shown, Modifier)
+    }
+
+    compose.onAllNodesWithTag(CoverImageTag, useUnmergedTree = true).assertCountEquals(1)
+    compose.onNodeWithText("Uncovered").assertIsDisplayed()
+    compose.onNodeWithText("11 / 24").assertIsDisplayed()
+
+    val coveredTitle =
+      compose.onNodeWithText("Covered", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val uncoveredTitle =
+      compose.onNodeWithText("Uncovered", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    assertEquals(80.dp + 12.dp, coveredTitle.left - uncoveredTitle.left)
+    val uncoveredRow = compose.onNodeWithText("Uncovered").fetchSemanticsNode().boundsInRoot
+    val title =
+      compose.onNodeWithText("Uncovered", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val progress =
+      compose.onNodeWithText("11 / 24", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val rowPadding = with(density) { 12.dp.toPx() }
+    assertTrue(
+      "text starts at the row padding: ${title.top - uncoveredRow.top} vs $rowPadding",
+      kotlin.math.abs(title.top - uncoveredRow.top - rowPadding) < 1f,
+    )
+    assertTrue(
+      "the row is only as tall as its text: ${uncoveredRow.height} vs ${progress.bottom - title.top + rowPadding * 2}",
+      kotlin.math.abs(uncoveredRow.height - (progress.bottom - title.top + rowPadding * 2)) < 1f,
+    )
+  }
+
+  /** AC-94: a no-cover card still holds at 412dp wide and 200% font scale with a 48dp target. */
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h1200dp")
+  fun noCoverCardsHoldAt412dpAnd200PercentFontScale() {
+    compose.setContent {
+      val current = LocalDensity.current
+      CompositionLocalProvider(
+        LocalDensity provides Density(density = current.density, fontScale = 2f),
+      ) {
+        HomeUi()
+          .Content(
+            state(
+              cards =
+                listOf(
+                  card(
+                    "a1",
+                    "A Long Covered Title That Wraps",
+                    progress = 12,
+                    total = 24,
+                    coverUrl = "file:///hako-fixture/cover.jpg",
+                  ),
+                  card("a2", "A Long Uncovered Title That Wraps", progress = 12, total = 24),
+                ),
+            ),
+            Modifier,
+          )
+      }
+    }
+
+    val rootWidth = compose.onNodeWithTag("home.list").getUnclippedBoundsInRoot().right
+    for (label in
+      listOf("A Long Covered Title That Wraps", "A Long Uncovered Title That Wraps", "12 / 24")) {
+      val bounds =
+        compose.onAllNodesWithText(label, useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
+      assertTrue("$label starts inside the screen: $bounds", bounds.left >= 0.dp)
+      assertTrue("$label ends inside the screen: $bounds", bounds.right <= rootWidth)
+    }
+    val progress =
+      compose
+        .onAllNodesWithTag("home.progress", useUnmergedTree = true)[1]
+        .getUnclippedBoundsInRoot()
+    assertTrue(
+      "progress target height ${progress.bottom - progress.top} >= 48dp",
+      progress.bottom - progress.top >= 48.dp,
+    )
+  }
+
   /** AC-85: returning Home to the foreground after pause emits [HomeScreen.Event.Resumed]. */
   @Test
   fun returningToTheForegroundEmitsResumed() {
@@ -291,11 +392,12 @@ class HomeUiTest {
     progress: Int = 0,
     total: Int? = null,
     airingToday: Boolean = false,
+    coverUrl: String? = null,
   ): HomeScreen.Card =
     HomeScreen.Card(
       id = id,
       title = title,
-      coverUrl = null,
+      coverUrl = coverUrl,
       kind = Kind.ANIME,
       progress = progress,
       total = total,

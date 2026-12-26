@@ -283,6 +283,20 @@ case). The per-item tracker summary moves from `ElevatedCard`
 (`ItemUi.kt:458-460`) — the one shadow-bearing card left in the app — to the
 Mihon stats box described in §9.
 
+**No cover (AC-94).** When a work's `coverUrl` is null or blank, Home's desk
+card, Collection's list tile, *Looks finished*, and Duplicates drop the cover
+box and its gap: the row is only as tall as its text and the text starts at the
+row's own padding, keeping the title, status, progress bar and label, sync dot,
+*Airs today*, menu and tick, with touch targets at least 48dp. A cover still
+loading or failed keeps the placeholder so a scrolling list never changes a
+row's height. Collection's poster grid keeps the tile: a coverless tile shows
+the work's title in its art area in place of the placeholder icon, does not
+repeat it in the footer, keeps progress and the status menu, and reserves the
+two-line title slot so tiles in one row stay one height. The rows hold at
+412dp wide and 200% font scale; screenshot fixtures use local `file://` cover
+addresses with one uncovered work per screen so both forms show without
+network.
+
 ## 5. Explore
 
 The owner found Explore empty; v0.3 parked Global Search there

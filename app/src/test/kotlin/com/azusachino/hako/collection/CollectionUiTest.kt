@@ -207,7 +207,8 @@ class CollectionUiTest {
    */
   @Test
   fun noTextIsDrawnOverACoverInTheGrid() {
-    show(state(viewMode = CollectionViewMode.GRID))
+    val secondCovered = covered.copy(id = "a2", title = "Cosmos Two")
+    show(state(viewMode = CollectionViewMode.GRID, entries = listOf(covered, secondCovered)))
 
     val covers =
       compose
@@ -216,7 +217,7 @@ class CollectionUiTest {
         .map { it.boundsInRoot }
     assertEquals(2, covers.size)
 
-    for (title in listOf("Cosmos", "Beta")) {
+    for (title in listOf("Cosmos", "Cosmos Two")) {
       // Both cards sit in one grid row, so their covers end at one edge; every title must start
       // at or below it — the footer-below-art ordering, not a scrim on top.
       val coverBottom = covers.minOf { it.bottom }
@@ -243,6 +244,135 @@ class CollectionUiTest {
         assertTrue("text at $bounds overlaps a cover at $cover", !overlaps)
       }
     }
+  }
+
+  /**
+   * AC-94: a poster tile with no cover shows its title in the art area, not repeated below, and
+   * keeps its progress and status menu in the footer; its row-mates stay one height.
+   */
+  @Test
+  fun aTileWithoutACoverShowsItsTitleInTheArtAreaAndNotBelow() {
+    val uncoveredTile = uncovered.copy(title = "Beta", progressLabel = "21 / 42")
+    show(state(viewMode = CollectionViewMode.GRID, entries = listOf(covered, uncoveredTile)))
+
+    compose.onAllNodesWithText("Beta", useUnmergedTree = true).assertCountEquals(1)
+    compose.onNodeWithText("21 / 42", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithContentDescription("Status of Beta").assertIsDisplayed()
+
+    val beta =
+      compose.onNodeWithText("Beta", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val covers =
+      compose.onAllNodesWithTag("collection.cover", useUnmergedTree = true).fetchSemanticsNodes()
+    val artBox =
+      covers
+        .map { it.boundsInRoot }
+        .firstOrNull { box ->
+          beta.left >= box.left &&
+            beta.right <= box.right &&
+            beta.top >= box.top &&
+            beta.bottom <= box.bottom
+        }
+    assertTrue("the title sits inside a tile's art area: $beta in $covers", artBox != null)
+
+    val heights =
+      compose
+        .onAllNodesWithTag("collection.posterCard", useUnmergedTree = true)
+        .fetchSemanticsNodes()
+        .map { it.boundsInRoot.height }
+    assertEquals(2, heights.size)
+    assertEquals("a no-cover tile matches its covered row-mate", 1, heights.toSet().size)
+  }
+
+  /** AC-94: a list row with no cover drops the box and its gap, starting text at row padding. */
+  @Test
+  fun aListRowWithNoCoverLeavesOutTheCoverAndItsSpace() {
+    val uncoveredRow = uncovered.copy(title = "Beta", progressLabel = "21 / 42")
+    show(state(viewMode = CollectionViewMode.LIST, entries = listOf(covered, uncoveredRow)))
+
+    compose.onAllNodesWithTag("collection.cover", useUnmergedTree = true).assertCountEquals(1)
+    compose.onNodeWithText("Beta").assertIsDisplayed()
+    compose.onNodeWithText("Anime · 4 / 12", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("Book · 21 / 42", useUnmergedTree = true).assertIsDisplayed()
+
+    val rows =
+      compose.onAllNodesWithTag("collection.listTile", useUnmergedTree = true).fetchSemanticsNodes()
+    val coveredTitle =
+      compose.onNodeWithText("Cosmos", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val uncoveredTitle =
+      compose.onNodeWithText("Beta", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    assertEquals(80.dp + 12.dp, coveredTitle.left - uncoveredTitle.left)
+    val uncoveredRowBounds = rows.last().boundsInRoot
+    val uncoveredTitlePx =
+      compose.onNodeWithText("Beta", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val metaPx =
+      compose
+        .onNodeWithText("Book · 21 / 42", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .boundsInRoot
+    val padding = with(density) { 12.dp.toPx() }
+    assertEquals(
+      uncoveredRowBounds.left + padding,
+      uncoveredTitlePx.left,
+      0.5f,
+    )
+    assertTrue(
+      "text starts at the row padding",
+      kotlin.math.abs(uncoveredTitlePx.top - uncoveredRowBounds.top - padding) < 1f,
+    )
+    assertTrue(
+      "the row ends at the row padding after the text",
+      kotlin.math.abs(uncoveredRowBounds.bottom - metaPx.bottom - padding) < 1f,
+    )
+  }
+
+  /** AC-94: a no-cover list row holds at 412dp wide and 200% font scale. */
+  @Test
+  fun noCoverListRowsHoldAt412dpAnd200PercentFontScale() {
+    current.value =
+      state(
+        viewMode = CollectionViewMode.LIST,
+        entries =
+          listOf(
+            covered.copy(id = "a1", title = "A Long Covered Title That Wraps"),
+            uncovered.copy(
+              id = "b1",
+              title = "A Long Uncovered Title That Wraps",
+              progressLabel = "21 / 42",
+            ),
+          ),
+      )
+    compose.setContent {
+      density = LocalDensity.current
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        CollectionUi().Content(current.value, Modifier)
+      }
+    }
+
+    val rows =
+      compose.onAllNodesWithTag("collection.listTile", useUnmergedTree = true).fetchSemanticsNodes()
+    assertEquals(2, rows.size)
+    for (row in rows) {
+      assertTrue("row starts inside the screen: ${row.boundsInRoot}", row.boundsInRoot.left >= 0f)
+      assertTrue(
+        "row ends inside 412dp: ${row.boundsInRoot}",
+        with(density) { row.boundsInRoot.right.toDp() } <= 412.dp,
+      )
+    }
+    val uncoveredTitle =
+      compose
+        .onNodeWithText("A Long Uncovered Title That Wraps", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    val uncoveredProgress =
+      compose.onNodeWithText("Book · 21 / 42", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    assertTrue(
+      "title fits: $uncoveredTitle",
+      uncoveredTitle.left >= 0.dp && uncoveredTitle.right <= 412.dp,
+    )
+    assertTrue(
+      "progress fits: $uncoveredProgress",
+      uncoveredProgress.left >= 0.dp && uncoveredProgress.right <= 412.dp,
+    )
   }
 
   /**

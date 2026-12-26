@@ -579,7 +579,7 @@ class SharedCoverTransitionTest {
     HomeScreen.Card(
       id = id,
       title = title,
-      coverUrl = null,
+      coverUrl = "file:///hako-fixture/cover.jpg",
       kind = Kind.ANIME,
       progress = 3,
       total = 12,

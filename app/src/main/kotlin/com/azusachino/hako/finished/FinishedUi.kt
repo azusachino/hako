@@ -74,12 +74,15 @@ private fun FinishedRow(row: FinishedScreen.Row, sink: (FinishedScreen.Event) ->
     modifier =
       Modifier.fillMaxWidth()
         .toggleable(row.ticked, role = Role.Checkbox) { sink(FinishedScreen.Event.Toggle(row.id)) }
-        .padding(horizontal = 16.dp, vertical = 8.dp),
+        .padding(horizontal = 16.dp, vertical = 8.dp)
+        .testTag("finished.row"),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Checkbox(checked = row.ticked, onCheckedChange = null)
-    CoverImage(row.coverUrl, row.title, modifier = Modifier.width(48.dp))
+    if (!row.coverUrl.isNullOrBlank()) {
+      CoverImage(row.coverUrl, row.title, modifier = Modifier.width(48.dp))
+    }
     Column(Modifier.weight(1f)) {
       Text(
         row.title,
