@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -167,31 +168,43 @@ class HardcoverTracker(
    * `ContentWarning` category name are from `schema.graphql` in
    * <https://github.com/hardcoverapp/hardcover-docs>. `cached_tags` is untyped `jsonb`, so it is
    * not read.
+   *
+   * AC-90: every display field this read takes is read leniently — one sent in another JSON type
+   * than the schema names reads as absent, and one bad tag drops that tag alone — so a single
+   * mistyped field never hides the book's other details.
    */
   suspend fun subject(token: String, remoteId: String): TrackerResult<SubjectDetail> {
     val bookId = bookIdOf(remoteId) ?: return notAnId(remoteId)
     val variables = buildJsonObject { put("id", bookId) }
     return call(token, QUERY_SUBJECT, variables) { data ->
       val book =
-        json.decodeFromJsonElement<HardcoverSubjectData>(data).books?.firstOrNull()
+        (data["books"] as? JsonArray)?.firstOrNull() as? JsonObject
           ?: malformed("Hardcover returned no book $bookId")
       SubjectDetail(
-        summary = book.description?.trim().orEmpty(),
-        tags = book.tagCounts.orEmpty().mapNotNull { it.shown() }.distinct().take(TAG_LIMIT),
-        date = book.releaseDate?.takeIf { it.isNotBlank() },
+        summary = book.lenientString("description")?.trim().orEmpty(),
+        tags =
+          (book["taggable_counts"] as? JsonArray)
+            .orEmpty()
+            .mapNotNull { (it as? JsonObject)?.shown() }
+            .distinct()
+            .take(TAG_LIMIT),
+        date = book.lenientString("release_date")?.takeIf { it.isNotBlank() },
         platform = null,
-        score = book.rating?.takeIf { it > 0 }?.let { (it * 10).roundToInt() / 10.0 },
+        score =
+          book.lenientNumber("rating")?.takeIf { it > 0 }?.let { (it * 10).roundToInt() / 10.0 },
         totalEpisodes = null,
       )
     }
   }
 
-  private fun HardcoverTagCount.shown(): String? {
-    if ((spoilerRatio ?: 0.0) > SPOILER_LIMIT) return null
-    if (tag?.category?.category?.replace(" ", "").equals(CONTENT_WARNING, ignoreCase = true)) {
+  private fun JsonObject.shown(): String? {
+    if ((lenientNumber("spoiler_ratio") ?: 0.0) > SPOILER_LIMIT) return null
+    val tag = this["tag"] as? JsonObject ?: return null
+    val category = (tag["tag_category"] as? JsonObject)?.lenientString("category")
+    if (category?.replace(" ", "").equals(CONTENT_WARNING, ignoreCase = true)) {
       return null
     }
-    return tag?.tag?.trim()?.takeIf { it.isNotEmpty() }
+    return tag.lenientString("tag")?.trim()?.takeIf { it.isNotEmpty() }
   }
 
   /** The ids a query names: editions' works for an ISBN, `search`'s ids for anything else. */

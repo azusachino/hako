@@ -215,6 +215,103 @@ class HardcoverTrackerTest {
     }
   }
 
+  /**
+   * AC-90: a display field Hardcover sends in another type reads as absent, and the fields beside
+   * it still show.
+   */
+  @Test
+  fun subjectReadsAMistypedFieldAsAbsentBesideTheValidOnes() {
+    val tag =
+      """{ "spoiler_ratio": 0.0, "tag": { "tag": "Fantasy", "tag_category": { "category": "Genre" } } }"""
+    val cases =
+      listOf(
+        """{ "description": { "text": 7 }, "release_date": "2001-02-03", "rating": 4.0526, "taggable_counts": [$tag] }""" to
+          SubjectDetail("", listOf("Fantasy"), "2001-02-03", null, 4.1, null),
+        """{ "description": "An invented book's summary.", "release_date": 20010203, "rating": 4.0526, "taggable_counts": [$tag] }""" to
+          SubjectDetail(
+            "An invented book's summary.",
+            listOf("Fantasy"),
+            null,
+            null,
+            4.1,
+            null,
+          ),
+        """{ "description": "An invented book's summary.", "release_date": "2001-02-03", "rating": { "average": 4.1 }, "taggable_counts": [$tag] }""" to
+          SubjectDetail(
+            "An invented book's summary.",
+            listOf("Fantasy"),
+            "2001-02-03",
+            null,
+            null,
+            null,
+          ),
+      )
+    cases.forEach { (book, expected) ->
+      val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, """{"data":{"books":[$book]}}"""))
+
+      assertEquals(TrackerResult.Ok(expected), runBlocking { fake.tracker.subject(TOKEN, "101") })
+    }
+  }
+
+  /**
+   * AC-90: one bad tag drops that tag alone, and a tag's own fields sent in another type read as
+   * absent — an absent `spoiler_ratio` counts as zero, as a `null` one does.
+   */
+  @Test
+  fun subjectDropsABadTagBetweenGoodOnes() {
+    val body =
+      """{"data":{"books":[{"description":{"text":7},"taggable_counts":[
+        { "spoiler_ratio": 0.0, "tag": { "tag": "Fantasy", "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": 0.0, "tag": { "tag": 9, "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": "0.9", "tag": { "tag": "Kept", "tag_category": { "category": "Genre" } } },
+        "not a tag",
+        { "spoiler_ratio": 0.0, "tag": { "tag": "reflective", "tag_category": 4 } }
+      ]}]}}"""
+    val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Ok(
+        SubjectDetail(
+          summary = "",
+          tags = listOf("Fantasy", "Kept", "reflective"),
+          date = null,
+          platform = null,
+          score = null,
+          totalEpisodes = null,
+        ),
+      ),
+      runBlocking { fake.tracker.subject(TOKEN, "101") },
+    )
+  }
+
+  /**
+   * AC-90: the lenient read covers the book's fields only; a GraphQL `errors` answer still fails.
+   */
+  @Test
+  fun subjectStillFailsWhenHardcoverAnswersErrorsBesideABook() {
+    val body =
+      """{"errors":[{"message":"field 'nope' not found in type: 'query_root'"}],"data":{"books":[{"description":{"text":7}}]}}"""
+    val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Failed(TrackerFailure.Rejected("field 'nope' not found in type: 'query_root'")),
+      runBlocking { fake.tracker.subject(TOKEN, "101") },
+    )
+  }
+
+  /** AC-90: an answer with no `books` at all is still a bad answer. */
+  @Test
+  fun subjectWithNoBooksStillFails() {
+    listOf("""{"data":{}}""", """{"data":{"books":[]}}""").forEach { body ->
+      val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, body))
+
+      assertEquals(
+        TrackerResult.Failed(TrackerFailure.BadAnswer(200)),
+        runBlocking { fake.tracker.subject(TOKEN, "101") },
+      )
+    }
+  }
+
   @Test
   fun searchWithNoResultsAsksForNoBooks() {
     val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, fixtureHardcover("search-empty.json")))
