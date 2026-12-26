@@ -51,8 +51,11 @@ const val BACKUP_FORMAT: String = "hako-backup"
  * title: it was the engine's state, and `SyncState` has no title — the app reads the stored one
  * back before rewriting a row, which is why `HakoDao.save` does the same. Restoring a version 1
  * file therefore restores every item with no title rather than dropping the item.
+ *
+ * Version 4 adds rule 15's [BackupData.merges] and [BackupData.different], both empty in an older
+ * file.
  */
-const val BACKUP_VERSION: Int = 3
+const val BACKUP_VERSION: Int = 4
 
 /**
  * One backup file (AC-52): `format`, `version`, `createdAt` and `data`, where [data] holds the
@@ -90,6 +93,36 @@ data class BackupData(
    * slice travels in an older file's format without a format change.
    */
   val settings: Map<String, String>,
+  /** Rule 15's merges, so a restored device can still split one. */
+  val merges: List<BackupMerge> = emptyList(),
+  /** Rule 15's pairs the owner called different works. */
+  val different: List<BackupDifferent> = emptyList(),
+)
+
+/**
+ * One merge as it can be taken back: both items as they were, their links, and when the activity
+ * rows that moved were written.
+ */
+@Serializable
+data class BackupMerge(
+  @Serializable(with = InstantIso8601Serializer::class) val mergedAt: Instant,
+  val kept: BackupItem,
+  val dropped: BackupItem,
+  val links: List<BackupLink>,
+  val movedActivity:
+    List<
+      @Serializable(with = InstantIso8601Serializer::class)
+      Instant,
+    > =
+    emptyList(),
+)
+
+@Serializable
+data class BackupDifferent(
+  val tracker: TrackerId,
+  val remoteId: String,
+  val otherTracker: TrackerId,
+  val otherRemoteId: String,
 )
 
 /**

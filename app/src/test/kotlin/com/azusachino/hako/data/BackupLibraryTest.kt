@@ -2,6 +2,7 @@ package com.azusachino.hako.data
 
 import android.content.Context
 import androidx.room3.withWriteTransaction
+import com.azusachino.hako.core.backup.BACKUP_VERSION
 import com.azusachino.hako.core.backup.BackupCodec
 import com.azusachino.hako.core.backup.BackupRead
 import com.azusachino.hako.core.backup.BackupTitles
@@ -123,7 +124,7 @@ class BackupLibraryTest {
 
     val read = BackupCodec.decode(asV2)
     val document = (read as BackupRead.Accepted).document
-    assertEquals(3, document.version)
+    assertEquals(BACKUP_VERSION, document.version)
     assertEquals(0, document.data.activityLog.size)
     library().restore(document)
 
@@ -303,7 +304,7 @@ class BackupLibraryTest {
   }
 }
 
-/** The file a v0.2 device wrote: version 2, no `activityLog` and no v6 item or inbox field. */
+/** The file a v0.2 device wrote: version 2, none of the lists or fields added since. */
 private fun String.toV2Json(): String {
   val tree = Json.parseToJsonElement(this).jsonObject
   val data = tree["data"]!!.jsonObject
@@ -314,7 +315,9 @@ private fun String.toV2Json(): String {
           buildJsonObject {
             for ((key, value) in data) {
               when (key) {
-                "activityLog" -> {}
+                "activityLog",
+                "merges",
+                "different" -> {}
                 "items" ->
                   put(
                     "items",

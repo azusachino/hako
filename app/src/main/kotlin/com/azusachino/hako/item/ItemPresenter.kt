@@ -74,6 +74,7 @@ class ItemPresenter(
     val library by produceState<Library?>(null) { repository.library().collect { value = it } }
     // AC-63: the item's own rows, newest first — the DAO's query orders them.
     val activity by repository.itemActivity(screen.itemId).collectAsState(emptyList())
+    val merged by remember { repository.isMerged(screen.itemId) }.collectAsState(false)
     var correction by remember { mutableStateOf<ItemScreen.Correction?>(null) }
     // AC-32: what the section's one read left, kept with the item it was read for, so the page can
     // tell *still reading this item* from *read, and this is the answer*.
@@ -162,6 +163,7 @@ class ItemPresenter(
           cards = section.cards.map { card -> card.copy(inLibrary = card.linkedBy(settled)) },
         ),
       correcting = correction,
+      merged = merged,
       eventSink = { event ->
         when (event) {
           ItemScreen.Event.Increment -> scope.launch { repository.increment(screen.itemId) }
@@ -196,6 +198,7 @@ class ItemPresenter(
             }
           }
           ItemScreen.Event.CancelCorrection -> correction = null
+          ItemScreen.Event.Split -> scope.launch { repository.split(screen.itemId) }
           ItemScreen.Event.Remove ->
             scope.launch {
               // Rule 11: nothing reaches a tracker; the page pops once the item is gone.

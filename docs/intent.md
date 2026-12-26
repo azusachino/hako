@@ -108,7 +108,8 @@ Canonical user flows live in [user-stories.md](user-stories.md); the structural 
 - **1-step Search to `Add & Track` / `Mark Finished`:** Global Search queries pinned enabled plugins concurrently; tapping a result opens a modal sheet with pre-selected counterparts across other signed-in plugins and dual `Add to Collection` / `Mark Finished` actions that immediately queue owed writes and drain.
 - **Detail & `TrackingSheet`:** Blurred-cover hero header, clean `0.65` poster, local controls, related works, item activity slice, and a modal `TrackingSheet` for per-plugin status/progress, a line only when a tracker needs the owner, bind/re-match, unlink, and anime episode offset.
 - **Silent auto-merge & exception-only Home triage:** Unlinked remote pull entries satisfying strict 1-to-1 guards link and merge silently; only ambiguous or unmatched entries appear in a conditional Home banner opening `TriageSheet` with cover art.
-- **Activity log & Backup v3:** An append-only `activity_log` records local logging and remote-pull advances (never bulk imports or silent hydrations) to drive Stats, exported in `hako-backup` `version: 3` with zero credentials.
+- **Activity log & backup:** An append-only `activity_log` records local logging and remote-pull advances (never bulk imports or silent hydrations) to drive Stats, exported in `hako-backup` with zero credentials.
+- **Duplicates:** Works that two trackers' imports left as two items are offered as pairs; the owner agrees to each merge, no tracker is written, and a merge can be split again.
 - **Kazumi M3 tonal aesthetic:** Zero-shadow surface hierarchy (`surface` -> `surfaceContainerLow` -> `surfaceContainerHigh` -> `surfaceContainerHighest`), clean covers with metadata footers below art, and Pure Black OLED contrast that keeps tonal cards raised.
 
 ## Not in v0.3

@@ -18,6 +18,7 @@ import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
+import com.azusachino.hako.duplicates.DuplicatesScreen
 import com.azusachino.hako.explore.ExploreCalendar
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.explore.ExploreSessionCache
@@ -352,6 +353,18 @@ class HomePresenterTest {
       assertEquals(ExploreScreen, switch.newRoot)
       assertEquals(Navigator.StateOptions.Default, switch.options)
       assertEquals(SearchScreen, navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-87: the banner's `Review` opens the duplicates list. */
+  @Test
+  fun openDuplicatesNavigatesToTheList() = runTest {
+    val navigator = FakeNavigator(HomeScreen)
+    presenter(repository(), navigator = navigator).test {
+      awaitItem().eventSink(HomeScreen.Event.OpenDuplicates)
+
+      assertEquals(DuplicatesScreen, navigator.awaitNextScreen())
       cancelAndIgnoreRemainingEvents()
     }
   }

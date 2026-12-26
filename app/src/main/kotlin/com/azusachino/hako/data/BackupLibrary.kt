@@ -2,7 +2,9 @@ package com.azusachino.hako.data
 
 import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.backup.BackupActivityEvent
+import com.azusachino.hako.core.backup.BackupCodec
 import com.azusachino.hako.core.backup.BackupData
+import com.azusachino.hako.core.backup.BackupDifferent
 import com.azusachino.hako.core.backup.BackupDocument
 import com.azusachino.hako.core.backup.BackupEntry
 import com.azusachino.hako.core.backup.BackupFailure
@@ -56,40 +58,8 @@ class BackupLibrary(
       createdAt = now,
       data =
         BackupData(
-          items =
-            dao.items().map { item ->
-              BackupItem(
-                id = item.id,
-                title = item.title,
-                kind = item.kind,
-                status = item.status,
-                progress = item.progress,
-                total = item.total,
-                statusChangedAt = item.statusChangedAt,
-                // AC-75: the v6 app-owned fields travel with the rest of the item.
-                coverUrl = item.coverUrl,
-                titles =
-                  BackupTitles(
-                    original = item.titles?.original,
-                    localized = item.titles?.localized,
-                    romaji = item.titles?.romaji,
-                    english = item.titles?.english,
-                  ),
-                updatedAt = item.updatedAt,
-                isbn = item.isbn,
-              )
-            },
-          links =
-            dao.links().map { link ->
-              BackupLink(
-                itemId = link.itemId,
-                tracker = link.tracker,
-                remoteId = link.remoteId,
-                offset = link.offset,
-                missing = link.missing,
-                confirmed = link.confirmed?.toDocument(),
-              )
-            },
+          items = dao.items().map { it.toDocument() },
+          links = dao.links().map { it.toDocument() },
           outbox =
             dao.owedWrites().map { owed ->
               BackupOwedWrite(
@@ -130,6 +100,11 @@ class BackupLibrary(
           // AC-75: Rule 13's rows are part of the library a backup carries.
           activityLog = dao.activityLog().map { it.toDocument() },
           settings = BackupSettings.toDocument(settings.settings.first()),
+          merges = dao.merges().map { BackupCodec.decodeMerge(it.record) },
+          different =
+            dao.different().map {
+              BackupDifferent(it.tracker, it.remoteId, it.otherTracker, it.otherRemoteId)
+            },
         ),
     )
   }
@@ -150,41 +125,10 @@ class BackupLibrary(
       dao.clearItems()
       dao.clearInbox()
       dao.clearActivityLog()
-      dao.insertItems(
-        data.items.map { item ->
-          ItemEntity(
-            id = item.id,
-            title = item.title,
-            kind = item.kind,
-            status = item.status,
-            progress = item.progress,
-            total = item.total,
-            statusChangedAt = item.statusChangedAt,
-            coverUrl = item.coverUrl,
-            titles =
-              Titles(
-                original = item.titles.original,
-                localized = item.titles.localized,
-                romaji = item.titles.romaji,
-                english = item.titles.english,
-              ),
-            updatedAt = item.updatedAt,
-            isbn = item.isbn,
-          )
-        },
-      )
-      dao.insertLinks(
-        data.links.map { link ->
-          LinkEntity(
-            itemId = link.itemId,
-            tracker = link.tracker,
-            remoteId = link.remoteId,
-            offset = link.offset,
-            missing = link.missing,
-            confirmed = link.confirmed?.toModel(),
-          )
-        },
-      )
+      dao.clearMerges()
+      dao.clearDifferent()
+      dao.insertItems(data.items.map { it.toEntity() })
+      dao.insertLinks(data.links.map { it.toEntity() })
       dao.insertOwedWrites(
         data.outbox.map { owed ->
           OwedWriteEntity(
@@ -223,12 +167,69 @@ class BackupLibrary(
       )
       // AC-75: Rule 13's rows restore whole; a v1 or v2 file arrives with the section empty.
       dao.insertActivityLog(data.activityLog.map { it.toEntity() })
+      dao.upsertMerges(
+        data.merges.map { MergeEntity(it.dropped.id, it.kept.id, BackupCodec.encodeMerge(it)) },
+      )
+      dao.upsertDifferent(
+        data.different.map {
+          DifferentEntity(it.tracker, it.remoteId, it.otherTracker, it.otherRemoteId)
+        },
+      )
     }
     // AC-53 and AC-54: the settings the file carries, through the store's own mapping, so only the
     // keys this build knows reach it (BackupSettings.fromDocument drops the rest).
     settings.update { BackupSettings.fromDocument(data.settings) }
   }
 }
+
+/** One item as the document holds it, the app-owned fields included (AC-75). */
+internal fun ItemEntity.toDocument(): BackupItem =
+  BackupItem(
+    id = id,
+    title = title,
+    kind = kind,
+    status = status,
+    progress = progress,
+    total = total,
+    statusChangedAt = statusChangedAt,
+    coverUrl = coverUrl,
+    titles =
+      BackupTitles(
+        original = titles?.original,
+        localized = titles?.localized,
+        romaji = titles?.romaji,
+        english = titles?.english,
+      ),
+    updatedAt = updatedAt,
+    isbn = isbn,
+  )
+
+internal fun BackupItem.toEntity(): ItemEntity =
+  ItemEntity(
+    id = id,
+    title = title,
+    kind = kind,
+    status = status,
+    progress = progress,
+    total = total,
+    statusChangedAt = statusChangedAt,
+    coverUrl = coverUrl,
+    titles =
+      Titles(
+        original = titles.original,
+        localized = titles.localized,
+        romaji = titles.romaji,
+        english = titles.english,
+      ),
+    updatedAt = updatedAt,
+    isbn = isbn,
+  )
+
+internal fun LinkEntity.toDocument(): BackupLink =
+  BackupLink(itemId, tracker, remoteId, offset, missing, confirmed?.toDocument())
+
+internal fun BackupLink.toEntity(): LinkEntity =
+  LinkEntity(itemId, tracker, remoteId, offset, missing, confirmed?.toModel())
 
 /** One confirmed entry as the document holds it. */
 private fun RemoteEntry.toDocument(): BackupEntry =

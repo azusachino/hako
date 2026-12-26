@@ -142,6 +142,7 @@ internal data class ItemPage(
   val tracking: TrackingSheet.State,
   /** Rule 4's *correct progress* is open while this is not `null`. */
   val correcting: ItemScreen.Correction?,
+  val merged: Boolean,
   val eventSink: (ItemScreen.Event) -> Unit,
 )
 
@@ -752,6 +753,15 @@ private fun OverflowMenu(item: ItemPage) {
       Icon(Icons.Filled.MoreVert, contentDescription = "More options")
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      if (item.merged) {
+        DropdownMenuItem(
+          text = { Text("Split into two works") },
+          onClick = {
+            open = false
+            item.eventSink(ItemScreen.Event.Split)
+          },
+        )
+      }
       DropdownMenuItem(
         text = { Text("Remove from Collection") },
         onClick = {

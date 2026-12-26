@@ -39,6 +39,7 @@ class ItemUi : Ui<ItemScreen.State> {
             activity = state.activity,
             tracking = state.tracking,
             correcting = state.correcting,
+            merged = state.merged,
             eventSink = state.eventSink,
           ),
         remote = null,

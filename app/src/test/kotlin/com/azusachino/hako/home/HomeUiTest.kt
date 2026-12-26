@@ -93,6 +93,7 @@ class HomeUiTest {
     show(state(cards = listOf(card("a1", "First Title")), inboxCount = 0))
 
     compose.onNodeWithTag("home.triageBanner").assertDoesNotExist()
+    compose.onNodeWithTag("home.duplicatesBanner").assertDoesNotExist()
     compose.onNodeWithText("Review").assertDoesNotExist()
   }
 
@@ -328,9 +329,24 @@ class HomeUiTest {
       eventSink = onEvent,
     )
 
+  /** AC-87: the duplicates banner shows only above zero, and its `Review` opens the list. */
+  @Test
+  fun theDuplicatesBannerOpensTheList() {
+    val events = mutableListOf<HomeScreen.Event>()
+    show(state(cards = listOf(card("a1", "First Title")), duplicates = 2, onEvent = events::add))
+
+    compose.onNodeWithTag("home.duplicatesBanner").assertIsDisplayed()
+    compose.onNodeWithText("2 works are in hako twice").assertIsDisplayed()
+    compose.onNodeWithTag("home.triageBanner").assertDoesNotExist()
+    compose.onNodeWithText("Review").performClick()
+
+    assertEquals(listOf<HomeScreen.Event>(HomeScreen.Event.OpenDuplicates), events)
+  }
+
   private fun state(
     cards: List<HomeScreen.Card>,
     inboxCount: Int = 0,
+    duplicates: Int = 0,
     triage: TriageSheet.State? = null,
     emptyLibrary: Boolean = false,
     loaded: Boolean = true,
@@ -342,6 +358,7 @@ class HomeUiTest {
       triage = triage,
       refreshing = false,
       loaded = loaded,
+      duplicateCount = duplicates,
       eventSink = onEvent,
     )
 }

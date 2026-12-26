@@ -5,6 +5,8 @@ import com.azusachino.hako.add.label
 import com.azusachino.hako.core.activity.Action
 import com.azusachino.hako.core.activity.ActivityEvent
 import com.azusachino.hako.core.activity.ActivityLog
+import com.azusachino.hako.core.backup.BackupCodec
+import com.azusachino.hako.core.backup.BackupMerge
 import com.azusachino.hako.core.mapping.ProgressMapping
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
@@ -20,15 +22,22 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.sync.AutoMerge
 import com.azusachino.hako.core.sync.AutoMergeDecision
+import com.azusachino.hako.core.sync.Duplicate
+import com.azusachino.hako.core.sync.ItemMerge
+import com.azusachino.hako.core.sync.RemoteKey
+import com.azusachino.hako.core.sync.RemotePair
 import com.azusachino.hako.core.sync.SyncDriver
 import com.azusachino.hako.core.sync.SyncEngine
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.sync.SyncScheduler
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -223,6 +232,7 @@ class HakoRepository(
     // What it decides is applied below to the commit-time state so mid-pull edits survive
     // (MidPullChangeTest).
     var planned = state
+    val different = dao.different().toPairs()
     val decisions = mutableListOf<PlannedDecision>()
     val triage = mutableListOf<InboxEntity>()
     for (tracker in rule14CollectionOrder) {
@@ -237,7 +247,7 @@ class HakoRepository(
         val linked = planned.items.flatMap { item -> item.links.map { it.tracker to it.remoteId } }
         val batch =
           entries.filter { (tracker to it.remoteId) !in linked.toSet() }.distinctBy { it.remoteId }
-        for (decision in AutoMerge.plan(planned.items, tracker, kind, batch, ignored)) {
+        for (decision in AutoMerge.plan(planned.items, tracker, kind, batch, ignored, different)) {
           when (decision) {
             is AutoMergeDecision.Link -> {
               planned = SyncEngine.hydrate(planned, tracker, decision, now)
@@ -288,7 +298,8 @@ class HakoRepository(
             // the founded item now stands (or the owner's own mid-pull add that took its place).
             val target =
               next.item(decision.item.id)
-                ?: AutoMerge.rematch(next.items, tracker, held.kind, entry).singleOrNull()
+                ?: AutoMerge.rematch(next.items, tracker, held.kind, entry, different)
+                  .singleOrNull()
             if (target == null) continue
             if (target.link(tracker) != null) continue
             next = SyncEngine.hydrate(next, tracker, AutoMergeDecision.Link(entry, target), now)
@@ -297,10 +308,11 @@ class HakoRepository(
           is AutoMergeDecision.Create -> {
             val entry = decision.entry
             if ((tracker to entry.remoteId) in linked) continue
-            when (AutoMerge.rematch(next.items, tracker, held.kind, entry).size) {
+            when (AutoMerge.rematch(next.items, tracker, held.kind, entry, different).size) {
               1 -> {
                 // An item the owner added while the reads ran matches: link it, not a duplicate.
-                val target = AutoMerge.rematch(next.items, tracker, held.kind, entry).single()
+                val target =
+                  AutoMerge.rematch(next.items, tracker, held.kind, entry, different).single()
                 next = SyncEngine.hydrate(next, tracker, AutoMergeDecision.Link(entry, target), now)
                 hydrated += Link(tracker, entry.remoteId)
               }
@@ -945,6 +957,118 @@ class HakoRepository(
     }
   }
 
+  /** Rule 15: the works the library holds twice, for the owner to agree to or refuse. */
+  fun duplicates(): Flow<List<DuplicateWork>> =
+    combine(library(), dao.observeDifferent()) { library, different ->
+        ItemMerge.duplicates(library.items, different.toPairs(), clock()).map { found ->
+          DuplicateWork(
+            found = found,
+            title = library.title(found.keepId),
+            otherTitle = library.title(found.dropId),
+            coverUrl = library.cover(found.keepId) ?: library.cover(found.dropId),
+            keep = library.item(found.keepId)!!,
+            drop = library.item(found.dropId)!!,
+          )
+        }
+      }
+      .distinctUntilChanged()
+      // The whole library is compared by name, which is too much for a screen's own thread.
+      .flowOn(Dispatchers.Default)
+
+  /**
+   * Rule 15's merge: each pair becomes one item in one transaction, with a record that can split it
+   * again. A pair that changed since the owner saw it and would now write to a tracker is skipped.
+   * Answers how many were merged.
+   */
+  suspend fun mergeDuplicates(pairs: List<Duplicate>): Int = database.withWriteTransaction {
+    val now = clock()
+    val rows = dao.items().associateBy { it.id }
+    val links = dao.links().groupBy { it.itemId }
+    val history = dao.activityLog().groupBy { it.itemId }
+    var next = dao.readState()
+    val done = mutableListOf<Pair<ItemEntity, ItemEntity>>()
+    for (pair in pairs) {
+      val keep = next.item(pair.keepId) ?: continue
+      val drop = next.item(pair.dropId) ?: continue
+      val whole = ItemMerge.merged(keep, drop, now) ?: continue
+      next = SyncEngine.removeItem(next, drop.id).withItem(whole)
+      done += rows.getValue(keep.id) to rows.getValue(drop.id)
+    }
+    if (done.isEmpty()) return@withWriteTransaction 0
+    dao.save(next)
+    dao.upsertMerges(
+      done.map { (keep, drop) ->
+        val record =
+          BackupMerge(
+            mergedAt = now,
+            kept = keep.toDocument(),
+            dropped = drop.toDocument(),
+            links = (links[keep.id].orEmpty() + links[drop.id].orEmpty()).map { it.toDocument() },
+            movedActivity = history[drop.id].orEmpty().map { it.timestamp },
+          )
+        MergeEntity(drop.id, keep.id, BackupCodec.encodeMerge(record))
+      },
+    )
+    for ((keep, drop) in done) {
+      dao.moveActivity(fromId = drop.id, toId = keep.id)
+      val mine = keep.titles ?: Titles()
+      val theirs = drop.titles ?: Titles()
+      dao.setItemDisplayData(
+        keep.id,
+        keep.coverUrl ?: drop.coverUrl,
+        Titles(
+          original = mine.original ?: theirs.original,
+          localized = mine.localized ?: theirs.localized,
+          romaji = mine.romaji ?: theirs.romaji,
+          english = mine.english ?: theirs.english,
+        ),
+      )
+    }
+    done.size
+  }
+
+  /** Rule 15: the owner says these are two works, so neither the list nor rule 14 pairs them. */
+  suspend fun markDifferent(pair: RemotePair) {
+    database.withWriteTransaction { dao.upsertDifferent(listOf(pair.toEntity())) }
+  }
+
+  /** Whether [itemId] is a merge that [split] can take back. */
+  fun isMerged(itemId: String): Flow<Boolean> = dao.observeMergeCount(itemId).map { it > 0 }
+
+  /**
+   * Rule 15's split: [itemId]'s newest merge is undone, and the two are remembered as different.
+   */
+  suspend fun split(itemId: String) {
+    val owes = database.withWriteTransaction {
+      val record = dao.lastMerge(itemId)?.let { BackupCodec.decodeMerge(it.record) }
+      val state = dao.readState()
+      val current = state.item(itemId)
+      if (record == null || current == null) return@withWriteTransaction false
+      val before =
+        rowsToSyncState(
+          listOf(record.kept.toEntity(), record.dropped.toEntity()),
+          record.links.map { it.toEntity() },
+          emptyList(),
+          emptyList(),
+        )
+      val kept = before.item(record.kept.id)!!
+      val dropped = before.item(record.dropped.id)!!
+      val (stays, returns) = ItemMerge.split(current, kept, dropped)
+      val next = state.withItem(stays)
+      dao.save(next.copy(items = next.items + returns))
+      // `save` only moves this date forward, and the merge may have moved it past the item's own.
+      dao.setItemUpdatedAt(kept.id, stays.updatedAt)
+      dao.setTitle(dropped.id, record.dropped.title)
+      dao.setItemDisplayData(dropped.id, dropped.coverUrl, dropped.titles)
+      dao.setItemDisplayData(kept.id, kept.coverUrl, kept.titles)
+      for (at in record.movedActivity) dao.moveActivityAt(kept.id, dropped.id, at)
+      dao.upsertDifferent(listOf(ItemMerge.pairOf(kept, dropped).toEntity()))
+      dao.deleteMerge(dropped.id)
+      returns.links.any { it.owed != null }
+    }
+    if (owes) scheduler.enqueueDrain()
+  }
+
   private suspend fun HakoDao.readState(): SyncState =
     rowsToSyncState(items(), links(), owedWrites(), signInState())
 
@@ -1050,3 +1174,24 @@ private fun Titles.keepingDisplayDataOf(stored: Titles): Titles =
     romaji = romaji ?: stored.romaji,
     english = english ?: stored.english,
   )
+
+/** Rule 15: one pair as the owner reads it. */
+data class DuplicateWork(
+  val found: Duplicate,
+  val title: String,
+  val otherTitle: String,
+  val coverUrl: String?,
+  val keep: Item,
+  val drop: Item,
+)
+
+private fun List<DifferentEntity>.toPairs(): Set<RemotePair> =
+  mapTo(mutableSetOf()) {
+    RemotePair.of(
+      RemoteKey(it.tracker, it.remoteId),
+      RemoteKey(it.otherTracker, it.otherRemoteId),
+    )
+  }
+
+private fun RemotePair.toEntity(): DifferentEntity =
+  DifferentEntity(first.tracker, first.remoteId, second.tracker, second.remoteId)

@@ -54,6 +54,11 @@ object BackupCodec {
       document.copy(data = document.data.copy(settings = document.data.settings.toSortedMap())),
     )
 
+  /** Rule 15's record as the database keeps it, in the document's own encoding. */
+  fun encodeMerge(merge: BackupMerge): String = json.encodeToString(merge)
+
+  fun decodeMerge(text: String): BackupMerge = json.decodeFromString(text)
+
   /** Reads one file's text (AC-52, AC-54's refusal and migration). */
   fun decode(text: String): BackupRead {
     val envelope =
@@ -75,10 +80,10 @@ object BackupCodec {
       try {
         when (envelope.version) {
           FIRST_VERSION -> migrateV1(json.decodeFromJsonElement<BackupDataV1>(envelope.data))
-          // Version 2's shape is the current one minus the v6 fields and the activity section, so
-          // the same reader reads it: the missing fields arrive at their defaults (AC-75).
-          BACKUP_VERSION - 1,
-          BACKUP_VERSION -> json.decodeFromJsonElement<BackupData>(envelope.data)
+          // Versions 2 and 3 are the current shape minus what came later, so the same reader reads
+          // them: the missing fields arrive at their defaults (AC-75, rule 15).
+          in FIRST_VERSION + 1..BACKUP_VERSION ->
+            json.decodeFromJsonElement<BackupData>(envelope.data)
           else -> return BackupRead.Refused.Malformed("No reader for version ${envelope.version}")
         }
       } catch (e: SerializationException) {
@@ -95,11 +100,11 @@ object BackupCodec {
   }
 
   /**
-   * Version 1 to version 3: it adds [BackupItem.title] and the v6 fields (AC-75), so every item
-   * arrives without a title, with no cover or titles, and with `updatedAt` backfilled from
-   * `statusChangedAt` — the same backfill `MIGRATION_5_6` does in Room. Nothing else moves, and no
-   * item, link, owed write, inbox entry or preference is dropped; the activity section stays empty,
-   * because a version 1 file predates it (rule 13).
+   * Version 1 to the current version: it adds [BackupItem.title] and the v6 fields (AC-75), so
+   * every item arrives without a title, with no cover or titles, and with `updatedAt` backfilled
+   * from `statusChangedAt` — the same backfill `MIGRATION_5_6` does in Room. Nothing else moves,
+   * and no item, link, owed write, inbox entry or preference is dropped; the activity section stays
+   * empty, because a version 1 file predates it (rule 13).
    */
   private fun migrateV1(data: BackupDataV1): BackupData =
     BackupData(

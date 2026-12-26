@@ -77,6 +77,8 @@ data class ItemScreen(val itemId: String) : Screen {
     val related: Related,
     /** *Correct progress* is open while this is not `null`. */
     val correcting: Correction?,
+    /** Rule 15: this item is a merge the menu can split. */
+    val merged: Boolean = false,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -191,6 +193,9 @@ data class ItemScreen(val itemId: String) : Screen {
 
     /** AC-63: remove the item from the collection — rule 11, no tracker is written. */
     data object Remove : Event
+
+    /** Rule 15: take a merge back; the other work returns as its own item. */
+    data object Split : Event
 
     /**
      * AC-32: a related card was tapped — the item when the library already links it, the add flow

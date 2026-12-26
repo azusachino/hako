@@ -243,6 +243,26 @@ data class ActivityEventEntity(
   val delta: Int,
 )
 
+/**
+ * Rule 15: one merge that can be taken back. [record] is the backup document's own encoding of both
+ * items as they were ([com.azusachino.hako.core.backup.BackupMerge]). An item that took in two
+ * others has two rows, and they are taken back newest first, which is the order of `rowid`.
+ */
+@Entity(tableName = "merges")
+data class MergeEntity(@PrimaryKey val droppedId: String, val keptId: String, val record: String)
+
+/** Rule 15: two entries the owner called different works. */
+@Entity(
+  tableName = "different_works",
+  primaryKeys = ["tracker", "remoteId", "otherTracker", "otherRemoteId"],
+)
+data class DifferentEntity(
+  val tracker: TrackerId,
+  val remoteId: String,
+  val otherTracker: TrackerId,
+  val otherRemoteId: String,
+)
+
 @Dao
 interface HakoDao {
   @Query("SELECT * FROM items") suspend fun items(): List<ItemEntity>
@@ -399,6 +419,37 @@ interface HakoDao {
 
   /** AC-75: a restore replaces the log with the file's, so every row goes first. */
   @Query("DELETE FROM activity_log") suspend fun clearActivityLog()
+
+  /** Rule 15: a merged item's history follows it. */
+  @Query("UPDATE activity_log SET itemId = :toId WHERE itemId = :fromId")
+  suspend fun moveActivity(fromId: String, toId: String)
+
+  /** Rule 15's split: only the rows the merge moved go back. */
+  @Query("UPDATE activity_log SET itemId = :toId WHERE itemId = :fromId AND timestamp = :timestamp")
+  suspend fun moveActivityAt(fromId: String, toId: String, timestamp: Instant)
+
+  @Query("SELECT * FROM merges ORDER BY rowid") suspend fun merges(): List<MergeEntity>
+
+  @Query("SELECT * FROM merges WHERE keptId = :keptId ORDER BY rowid DESC LIMIT 1")
+  suspend fun lastMerge(keptId: String): MergeEntity?
+
+  @Query("SELECT COUNT(*) FROM merges WHERE keptId = :keptId")
+  fun observeMergeCount(keptId: String): Flow<Int>
+
+  @Upsert suspend fun upsertMerges(merges: List<MergeEntity>)
+
+  @Query("DELETE FROM merges WHERE droppedId = :droppedId")
+  suspend fun deleteMerge(droppedId: String)
+
+  @Query("DELETE FROM merges") suspend fun clearMerges()
+
+  @Query("SELECT * FROM different_works") suspend fun different(): List<DifferentEntity>
+
+  @Query("SELECT * FROM different_works") fun observeDifferent(): Flow<List<DifferentEntity>>
+
+  @Upsert suspend fun upsertDifferent(different: List<DifferentEntity>)
+
+  @Query("DELETE FROM different_works") suspend fun clearDifferent()
 
   @Query("DELETE FROM owed_writes") suspend fun clearOwedWrites()
 
@@ -668,9 +719,34 @@ object HakoMigrations {
       }
     }
 
+  /** v8: rule 15's merge records and the pairs the owner called different. */
+  val MIGRATION_7_8: Migration =
+    object : Migration(7, 8) {
+      override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+          "CREATE TABLE IF NOT EXISTS `merges` (`droppedId` TEXT NOT NULL, " +
+            "`keptId` TEXT NOT NULL, `record` TEXT NOT NULL, PRIMARY KEY(`droppedId`))",
+        )
+        connection.execSQL(
+          "CREATE TABLE IF NOT EXISTS `different_works` (`tracker` TEXT NOT NULL, " +
+            "`remoteId` TEXT NOT NULL, `otherTracker` TEXT NOT NULL, " +
+            "`otherRemoteId` TEXT NOT NULL, " +
+            "PRIMARY KEY(`tracker`, `remoteId`, `otherTracker`, `otherRemoteId`))",
+        )
+      }
+    }
+
   /** Every migration an existing install may need, oldest first. */
   val ALL: List<Migration> =
-    listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+    listOf(
+      MIGRATION_1_2,
+      MIGRATION_2_3,
+      MIGRATION_3_4,
+      MIGRATION_4_5,
+      MIGRATION_5_6,
+      MIGRATION_6_7,
+      MIGRATION_7_8,
+    )
 }
 
 @Database(
@@ -682,8 +758,10 @@ object HakoMigrations {
       SignInEntity::class,
       InboxEntity::class,
       ActivityEventEntity::class,
+      MergeEntity::class,
+      DifferentEntity::class,
     ],
-  version = 7,
+  version = 8,
 )
 @ColumnTypeConverters(HakoConverters::class)
 abstract class HakoDatabase : RoomDatabase() {

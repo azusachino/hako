@@ -54,15 +54,19 @@ object AutoMerge {
     kind: Kind,
     entries: List<RemoteEntry>,
     ignored: Set<Pair<TrackerId, String>>,
+    /** Rule 15: pairs the owner called different works, which no title may link again. */
+    different: Set<RemotePair> = emptySet(),
   ): List<AutoMergeDecision> = entries.map { entry ->
     // Guard 3: an ignored entry never returns, whatever else matches.
     if ((tracker to entry.remoteId) in ignored) return@map AutoMergeDecision.Triage(entry)
-    val localTargets = items.filter { matches(it, tracker, kind, entry) } // guards 1, 2, 4
+    val localTargets = items.filter {
+      matches(it, tracker, kind, entry, different)
+    } // guards 1, 2, 4
     when (localTargets.size) {
       1 -> {
         val item = localTargets.single()
         // Guard 6: the same item must not match two entries in this batch.
-        val remoteCandidates = entries.count { matches(item, tracker, kind, it) }
+        val remoteCandidates = entries.count { matches(item, tracker, kind, it, different) }
         if (remoteCandidates != 1) AutoMergeDecision.Triage(entry)
         else AutoMergeDecision.Link(entry, item)
       }
@@ -94,12 +98,23 @@ object AutoMerge {
     tracker: TrackerId,
     kind: Kind,
     entry: RemoteEntry,
-  ): List<Item> = items.filter { matches(it, tracker, kind, entry) }
+    different: Set<RemotePair> = emptySet(),
+  ): List<Item> = items.filter { matches(it, tracker, kind, entry, different) }
 
   /** Guards 1, 2 and 4: whether one item and one pulled entry may pair at all. */
-  internal fun matches(item: Item, tracker: TrackerId, kind: Kind, entry: RemoteEntry): Boolean {
+  internal fun matches(
+    item: Item,
+    tracker: TrackerId,
+    kind: Kind,
+    entry: RemoteEntry,
+    different: Set<RemotePair> = emptySet(),
+  ): Boolean {
     if (item.kind != kind) return false // guard 1: the batch's kind is the entry's kind
     if (item.link(tracker) != null) return false // guard 2: the plugin slot is taken
+    val key = RemoteKey(tracker, entry.remoteId)
+    if (item.links.any { RemotePair.of(RemoteKey(it.tracker, it.remoteId), key) in different }) {
+      return false
+    }
     return identifierOrTitle(item, entry) // guard 4
   }
 
