@@ -171,6 +171,21 @@ data class LinkEntity(
   @Embedded(prefix = "confirmed_") val confirmed: RemoteEntry?,
 )
 
+/**
+ * AC-95: one confirmed entry being stored keeps the release date already known for the same remote
+ * work when the new one carries none. A link moved to another remote work keeps nothing from the
+ * old work, and an entry with its own date always wins.
+ */
+private fun RemoteEntry.keepingKnownReleaseDateOf(
+  before: LinkEntity?,
+  remoteId: String,
+): RemoteEntry {
+  if (releaseDate != null) return this
+  val stored = before?.takeIf { it.remoteId == remoteId }?.confirmed
+  val known = stored?.takeIf { it.remoteId == remoteId }?.releaseDate ?: return this
+  return copy(releaseDate = known)
+}
+
 /** Rule 2's outbox: at most one owed write per (item, tracker), with rule 10's bookkeeping. */
 @Entity(
   tableName = "owed_writes",
@@ -533,7 +548,10 @@ interface HakoDao {
             link.remoteId,
             link.offset,
             link.missing,
-            link.confirmed,
+            link.confirmed?.keepingKnownReleaseDateOf(
+              storedLinks[item.id to link.tracker],
+              link.remoteId,
+            ),
           )
         }
       }

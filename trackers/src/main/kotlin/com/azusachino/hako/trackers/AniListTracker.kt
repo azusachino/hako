@@ -149,7 +149,7 @@ class AniListTracker(
       coverUrl = coverUrl(),
       titles = titles.perLanguage(),
       format = format?.let(::formatName),
-      year = startDate?.year,
+      year = startDate.fuzzyDatePart("year"),
     )
   }
 
@@ -245,7 +245,14 @@ class AniListTracker(
           listOfNotNull(media.episodes, media.chapters, media.volumes).firstOrNull { it > 0 }
         },
       // AC-95: `Media.startDate { year month day }`, each part nullable; never padded.
-      releaseDate = entry.media?.startDate?.let { ReleaseDate.of(it.year, it.month, it.day) },
+      releaseDate =
+        entry.media?.startDate?.let {
+          ReleaseDate.of(
+            it.fuzzyDatePart("year"),
+            it.fuzzyDatePart("month"),
+            it.fuzzyDatePart("day"),
+          )
+        },
     )
   }
 

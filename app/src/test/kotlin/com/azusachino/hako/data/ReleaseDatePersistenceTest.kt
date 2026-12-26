@@ -99,6 +99,59 @@ class ReleaseDatePersistenceTest {
     )
   }
 
+  /** AC-95: a repeat add whose single-entry read has no date keeps the stored date. */
+  @Test
+  fun anUndatedRepeatAddKeepsTheKnownDate() = runTest {
+    val repository =
+      newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    repository.save(stateConfirmedBy(entry(date = ReleaseDate(2020, 4, 2))))
+    bangumi.entry = entry(date = null)
+
+    repository.addItem(
+      itemId = A1,
+      title = "Same Work",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, REMOTE_BANGUMI)),
+      now = OLD,
+    )
+
+    assertEquals(
+      ReleaseDate(2020, 4, 2),
+      repository.state().item(A1)!!.link(TrackerId.BANGUMI)!!.confirmed!!.releaseDate,
+    )
+  }
+
+  /** AC-95: a repeat add moved to another remote work must not keep the old work's date. */
+  @Test
+  fun aRepeatAddOnAnotherRemoteWorkDoesNotKeepTheOldDate() = runTest {
+    val repository =
+      newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to bangumi), tokens)
+    repository.save(stateConfirmedBy(entry(date = ReleaseDate(2020, 4, 2))))
+    bangumi.entry =
+      RemoteEntry(
+        remoteId = OTHER_REMOTE,
+        status = Status.CURRENT,
+        progress = 4,
+        updatedAt = OLD,
+      )
+
+    repository.addItem(
+      itemId = A1,
+      title = "Another Work",
+      kind = Kind.ANIME,
+      status = Status.CURRENT,
+      total = 12,
+      links = listOf(Link(TrackerId.BANGUMI, OTHER_REMOTE)),
+      now = OLD,
+    )
+
+    val link = repository.state().item(A1)!!.link(TrackerId.BANGUMI)!!
+    assertEquals(OTHER_REMOTE, link.remoteId)
+    assertNull(link.confirmed!!.releaseDate)
+  }
+
   private fun entry(date: ReleaseDate?): RemoteEntry =
     RemoteEntry(
       remoteId = REMOTE_BANGUMI,
@@ -128,6 +181,7 @@ class ReleaseDatePersistenceTest {
   private companion object {
     const val A1 = "a1"
     const val REMOTE_BANGUMI = "remote-bangumi"
+    const val OTHER_REMOTE = "remote-other"
     val OLD: Instant = Instant.parse("2026-01-01T00:00:00Z")
   }
 }

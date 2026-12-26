@@ -3,6 +3,9 @@ package com.azusachino.hako.trackers
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 /**
  * The GraphQL payloads and answers these operations read. Every field is named as AniList's schema
@@ -44,16 +47,17 @@ internal data class AniListMedia(
   val volumes: Int? = null,
   /** `MediaFormat`, asked for by the search alone. */
   val format: String? = null,
-  val startDate: AniListFuzzyDate? = null,
+  /**
+   * `FuzzyDate`: any part can be missing (<https://docs.anilist.co/reference/object/fuzzydate>).
+   * Kept as raw JSON so a value or part in another JSON type reads as absent instead of failing the
+   * whole list (AC-95).
+   */
+  val startDate: JsonElement? = null,
 )
 
-/** `FuzzyDate`: any part can be missing (<https://docs.anilist.co/reference/object/fuzzydate>). */
-@Serializable
-internal data class AniListFuzzyDate(
-  val year: Int? = null,
-  val month: Int? = null,
-  val day: Int? = null,
-)
+/** AC-95: one `FuzzyDate` part read leniently; a value in another JSON type reads as absent. */
+internal fun JsonElement?.fuzzyDatePart(key: String): Int? =
+  ((this as? JsonObject)?.get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
 /**
  * `MediaCoverImage`: the cover at each size. Its own description says `extraLarge` is the largest

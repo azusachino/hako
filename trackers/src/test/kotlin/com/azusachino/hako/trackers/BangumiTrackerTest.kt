@@ -1350,6 +1350,47 @@ class BangumiTrackerTest {
     assertEquals(ReleaseDate(2021), entries[3].releaseDate)
   }
 
+  /**
+   * AC-95: a `SlimSubject.date` sent as a number, object, array or boolean reads as absent and
+   * never fails the collection list; the dated entries beside it survive.
+   */
+  @Test
+  fun collectionReadsWrongJsonDateTypesAsAbsentAndKeepsTheRest() {
+    val body =
+      """
+      {"total": 6, "limit": 50, "offset": 0, "data": [
+        {"subject_id": 1, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 1, "name": "A", "name_cn": "", "date": "2020-04-02"}},
+        {"subject_id": 2, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 2, "name": "B", "name_cn": "", "date": 20200402}},
+        {"subject_id": 3, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 3, "name": "C", "name_cn": "", "date": {"year": 2020}}},
+        {"subject_id": 4, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 4, "name": "D", "name_cn": "", "date": ["2020-04-02"]}},
+        {"subject_id": 5, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 5, "name": "E", "name_cn": "", "date": true}},
+        {"subject_id": 6, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 6, "name": "F", "name_cn": "", "date": "2022-09-03"}}
+      ]}
+      """
+        .trimIndent()
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, body),
+      )
+
+    val entries = ok(runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) })
+
+    assertEquals(listOf("1", "2", "3", "4", "5", "6"), entries.map { it.remoteId })
+    assertEquals(ReleaseDate(2020, 4, 2), entries[0].releaseDate)
+    assertEquals(null, entries[1].releaseDate)
+    assertEquals(null, entries[2].releaseDate)
+    assertEquals(null, entries[3].releaseDate)
+    assertEquals(null, entries[4].releaseDate)
+    assertEquals(ReleaseDate(2022, 9, 3), entries[5].releaseDate)
+  }
+
   private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
   /** A result the test expects to have succeeded, failing the test rather than casting. */

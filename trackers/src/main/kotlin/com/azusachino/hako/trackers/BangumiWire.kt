@@ -71,8 +71,11 @@ internal data class BangumiSubject(
   val images: BangumiImages? = null,
   /** `Subject.summary`: the wiki's description, the detail page's description section. */
   val summary: String = "",
-  /** `Subject.date`: the air date, `YYYY-MM-DD`; empty or `null` when the wiki has none. */
-  val date: String? = null,
+  /**
+   * `Subject.date`: the air date, `YYYY-MM-DD`; empty or `null` when the wiki has none. Read as raw
+   * JSON so a value in another type is absent, never a decode failure (AC-95).
+   */
+  val date: JsonElement? = null,
   /** `Subject.tags`, most-used first; the detail page draws the first ones as chips. */
   val tags: List<BangumiTag> = emptyList(),
   /** `Subject.rating`, nullable here so an unrated subject still parses. */
@@ -102,10 +105,15 @@ internal data class BangumiSlimSubject(
   val images: BangumiImages? = null,
   /**
    * `SlimSubject.date`: the release date, `YYYY-MM-DD`, optional
-   * (<https://bangumi.github.io/api/>).
+   * (<https://bangumi.github.io/api/>). Read as raw JSON so a value in another type is absent,
+   * never a decode failure (AC-95).
    */
-  val date: String? = null,
+  val date: JsonElement? = null,
 )
+
+/** AC-95: a string field read leniently — another JSON type reads as absent, never a failure. */
+internal fun JsonElement?.lenientText(): String? =
+  (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 /**
  * `v0_subject_relation` (`SubjectRelation` in the OpenAPI document): one work a subject relates to,
