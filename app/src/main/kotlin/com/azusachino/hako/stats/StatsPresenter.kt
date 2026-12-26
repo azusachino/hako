@@ -1,8 +1,12 @@
 package com.azusachino.hako.stats
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.azusachino.hako.core.activity.ActivityEvent
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
@@ -22,6 +26,8 @@ import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /**
  * AC-93 and AC-71's Stats presenter: the repository's library and activity log, with the
@@ -58,11 +64,25 @@ class StatsPresenter(
   override fun present(): StatsScreen.State {
     val library by repository.library().collectAsState(Library())
     val events by repository.activityLog().collectAsState(emptyList())
-    val now = clock()
+    // Re-read the clock and zone once a minute while the page is shown: a long delay until
+    // midnight would drift while the phone sleeps, so the date is polled, never slept to.
+    var now by remember { mutableStateOf(clock()) }
+    LaunchedEffect(Unit) {
+      while (isActive) {
+        delay(DATE_REFRESH_MS)
+        now = clock()
+      }
+    }
+    val zoneId = zone()
+    val today = now.atZone(zoneId).toLocalDate()
+    val finished =
+      remember(library.items, today, zoneId) {
+        StatsAggregator.finished(library.items, zoneId, now)
+      }
     val inProgress = library.inProgress()
 
     return StatsScreen.State(
-      finished = StatsAggregator.finished(library.items, zone(), now),
+      finished = finished,
       inProgressByKind = byKind { kind -> inProgress.count { it.kind == kind } },
       recent = events.take(RECENT_LIMIT).map { it.entry(library, registry) },
       eventSink = { event ->
@@ -126,6 +146,9 @@ class StatsPresenter(
   private companion object {
     /** AC-71: how far back the Recent log reads before the older rows stay in the database. */
     const val RECENT_LIMIT = 50
+
+    /** AC-93: how often the page re-reads the clock and zone so the date rolls over while open. */
+    const val DATE_REFRESH_MS = 60_000L
   }
 }
 

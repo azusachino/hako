@@ -147,6 +147,46 @@ class StatsAggregatorTest {
     )
   }
 
+  @Test
+  fun aFinishNextMonthCountsOnToday() {
+    // The clock is June 15; a work whose finish date is July 10 counts on June 15 instead.
+    val june = Instant.parse("2026-06-15T12:00:00Z")
+    val stats =
+      StatsAggregator.finished(
+        listOf(completed("n1", day(2026, 7, 10), day(2026, 7, 10))),
+        ZoneOffset.UTC,
+        june,
+      )
+    val months = stats.months.getValue(2026)
+
+    assertEquals(LocalDate.of(2026, 6, 15), stats.today)
+    assertEquals(listOf(2026), stats.years.map { it.year })
+    assertEquals(1, stats.years.single().total)
+    assertEquals(1, months.single { it.month == Month.JUNE }.total)
+    assertEquals(0, months.single { it.month == Month.JULY }.total)
+    assertEquals(1, stats.thisMonth)
+  }
+
+  @Test
+  fun aFinishNextYearCountsOnToday() {
+    // The clock is December 15, 2026; a work whose finish date is January 10, 2027 counts today.
+    val december = Instant.parse("2026-12-15T12:00:00Z")
+    val stats =
+      StatsAggregator.finished(
+        listOf(completed("n1", day(2027, 1, 10), day(2027, 1, 10))),
+        ZoneOffset.UTC,
+        december,
+      )
+
+    assertEquals(LocalDate.of(2026, 12, 15), stats.today)
+    assertEquals(listOf(2026), stats.years.map { it.year })
+    assertEquals(1, stats.years.single().total)
+    assertEquals(1, stats.months.getValue(2026).single { it.month == Month.DECEMBER }.total)
+    assertEquals(0, stats.months.getValue(2026).single { it.month == Month.JANUARY }.total)
+    assertEquals(1, stats.thisYear)
+    assertEquals(1, stats.thisMonth)
+  }
+
   private fun completed(
     id: String,
     statusChangedAt: Instant,

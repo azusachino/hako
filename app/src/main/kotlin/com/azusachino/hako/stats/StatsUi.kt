@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -70,7 +70,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import java.time.Instant
 import java.time.Month
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
@@ -80,9 +80,10 @@ import java.util.Locale
  * AC-93 and AC-71's Stats tab, the shell's third tab: the Kazumi `MySpaceView` hero card
  * (`primaryContainer`, `28dp` radius, `displaySmall` w800 tabular numerals, vertical dividers)
  * counting works finished this year, this month and all time; then the `surfaceContainerLow`
- * `TonalCard` sections — Finished by month (twelve stacked bars, one theme color per kind, with a
- * year control, legend, tap-to-read month counts and the import-date note), By year (newest first,
- * each row choosing its year in the chart), In progress by kind, and the Recent log. With nothing
+ * `TonalCard` sections — Finished by month (twelve stacked bars in two rows of six on narrow
+ * screens or one row of twelve when width allows 48dp each, one fixed color per kind, with a year
+ * control, legend, tap-to-read month counts and the import-date note), By year (newest first, each
+ * row choosing its year in the chart), In progress by kind, and the Recent log. With nothing
  * finished, the chart card says so in one sentence. The shell's flat top bar titles the tab, so
  * this screen draws no bar of its own.
  */
@@ -91,14 +92,21 @@ import java.util.Locale
 class StatsUi : Ui<StatsScreen.State> {
   @Composable
   override fun Content(state: StatsScreen.State, modifier: Modifier) {
-    var selectedYear by rememberSaveable { mutableStateOf(state.finished.currentYear) }
+    var pickedYear by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedMonthNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     val firstYear = state.finished.firstYear
     val currentYear = state.finished.currentYear
-    val year = if (firstYear == null) currentYear else selectedYear.coerceIn(firstYear, currentYear)
+    val year =
+      if (firstYear == null) {
+        currentYear
+      } else {
+        (pickedYear ?: currentYear).coerceIn(firstYear, currentYear)
+      }
     val selectedMonth = selectedMonthNumber?.let(Month::of)
+    val locale = LocalConfiguration.current.locales[0]
+    val zone = ZoneId.systemDefault()
     val chooseYear = { chosen: Int ->
-      selectedYear = chosen
+      pickedYear = chosen
       selectedMonthNumber = null
     }
 
@@ -118,6 +126,7 @@ class StatsUi : Ui<StatsScreen.State> {
             stats = state.finished,
             year = year,
             selectedMonth = selectedMonth,
+            locale = locale,
             onChooseYear = chooseYear,
             onChooseMonth = { chosen ->
               selectedMonthNumber = if (selectedMonthNumber == chosen.value) null else chosen.value
@@ -128,7 +137,7 @@ class StatsUi : Ui<StatsScreen.State> {
           item { ByYear(state.finished, year, onChooseYear = chooseYear) }
         }
         item { InProgress(state) }
-        item { Recent(state) }
+        item { Recent(state, locale, zone) }
       }
     }
   }
@@ -227,6 +236,7 @@ private fun FinishedByMonth(
   stats: FinishedStats,
   year: Int,
   selectedMonth: Month?,
+  locale: Locale,
   onChooseYear: (Int) -> Unit,
   onChooseMonth: (Month) -> Unit,
 ) {
@@ -256,12 +266,12 @@ private fun FinishedByMonth(
         val byKind = yearRow?.byKind ?: emptyByKind()
         Legend(byKind)
         val months = stats.months[year].orEmpty()
-        MonthBars(year, months, selectedMonth, onChooseMonth)
+        MonthBars(year, months, selectedMonth, locale, onChooseMonth)
         if (selectedMonth != null) {
           val month = months.firstOrNull { it.month == selectedMonth }
           if (month != null) {
             Text(
-              "${selectedMonth.displayName()} $year: ${byKindText(month.byKind)}",
+              "${selectedMonth.displayName(locale)} $year: ${byKindText(month.byKind)}",
               style = MaterialTheme.typography.bodyMedium,
               modifier = Modifier.testTag("stats.monthDetail"),
             )
@@ -314,19 +324,16 @@ private fun YearControl(
 }
 
 /**
- * AC-93's kind colors from the theme: primaryContainer, outline and error stay at least 100 apart
- * in 0..255 sRGB Euclidean distance in every preset in light and dark, unlike secondary (primary's
- * hue at lower chroma) and primary/tertiary pairs that collapse in deep orange.
+ * AC-93's three fixed kind colors (Okabe-Ito): they do not follow the theme, so they stay distinct
+ * in every preset, and each keeps at least 3:1 contrast against the card's `surfaceContainerLow` in
+ * light, dark and pure black. No kind is drawn in the theme's error color.
  */
-internal fun kindColor(kind: Kind, scheme: ColorScheme): Color =
+internal fun kindColor(kind: Kind): Color =
   when (kind) {
-    Kind.ANIME -> scheme.primaryContainer
-    Kind.MANGA -> scheme.outline
-    Kind.BOOK -> scheme.error
+    Kind.ANIME -> Color(0xFF0072B2)
+    Kind.MANGA -> Color(0xFFD55E00)
+    Kind.BOOK -> Color(0xFF009E73)
   }
-
-/** The kind colors from the theme, one per kind — legend swatches and stacked bar segments. */
-@Composable private fun kindColor(kind: Kind): Color = kindColor(kind, MaterialTheme.colorScheme)
 
 /** AC-93's legend: one swatch and that kind's count for the chosen year. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -352,29 +359,31 @@ private fun Legend(byKind: Map<Kind, Int>) {
 
 /**
  * AC-93's stacked month bars: twelve bars always drawn, a future month empty rather than missing,
- * each with a month label under it (short name, or one narrow letter where twelve short names do
- * not fit), its total above it, a 2dp gap between stacked parts, a content description naming its
- * month and counts, and the selected month marked visually and exposed as selected to
- * accessibility.
+ * each in a touch area at least 48dp by 48dp. Two rows of six months on narrow screens and one row
+ * of twelve where the width allows 48dp each, sharing one height scale so bars compare across rows;
+ * each bar has its short month name (or one narrow letter where it does not fit), its total above
+ * it, a 2dp gap between stacked parts, a content description naming its month and counts, and the
+ * selected month marked visually and exposed as selected to accessibility.
  */
 @Composable
 private fun MonthBars(
   year: Int,
   months: List<FinishedMonth>,
   selectedMonth: Month?,
+  locale: Locale,
   onChooseMonth: (Month) -> Unit,
 ) {
   val tallest = months.maxOfOrNull { it.total }?.coerceAtLeast(1) ?: 1
   val density = LocalDensity.current
   val measurer = rememberTextMeasurer()
   val monthStyle = MaterialTheme.typography.labelSmall
-  val locale = Locale.getDefault()
   val shortNames = Month.entries.map { it.getDisplayName(TextStyle.SHORT, locale) }
   val narrowNames = Month.entries.map { it.getDisplayName(TextStyle.NARROW, locale) }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-      val gap = 4.dp
-      val slot = (maxWidth - gap * 11) / 12
+      val singleRow = maxWidth >= MIN_TOUCH_WIDTH * 12
+      val perRow = if (singleRow) 12 else 6
+      val slot = maxWidth / perRow
       val slotPx = with(density) { slot.toPx() }
       val fitMargin = with(density) { 2.dp.toPx() }
       val useShort = shortNames.all { name ->
@@ -382,83 +391,91 @@ private fun MonthBars(
           slotPx - fitMargin
       }
       val labels = if (useShort) shortNames else narrowNames
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(gap),
-        verticalAlignment = Alignment.Bottom,
-      ) {
-        months.forEach { month ->
-          val description = "${month.month.displayName()} $year: ${byKindText(month.byKind)}"
-          val selected = month.month == selectedMonth
-          Column(
-            modifier =
-              Modifier.weight(1f)
-                .testTag("stats.monthBar.${month.month.value}")
-                .semantics { contentDescription = description }
-                .selectable(
-                  selected = selected,
-                  role = Role.Button,
-                  onClick = { onChooseMonth(month.month) },
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
+      val rows = if (singleRow) listOf(months) else months.chunked(6)
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { rowMonths ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalAlignment = Alignment.Bottom,
           ) {
-            Box(
-              modifier =
-                Modifier.fillMaxWidth()
-                  .height(132.dp)
-                  .background(
-                    if (selected) {
-                      MaterialTheme.colorScheme.surfaceContainerHighest
-                    } else {
-                      Color.Transparent
-                    },
-                    RoundedCornerShape(4.dp),
-                  ),
-              contentAlignment = Alignment.BottomCenter,
-            ) {
+            rowMonths.forEach { month ->
+              val description =
+                "${month.month.displayName(locale)} $year: ${byKindText(month.byKind)}"
+              val selected = month.month == selectedMonth
               Column(
+                modifier =
+                  Modifier.weight(1f)
+                    .testTag("stats.monthBar.${month.month.value}")
+                    .semantics { contentDescription = description }
+                    .selectable(
+                      selected = selected,
+                      role = Role.Button,
+                      onClick = { onChooseMonth(month.month) },
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Bottom,
               ) {
-                if (month.total > 0) {
-                  Text(
-                    "${month.total}",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.testTag("stats.monthTotal.${month.month.value}"),
-                  )
-                  Spacer(Modifier.height(2.dp))
-                  val barHeight = (92f * month.total / tallest).dp
+                Box(
+                  modifier =
+                    Modifier.padding(horizontal = 2.dp)
+                      .fillMaxWidth()
+                      .height(132.dp)
+                      .background(
+                        if (selected) {
+                          MaterialTheme.colorScheme.surfaceContainerHighest
+                        } else {
+                          Color.Transparent
+                        },
+                        RoundedCornerShape(4.dp),
+                      ),
+                  contentAlignment = Alignment.BottomCenter,
+                ) {
                   Column(
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .height(barHeight)
-                        .testTag("stats.monthStack.${month.month.value}")
-                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom,
                   ) {
-                    Kind.entries.forEach { kind ->
-                      val count = month.byKind[kind] ?: 0
-                      if (count > 0) {
-                        Box(
+                    if (month.total > 0) {
+                      Text(
+                        "${month.total}",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.testTag("stats.monthTotal.${month.month.value}"),
+                      )
+                      Spacer(Modifier.height(2.dp))
+                      val barHeight = (92f * month.total / tallest).dp
+                      Column(
+                        modifier =
                           Modifier.fillMaxWidth()
-                            .weight(count.toFloat())
-                            .testTag("stats.monthSegment.${month.month.value}.${kind.name}")
-                            .background(kindColor(kind)),
-                        )
+                            .height(barHeight)
+                            .testTag("stats.monthStack.${month.month.value}")
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom),
+                      ) {
+                        Kind.entries.forEach { kind ->
+                          val count = month.byKind[kind] ?: 0
+                          if (count > 0) {
+                            Box(
+                              Modifier.fillMaxWidth()
+                                .weight(count.toFloat())
+                                .testTag("stats.monthSegment.${month.month.value}.${kind.name}")
+                                .background(kindColor(kind)),
+                            )
+                          }
+                        }
                       }
                     }
                   }
                 }
+                Text(
+                  labels[month.month.value - 1],
+                  style = monthStyle,
+                  maxLines = 1,
+                  softWrap = false,
+                  textAlign = TextAlign.Center,
+                  modifier =
+                    Modifier.fillMaxWidth().testTag("stats.monthLabel.${month.month.value}"),
+                )
               }
             }
-            Text(
-              labels[month.month.value - 1],
-              style = monthStyle,
-              maxLines = 1,
-              softWrap = false,
-              textAlign = TextAlign.Center,
-              modifier = Modifier.fillMaxWidth().testTag("stats.monthLabel.${month.month.value}"),
-            )
           }
         }
       }
@@ -467,6 +484,9 @@ private fun MonthBars(
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
   }
 }
+
+/** AC-93's minimum touch width for one month bar. */
+private val MIN_TOUCH_WIDTH = 48.dp
 
 /**
  * AC-93's By-year rows: one per year, newest first, total and per-kind counts; tap chooses year.
@@ -554,7 +574,7 @@ private fun InProgress(state: StatsScreen.State) {
 
 /** AC-71's Recent log: the newest rows, each opening its item on a tap. */
 @Composable
-private fun Recent(state: StatsScreen.State) {
+private fun Recent(state: StatsScreen.State, locale: Locale, zone: ZoneId) {
   // Full width like the section cards beside it, so an empty log cannot leave the card at half
   // the row (the earlier review's finding).
   TonalCard(modifier = Modifier.fillMaxWidth()) {
@@ -573,7 +593,12 @@ private fun Recent(state: StatsScreen.State) {
         )
       } else {
         state.recent.forEach { entry ->
-          RecentRow(entry, onOpen = { state.eventSink(StatsScreen.Event.OpenItem(entry.itemId)) })
+          RecentRow(
+            entry,
+            locale = locale,
+            zone = zone,
+            onOpen = { state.eventSink(StatsScreen.Event.OpenItem(entry.itemId)) },
+          )
         }
       }
     }
@@ -582,7 +607,12 @@ private fun Recent(state: StatsScreen.State) {
 
 /** One Recent-log row: the cover thumbnail, the summary line, and the badge its source earns. */
 @Composable
-private fun RecentRow(entry: StatsScreen.RecentEntry, onOpen: () -> Unit) {
+private fun RecentRow(
+  entry: StatsScreen.RecentEntry,
+  locale: Locale,
+  zone: ZoneId,
+  onOpen: () -> Unit,
+) {
   Row(
     modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -598,7 +628,7 @@ private fun RecentRow(entry: StatsScreen.RecentEntry, onOpen: () -> Unit) {
         overflow = TextOverflow.Ellipsis,
       )
       Text(
-        "${entry.summary} · ${timestamp(entry.timestamp)}",
+        "${entry.summary} · ${timestamp(entry.timestamp, locale, zone)}",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -657,17 +687,17 @@ private fun PlaceholderLetter(title: String) {
 }
 
 /**
- * The row's timestamp, the locale's own short date-time, read in UTC — the same days the log rows
- * were written on. The pattern the review replaced built `M12 20, 01:05` on the owner's phone, a
- * `Locale.ROOT` artifact no reader could parse.
+ * The row's timestamp, the locale's own short date-time, read in the device's zone — the same zone
+ * the presenter counts months and years in. The pattern the review replaced built `M12 20, 01:05`
+ * on the owner's phone, a `Locale.ROOT` artifact no reader could parse.
  */
-private fun timestamp(at: Instant): String =
+private fun timestamp(at: Instant, locale: Locale, zone: ZoneId): String =
   DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-    .withLocale(Locale.getDefault())
-    .format(at.atZone(ZoneOffset.UTC))
+    .withLocale(locale)
+    .format(at.atZone(zone))
 
 /** The locale's full month name, for a bar's content description and the tapped month line. */
-private fun Month.displayName(): String = getDisplayName(TextStyle.FULL, Locale.getDefault())
+private fun Month.displayName(locale: Locale): String = getDisplayName(TextStyle.FULL, locale)
 
 /** The per-kind counts as one line: every kind answers, zero included. */
 private fun byKindText(byKind: Map<Kind, Int>): String =

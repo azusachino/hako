@@ -38,6 +38,8 @@ data class FinishedStats(
   val years: List<FinishedYear>,
   /** Twelve month rows for every year from [firstYear] to [currentYear] — future months empty. */
   val months: Map<Int, List<FinishedMonth>>,
+  /** The local date the summary was computed on; hand-built screenshot states use the default. */
+  val today: LocalDate = LocalDate.of(currentYear, 1, 1),
 )
 
 /**
@@ -56,21 +58,22 @@ object StatsAggregator {
 
   /** AC-93: the whole finished-works summary, with no clock or zone read beyond the arguments. */
   fun finished(items: List<Item>, zone: ZoneId, now: Instant): FinishedStats {
-    val dated = items.mapNotNull { item ->
-      finishedDate(item, zone)?.let { date -> Triple(date, item.kind, item.id) }
-    }
     val today = now.atZone(zone).toLocalDate()
     val currentYear = today.year
-    val presentYears = dated.map { it.first.year }
-    // A finish dated after the clock still gets its own row rather than being dropped.
-    val highestYear = maxOf(currentYear, presentYears.maxOrNull() ?: currentYear)
-    val firstYear = presentYears.minOrNull()?.let { minOf(it, currentYear) }
+    val dated = items.mapNotNull { item ->
+      finishedDate(item, zone)?.let { raw ->
+        // A finish dated after today counts on today: no future month or year can appear.
+        val date = if (raw.isAfter(today)) today else raw
+        Triple(date, item.kind, item.id)
+      }
+    }
+    val firstYear = dated.minOfOrNull { it.first.year }
 
     val years =
       if (firstYear == null) {
         emptyList()
       } else {
-        (highestYear downTo firstYear).map { year ->
+        (currentYear downTo firstYear).map { year ->
           val inYear = dated.filter { it.first.year == year }
           FinishedYear(
             year = year,
@@ -84,7 +87,7 @@ object StatsAggregator {
       if (firstYear == null) {
         emptyMap()
       } else {
-        (firstYear..highestYear).associateWith { year ->
+        (firstYear..currentYear).associateWith { year ->
           val inYear = dated.filter { it.first.year == year }
           Month.entries.map { month ->
             val inMonth = inYear.filter { it.first.month == month }
@@ -105,6 +108,7 @@ object StatsAggregator {
       firstYear = firstYear,
       years = years,
       months = months,
+      today = today,
     )
   }
 }

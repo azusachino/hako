@@ -26,9 +26,11 @@ import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import java.time.Instant
+import java.time.LocalDate
 import java.time.Month
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -173,6 +175,49 @@ class StatsPresenterTest {
       assertEquals(1, months.first { it.month == Month.DECEMBER }.total)
       assertEquals(1, months.first { it.month == Month.MARCH }.total)
       assertEquals(0, months.first { it.month == Month.JANUARY }.total)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-93: the page follows the date while open — the clock moves from December 31 to January 1
+   * with no library change and the totals recompute on the new local date.
+   */
+  @Test
+  fun whenTheDateRollsOverNewYearThePageRecountsWithNoLibraryChange() = runTest {
+    val repository = repository()
+    val dec31 = Instant.parse("2026-12-31T23:30:00Z")
+    seedItem(
+      id = "a1",
+      title = "Alpha",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      statusChangedAt = dec31,
+      updatedAt = dec31,
+    )
+    var now = dec31
+    val presenter =
+      StatsPresenter(FakeNavigator(StatsScreen), repository, TrackerPluginRegistry(FakeStore()))
+        .apply {
+          clock = { now }
+          zone = { ZoneOffset.UTC }
+        }
+
+    presenter.test(timeout = 120.seconds) {
+      val before = awaitState { it.finished.allTime == 1 && it.finished.currentYear == 2026 }
+      assertEquals(1, before.finished.thisYear)
+      assertEquals(LocalDate.of(2026, 12, 31), before.finished.today)
+
+      // No library write: only the clock has moved past midnight.
+      now = Instant.parse("2027-01-01T00:10:00Z")
+      val after = awaitState { it.finished.currentYear == 2027 }
+
+      assertEquals(0, after.finished.thisYear)
+      assertEquals(0, after.finished.thisMonth)
+      assertEquals(1, after.finished.allTime)
+      assertEquals(LocalDate.of(2027, 1, 1), after.finished.today)
+      assertEquals(listOf(2027, 2026), after.finished.years.map { it.year })
+      assertEquals(listOf(0, 1), after.finished.years.map { it.total })
       cancelAndIgnoreRemainingEvents()
     }
   }
