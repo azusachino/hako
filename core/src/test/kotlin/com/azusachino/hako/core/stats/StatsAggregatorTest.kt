@@ -1,113 +1,166 @@
 package com.azusachino.hako.core.stats
 
-import com.azusachino.hako.core.activity.ActivityEvent
-import com.azusachino.hako.core.activity.ActivitySource
+import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
-import com.azusachino.hako.core.model.Titles
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * AC-70's `:core` half: daily aggregation with a controllable clock — no test reads the real one. A
- * same-day downward correction nets against that day's increment, and each item-day clamps at `>=
- * 0`, so correcting an older entry never turns a day negative.
+ * AC-93's `:core` half: a completed work's finish date is the earlier of `statusChangedAt` and
+ * `updatedAt`, months and years follow the passed zone, and every function is pure over its
+ * arguments — no clock or default zone is read here.
  */
 class StatsAggregatorTest {
-
-  private val day1 = LocalDate.parse("2026-12-10")
-  private val day1At = Instant.parse("2026-12-10T10:00:00Z")
-  private val day2 = LocalDate.parse("2026-12-11")
-  private val day2At = Instant.parse("2026-12-11T10:00:00Z")
-  private val later = Instant.parse("2026-12-30T10:00:00Z")
+  private val now = Instant.parse("2026-12-20T12:00:00Z")
 
   @Test
-  fun ac70_aSameDayCorrectionNetsAgainstThatDaysIncrement() {
-    val events =
-      listOf(
-        event(day1At, delta = 1),
-        event(day1At.plusSeconds(3600), source = ActivitySource.CORRECTION, delta = -1),
-      )
+  fun aCompletedWorksFinishIsTheEarlierOfItsTwoDatesInBothOrders() {
+    val statusEarlier =
+      completed("a1", statusChangedAt = day(2026, 3, 1), updatedAt = day(2026, 3, 9))
+    val updatedEarlier =
+      completed("a2", statusChangedAt = day(2026, 4, 9), updatedAt = day(2026, 4, 1))
 
-    assertEquals(mapOf(day1 to 0), StatsAggregator.daily(events))
-  }
-
-  @Test
-  fun ac70_aPartialCorrectionNetsWithinTheSameItemDay() {
-    val events =
-      listOf(
-        event(day1At, delta = 3),
-        event(day1At.plusSeconds(3600), source = ActivitySource.CORRECTION, delta = -1),
-      )
-
-    assertEquals(mapOf(day1 to 2), StatsAggregator.daily(events))
-  }
-
-  @Test
-  fun ac70_aCorrectionOfAnOlderEntryClampsThatItemDayAtZero() {
-    val events =
-      listOf(
-        event(day1At, delta = 2),
-        event(day2At, delta = 1),
-        // Correcting yesterday's entry cannot drag this item's day below zero.
-        event(day1At.plusSeconds(7200), source = ActivitySource.CORRECTION, delta = -5),
-      )
-
-    assertEquals(mapOf(day1 to 0, day2 to 1), StatsAggregator.daily(events))
-  }
-
-  @Test
-  fun ac70_differentItemsNetIndependentlyWithinTheSameDay() {
-    val events =
-      listOf(
-        event(day1At, itemId = "a1", delta = 2),
-        event(day1At, itemId = "b1", source = ActivitySource.CORRECTION, delta = -1),
-      )
-
-    // b1's item-day clamps at 0; it never drags a1's units down.
-    assertEquals(mapOf(day1 to 2), StatsAggregator.daily(events))
-  }
-
-  @Test
-  fun ac70_aDayWithOnlyACorrectionShowsZero() {
-    val events = listOf(event(day1At, source = ActivitySource.CORRECTION, delta = -3))
-
-    assertEquals(mapOf(day1 to 0), StatsAggregator.daily(events))
-  }
-
-  @Test
-  fun ac70_thisMonthCountsTheNetUnitsLoggedInsideItsCalendarMonth() {
-    val events =
-      listOf(
-        event(day1At, delta = 3),
-        event(day2At, source = ActivitySource.CORRECTION, delta = -1),
-        // Last month's units never leak into this month's number.
-        event(Instant.parse("2026-11-30T10:00:00Z"), delta = 5),
-        // The next month's units have not happened yet from `later`'s point of view.
-        event(Instant.parse("2027-01-01T10:00:00Z"), delta = 2),
-      )
-
-    assertEquals(2, StatsAggregator.thisMonth(events, later))
-  }
-
-  private fun event(
-    at: Instant,
-    itemId: String = "a1",
-    source: ActivitySource = ActivitySource.LOCAL,
-    delta: Int,
-  ): ActivityEvent =
-    ActivityEvent(
-      timestamp = at,
-      itemId = itemId,
-      itemTitles = Titles(original = "Placeholder"),
-      kind = Kind.ANIME,
-      source = source,
-      previousStatus = Status.CURRENT,
-      previousProgress = 0,
-      newStatus = Status.CURRENT,
-      newProgress = if (delta > 0) delta else 0,
-      delta = delta,
+    assertEquals(
+      LocalDate.of(2026, 3, 1),
+      StatsAggregator.finishedDate(statusEarlier, ZoneOffset.UTC),
     )
+    assertEquals(
+      LocalDate.of(2026, 4, 1),
+      StatsAggregator.finishedDate(updatedEarlier, ZoneOffset.UTC),
+    )
+    assertEquals(day(2026, 3, 1), StatsAggregator.finishedAt(statusEarlier))
+    assertEquals(day(2026, 4, 1), StatsAggregator.finishedAt(updatedEarlier))
+  }
+
+  @Test
+  fun anItemThatIsNotCompletedIsNotCounted() {
+    val current = completed("c1", day(2026, 3, 1), day(2026, 3, 1)).copy(status = Status.CURRENT)
+    val stats = StatsAggregator.finished(listOf(current), ZoneOffset.UTC, now)
+
+    assertEquals(0, stats.allTime)
+    assertEquals(0, stats.thisYear)
+    assertEquals(0, stats.thisMonth)
+    assertNull(stats.firstYear)
+    assertEquals(emptyList<FinishedYear>(), stats.years)
+    assertEquals(emptyMap<Int, List<FinishedMonth>>(), stats.months)
+    assertNull(StatsAggregator.finishedDate(current, ZoneOffset.UTC))
+  }
+
+  @Test
+  fun aNewYearsEveFinishCountsInTheNewYearInAZoneAheadOfUtc() {
+    // 2026-12-31 23:30 UTC is New Year's Eve in UTC and already 2027-01-01 in Tokyo.
+    val instant = Instant.parse("2026-12-31T23:30:00Z")
+    val item = completed("n1", instant, instant)
+    val after = Instant.parse("2027-01-02T00:00:00Z")
+    val utc = StatsAggregator.finished(listOf(item), ZoneOffset.UTC, after)
+    val tokyo = StatsAggregator.finished(listOf(item), ZoneId.of("Asia/Tokyo"), after)
+
+    assertEquals(2026, utc.years.last().year)
+    assertEquals(1, utc.months.getValue(2026).single { it.month == Month.DECEMBER }.total)
+    assertEquals(0, utc.thisYear)
+    assertEquals(listOf(2027), tokyo.years.map { it.year })
+    assertEquals(1, tokyo.months.getValue(2027).single { it.month == Month.JANUARY }.total)
+    assertEquals(0, tokyo.months.getValue(2027).single { it.month == Month.DECEMBER }.total)
+    assertEquals(1, tokyo.thisYear)
+  }
+
+  @Test
+  fun manyYearsAreCountedNewestFirstWithEachKindsTotal() {
+    val items =
+      listOf(
+        completed("a26", day(2026, 2, 1), day(2026, 2, 1)),
+        completed("b26", day(2026, 5, 1), day(2026, 5, 1), Kind.BOOK),
+        completed("a25", day(2025, 6, 1), day(2025, 6, 1)),
+        completed("m25", day(2025, 7, 1), day(2025, 7, 1), Kind.MANGA),
+        completed("m24", day(2024, 1, 1), day(2024, 1, 1), Kind.MANGA),
+      )
+    val stats = StatsAggregator.finished(items, ZoneOffset.UTC, now)
+
+    assertEquals(listOf(2026, 2025, 2024), stats.years.map { it.year })
+    assertEquals(listOf(2, 2, 1), stats.years.map { it.total })
+    assertEquals(
+      mapOf(Kind.ANIME to 1, Kind.MANGA to 0, Kind.BOOK to 1),
+      stats.years[0].byKind,
+    )
+    assertEquals(
+      mapOf(Kind.ANIME to 1, Kind.MANGA to 1, Kind.BOOK to 0),
+      stats.years[1].byKind,
+    )
+    assertEquals(2, stats.thisYear)
+    assertEquals(5, stats.allTime)
+    assertEquals(2024, stats.firstYear)
+  }
+
+  @Test
+  fun oneYearHasTwelveMonthsAndTheYearsTotal() {
+    val items =
+      listOf(
+        completed("a1", day(2026, 1, 2), day(2026, 1, 2)),
+        completed("b1", day(2026, 11, 3), day(2026, 11, 3), Kind.BOOK),
+      )
+    val stats = StatsAggregator.finished(items, ZoneOffset.UTC, now)
+
+    assertEquals(listOf(2026), stats.years.map { it.year })
+    assertEquals(2, stats.years.single().total)
+    val months = stats.months.getValue(2026)
+    assertEquals(12, months.size)
+    assertEquals(Month.entries.toList(), months.map { it.month })
+    assertEquals(1, months.first { it.month == Month.JANUARY }.byKind.getValue(Kind.ANIME))
+    assertEquals(1, months.first { it.month == Month.NOVEMBER }.byKind.getValue(Kind.BOOK))
+    assertEquals(2, stats.thisYear)
+    assertEquals(0, stats.thisMonth)
+  }
+
+  @Test
+  fun nothingFinishedLeavesEveryCountZeroAndNoYearOrMonth() {
+    val stats = StatsAggregator.finished(emptyList(), ZoneOffset.UTC, now)
+
+    assertEquals(0, stats.thisYear)
+    assertEquals(0, stats.thisMonth)
+    assertEquals(0, stats.allTime)
+    assertEquals(2026, stats.currentYear)
+    assertNull(stats.firstYear)
+    assertEquals(emptyList<FinishedYear>(), stats.years)
+    assertEquals(emptyMap<Int, List<FinishedMonth>>(), stats.months)
+  }
+
+  @Test
+  fun aFutureMonthIsAnEmptyMonthWithZeroCountsNotMissing() {
+    val items = listOf(completed("a1", day(2026, 5, 1), day(2026, 5, 1)))
+    val stats =
+      StatsAggregator.finished(items, ZoneOffset.UTC, Instant.parse("2026-06-15T12:00:00Z"))
+    val months = stats.months.getValue(2026)
+
+    assertEquals(12, months.size)
+    val future = months.single { it.month == Month.DECEMBER }
+    assertEquals(0, future.total)
+    assertEquals(
+      mapOf(Kind.ANIME to 0, Kind.MANGA to 0, Kind.BOOK to 0),
+      future.byKind,
+    )
+  }
+
+  private fun completed(
+    id: String,
+    statusChangedAt: Instant,
+    updatedAt: Instant,
+    kind: Kind = Kind.ANIME,
+  ): Item =
+    Item(
+      id = id,
+      kind = kind,
+      status = Status.COMPLETED,
+      statusChangedAt = statusChangedAt,
+      updatedAt = updatedAt,
+    )
+
+  private fun day(year: Int, month: Int, day: Int): Instant =
+    LocalDate.of(year, month, day).atStartOfDay(ZoneOffset.UTC).toInstant()
 }

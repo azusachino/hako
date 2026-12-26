@@ -6,13 +6,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.azusachino.hako.collection.CollectionUi
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.stats.FinishedMonth
+import com.azusachino.hako.core.stats.FinishedStats
+import com.azusachino.hako.core.stats.FinishedYear
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.explore.ExploreUi
@@ -41,6 +46,7 @@ import com.azusachino.hako.ui.theme.HakoTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
 import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
@@ -162,11 +168,23 @@ class ScreenScreenshotsTest {
 
   @Test
   fun statsLight() =
-    capture("stats_light", dark = false) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+    capture(
+      "stats_light",
+      dark = false,
+      beforeCapture = { compose.onNodeWithTag("stats.monthBar.4").performClick() },
+    ) {
+      StatsUi().Content(statsState(), Modifier.fillMaxSize())
+    }
 
   @Test
   fun statsDark() =
-    capture("stats_dark", dark = true) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+    capture(
+      "stats_dark",
+      dark = true,
+      beforeCapture = { compose.onNodeWithTag("stats.monthBar.4").performClick() },
+    ) {
+      StatsUi().Content(statsState(), Modifier.fillMaxSize())
+    }
 
   @Test
   fun settingsLight() =
@@ -180,7 +198,12 @@ class ScreenScreenshotsTest {
       SettingsUi().Content(settingsState(), Modifier.fillMaxSize())
     }
 
-  private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
+  private fun capture(
+    name: String,
+    dark: Boolean,
+    beforeCapture: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+  ) {
     compose.setContent {
       HakoTheme(
         appearance = Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT),
@@ -193,6 +216,8 @@ class ScreenScreenshotsTest {
         )
       }
     }
+    beforeCapture?.invoke()
+    compose.waitForIdle()
     compose.onRoot().captureRoboImage("$name.png")
   }
 }
@@ -555,28 +580,50 @@ private fun detailState(): ItemScreen.State =
   )
 
 private fun statsState(): StatsScreen.State {
-  val dayCounts = listOf(1, 0, 3, 2, 0, 4, 2, 1, 5, 2, 0, 3, 4, 2)
-  val days = dayCounts.mapIndexed { index, units ->
-    StatsScreen.DayUnits(FIXED_TODAY.minusDays((dayCounts.lastIndex - index).toLong()), units)
-  }
-  val weeks =
-    (11 downTo 0).map { weekOffset ->
-      (6 downTo 0).map { dayOffset ->
-        val day = FIXED_TODAY.minusDays(weekOffset * 7L + dayOffset)
-        val units = (weekOffset + dayOffset * 2) % 5
-        StatsScreen.DayUnits(day, units)
-      }
+  fun months(
+    anime: List<Int>,
+    manga: List<Int>,
+    book: List<Int>,
+  ): List<FinishedMonth> =
+    Month.entries.map { month ->
+      val index = month.value - 1
+      val byKind =
+        mapOf(
+          Kind.ANIME to anime[index],
+          Kind.MANGA to manga[index],
+          Kind.BOOK to book[index],
+        )
+      FinishedMonth(month, byKind.values.sum(), byKind)
     }
+  fun oneAWhile(total: Int): List<Int> = List(12) { if (it < total) 1 else 0 }
+  val finished =
+    FinishedStats(
+      thisYear = 28,
+      thisMonth = 4,
+      allTime = 45,
+      currentYear = FIXED_TODAY.year,
+      firstYear = 2024,
+      years =
+        listOf(
+          FinishedYear(2026, 28, mapOf(Kind.ANIME to 14, Kind.MANGA to 9, Kind.BOOK to 5)),
+          FinishedYear(2025, 12, mapOf(Kind.ANIME to 7, Kind.MANGA to 3, Kind.BOOK to 2)),
+          FinishedYear(2024, 5, mapOf(Kind.ANIME to 3, Kind.MANGA to 1, Kind.BOOK to 1)),
+        ),
+      months =
+        mapOf(
+          2024 to months(oneAWhile(3), oneAWhile(1), oneAWhile(1)),
+          2025 to months(oneAWhile(7), oneAWhile(3), oneAWhile(2)),
+          2026 to
+            months(
+              anime = listOf(2, 1, 0, 3, 1, 2, 1, 0, 2, 1, 0, 1),
+              manga = listOf(1, 0, 1, 0, 2, 0, 1, 1, 0, 1, 1, 1),
+              book = listOf(0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+            ),
+        ),
+    )
   return StatsScreen.State(
-    completed = 28,
-    completedByKind = mapOf(Kind.ANIME to 14, Kind.MANGA to 9, Kind.BOOK to 5),
-    active = 5,
-    thisMonth = 42,
-    days = days,
-    weeks = weeks,
+    finished = finished,
     inProgressByKind = mapOf(Kind.ANIME to 2, Kind.MANGA to 2, Kind.BOOK to 1),
-    inProgressUnits = 184,
-    inProgressTotalUnits = 392,
     recent =
       listOf(
         StatsScreen.RecentEntry(

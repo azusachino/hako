@@ -1,30 +1,65 @@
 package com.azusachino.hako.stats
 
-import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.stats.FinishedMonth
+import com.azusachino.hako.core.stats.FinishedStats
+import com.azusachino.hako.core.stats.FinishedYear
+import com.azusachino.hako.settings.ThemeMode
 import com.azusachino.hako.shell.StatsScreen
-import java.time.LocalDate
+import com.azusachino.hako.ui.theme.Appearance
+import com.azusachino.hako.ui.theme.HakoTheme
+import com.azusachino.hako.ui.theme.ThemePresets
+import com.azusachino.hako.ui.theme.schemeFor
+import java.time.Month
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
- * Stats's Activity-over-time connected `ButtonGroup`: single-choice semantics (`selectableGroup` +
- * `Role.RadioButton`), checked state switching on tap, and at least 48dp touch targets.
+ * AC-93 and AC-71 from the Stats screen's side: the year control steps between the first finished
+ * year and the current one, tapping a month shows its per-kind counts as text, a future month is an
+ * empty bar rather than a missing one, tapping a year row chooses that year in the chart, nothing
+ * finished says so in place of the chart, In progress drops the unit total, and the page holds at
+ * 412dp and 200% font scale in light and dark.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -32,48 +67,333 @@ class StatsUiTest {
   @get:Rule val compose = createComposeRule()
 
   @Test
-  fun chartToggleUsesSingleChoiceSemanticsAnd48dpTouchTargets() {
-    compose.setContent { StatsUi().Content(sampleState(), androidx.compose.ui.Modifier) }
+  fun theYearControlStepsBetweenTheFirstFinishedYearAndTheCurrentOne() {
+    show(state())
 
-    val hasRadioRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
-    val hasSelectableGroup =
-      SemanticsMatcher("has SelectableGroup") {
-        it.config.contains(SemanticsProperties.SelectableGroup)
-      }
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2026")
+    compose.onNodeWithTag("stats.previousYear").assertIsEnabled()
+    compose.onNodeWithTag("stats.nextYear").assertIsNotEnabled()
+    compose.onNodeWithText("Anime 1").assertIsDisplayed()
 
-    compose.onNodeWithTag("stats.chartToggle").assert(hasSelectableGroup)
+    compose.onNodeWithContentDescription("Previous year").performClick()
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2025")
+    compose.onNodeWithText("Anime 2").assertIsDisplayed()
 
-    val bars = compose.onNodeWithText("14 days")
-    val heatmap = compose.onNodeWithText("12 weeks")
+    compose.onNodeWithContentDescription("Previous year").performClick()
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2024")
+    compose.onNodeWithTag("stats.previousYear").assertIsNotEnabled()
+    compose.onNodeWithTag("stats.nextYear").assertIsEnabled()
+    compose.onNodeWithText("Manga 1").assertIsDisplayed()
 
-    bars.assertIsDisplayed().assert(hasRadioRole).assertIsOn().assertHeightIsAtLeast(48.dp)
-    heatmap.assertIsDisplayed().assert(hasRadioRole).assertIsOff().assertHeightIsAtLeast(48.dp)
-
-    heatmap.performClick()
-
-    bars.assertIsOff()
-    heatmap.assertIsOn()
+    compose.onNodeWithContentDescription("Next year").performClick()
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2025")
   }
 
-  private fun sampleState(): StatsScreen.State {
-    val today = LocalDate.of(2026, 12, 20)
-    val days = (0..13).map { i -> StatsScreen.DayUnits(today.minusDays((13 - i).toLong()), i % 4) }
-    val weeks =
-      (11 downTo 0).map { w ->
-        (6 downTo 0).map { d -> StatsScreen.DayUnits(today.minusDays(w * 7L + d), (w + d) % 3) }
+  @Test
+  fun aMonthBarCarriesItsMonthAndCountsAndTappingItShowsThemAndMarksItSelected() {
+    show(state())
+
+    compose
+      .onNodeWithTag("stats.monthBar.3")
+      .assertContentDescriptionEquals("March 2026: Anime 0 · Manga 0 · Book 1")
+      .assertIsNotSelected()
+    compose.onNodeWithTag("stats.monthDetail").assertDoesNotExist()
+
+    compose.onNodeWithTag("stats.monthBar.3").performClick()
+
+    compose.onNodeWithTag("stats.monthBar.3").assertIsSelected()
+    compose
+      .onNodeWithTag("stats.monthDetail")
+      .assertIsDisplayed()
+      .assertTextEquals("March 2026: Anime 0 · Manga 0 · Book 1")
+
+    compose.onNodeWithTag("stats.monthBar.3").performClick()
+    compose.onNodeWithTag("stats.monthBar.3").assertIsNotSelected()
+    compose.onNodeWithTag("stats.monthDetail").assertDoesNotExist()
+  }
+
+  @Test
+  fun theHeroSaysItCountsFinishedWorks() {
+    show(state())
+
+    compose.onNodeWithTag("stats.heroHeading").assertTextEquals("Finished")
+  }
+
+  @Test
+  fun monthLabelsUseTheLocalesShortNamesAtNormalFontScale() {
+    show(state())
+
+    val locale = Locale.getDefault()
+    for (month in Month.entries) {
+      compose
+        .onNodeWithTag("stats.monthLabel.${month.value}", useUnmergedTree = true)
+        .assertTextEquals(month.getDisplayName(TextStyle.SHORT, locale))
+    }
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun monthLabelsFoldToOneLetterWithoutOverlapAt200PercentFontScale() {
+    compose.setContent {
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        HakoTheme(appearance = Appearance(mode = ThemeMode.LIGHT), systemDark = false) {
+          Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+          ) {
+            StatsUi().Content(state(), Modifier.fillMaxSize())
+          }
+        }
       }
-    return StatsScreen.State(
-      completed = 10,
-      completedByKind = mapOf(Kind.ANIME to 6, Kind.MANGA to 4),
-      active = 2,
-      thisMonth = 15,
-      days = days,
-      weeks = weeks,
-      inProgressByKind = mapOf(Kind.ANIME to 1, Kind.MANGA to 1),
-      inProgressUnits = 20,
-      inProgressTotalUnits = 40,
+    }
+
+    val bounds =
+      (1..12).map { value ->
+        val node =
+          compose
+            .onNodeWithTag("stats.monthLabel.$value", useUnmergedTree = true)
+            .fetchSemanticsNode()
+        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+        assertEquals("month $value folds to one letter at 200%", 1, text?.length ?: 0)
+        compose
+          .onNodeWithTag("stats.monthLabel.$value", useUnmergedTree = true)
+          .getUnclippedBoundsInRoot()
+      }
+    for (index in 0 until bounds.lastIndex) {
+      assertTrue(
+        "label ${index + 1} at ${bounds[index]} does not overlap ${index + 2} at ${bounds[index + 1]}",
+        bounds[index].right <= bounds[index + 1].left + 0.5.dp,
+      )
+    }
+  }
+
+  @Test
+  fun eachMonthWritesItsTotalAboveItsBarAndAnEmptyMonthWritesNothing() {
+    show(state())
+
+    compose.onNodeWithTag("stats.monthTotal.1", useUnmergedTree = true).assertTextEquals("2")
+    compose.onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true).assertTextEquals("1")
+    compose.onNodeWithTag("stats.monthTotal.12", useUnmergedTree = true).assertDoesNotExist()
+
+    val total =
+      compose.onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val bar =
+      compose.onNodeWithTag("stats.monthStack.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    assertTrue("the total $total sits above the bar $bar", total.bottom <= bar.top + 0.5.dp)
+  }
+
+  @Test
+  fun stackedPartsLeaveATwoDpGapBetweenKinds() {
+    show(state())
+
+    val anime =
+      compose
+        .onNodeWithTag("stats.monthSegment.1.ANIME", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    val manga =
+      compose
+        .onNodeWithTag("stats.monthSegment.1.MANGA", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    val upper = if (anime.top <= manga.top) anime else manga
+    val lower = if (anime.top <= manga.top) manga else anime
+    val gap = lower.top - upper.bottom
+    assertTrue("stacked parts leave a 2dp gap, got $gap", gap >= 1.5.dp)
+  }
+
+  @Test
+  fun theThreeKindColorsStayDistinctInEveryPresetInLightAndDark() {
+    // Stated threshold: every pair stays at least 100 apart in 0..255 sRGB Euclidean distance.
+    val threshold = 100.0
+    for (preset in ThemePresets.all) {
+      for (dark in listOf(false, true)) {
+        val scheme = schemeFor(preset, dark, pureBlack = false)
+        val colors = Kind.entries.map { kindColor(it, scheme) }
+        for (i in colors.indices) {
+          for (j in i + 1 until colors.size) {
+            val distance = rgbDistance(colors[i], colors[j])
+            assertTrue(
+              "${preset.id} dark=$dark ${Kind.entries[i]} vs ${Kind.entries[j]} distance $distance < $threshold",
+              distance >= threshold,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  private fun rgbDistance(a: Color, b: Color): Double {
+    val dr = (a.red - b.red) * 255.0
+    val dg = (a.green - b.green) * 255.0
+    val db = (a.blue - b.blue) * 255.0
+    return sqrt(dr * dr + dg * dg + db * db)
+  }
+
+  @Test
+  fun aFutureMonthIsAnEmptyBarNotMissing() {
+    show(state())
+
+    compose
+      .onNodeWithTag("stats.monthBar.12")
+      .assertContentDescriptionEquals("December 2026: Anime 0 · Manga 0 · Book 0")
+    for (month in 1..12) {
+      compose.onNodeWithTag("stats.monthBar.$month").assertIsDisplayed()
+    }
+  }
+
+  @Test
+  fun tappingAYearRowChoosesThatYearInTheChart() {
+    show(state())
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("By year"))
+
+    compose.onNodeWithTag("stats.year.2025").performClick()
+
+    compose.onNodeWithTag("stats.chartYear").assertTextEquals("2025")
+    compose.onNodeWithText("Anime 2").assertIsDisplayed()
+  }
+
+  @Test
+  fun nothingFinishedSaysSoInPlaceOfTheChart() {
+    show(
+      state(
+        finished =
+          FinishedStats(
+            thisYear = 0,
+            thisMonth = 0,
+            allTime = 0,
+            currentYear = 2026,
+            firstYear = null,
+            years = emptyList(),
+            months = emptyMap(),
+          ),
+      ),
+    )
+
+    compose.onNodeWithText("Nothing finished yet.").assertIsDisplayed()
+    compose.onNodeWithTag("stats.monthBar.1").assertDoesNotExist()
+    compose.onNodeWithText("By year").assertDoesNotExist()
+    compose.onNodeWithText("In progress").assertIsDisplayed()
+  }
+
+  @Test
+  fun inProgressKeepsThePerKindCountsAndDropsTheUnitTotalsLine() {
+    show(state())
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("In progress"))
+
+    compose.onNodeWithTag("stats.inProgress.ANIME").assertTextEquals("1")
+    compose.onNodeWithTag("stats.inProgress.MANGA").assertTextEquals("1")
+    compose.onNodeWithTag("stats.inProgress.BOOK").assertTextEquals("0")
+    assertTrue(
+      "no unit total line across kinds",
+      compose.onAllNodesWithText("units", substring = true).fetchSemanticsNodes().isEmpty(),
+    )
+  }
+
+  @Test
+  @Config(qualifiers = "w412dp-h4000dp")
+  fun thePageHoldsAt412dpAnd200PercentFontScaleInLightAndDark() {
+    val dark = mutableStateOf(false)
+    compose.setContent {
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        HakoTheme(
+          appearance = Appearance(mode = if (dark.value) ThemeMode.DARK else ThemeMode.LIGHT),
+          systemDark = dark.value,
+        ) {
+          Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+          ) {
+            StatsUi().Content(state(), Modifier.fillMaxSize())
+          }
+        }
+      }
+    }
+
+    for (isDark in listOf(false, true)) {
+      dark.value = isDark
+      compose.waitForIdle()
+      val root = compose.onRoot().getUnclippedBoundsInRoot()
+      val content =
+        compose
+          .onAllNodes(
+            SemanticsMatcher("text or description") { node ->
+              node.config.contains(SemanticsProperties.Text) ||
+                node.config.contains(SemanticsProperties.ContentDescription)
+            },
+            useUnmergedTree = true,
+          )
+          .fetchSemanticsNodes()
+      assertTrue("the page draws text at dark=$isDark", content.isNotEmpty())
+      for (i in content.indices) {
+        val bounds =
+          compose
+            .onAllNodes(
+              SemanticsMatcher("text or description") { node ->
+                node.config.contains(SemanticsProperties.Text) ||
+                  node.config.contains(SemanticsProperties.ContentDescription)
+              },
+              useUnmergedTree = true,
+            )[i]
+            .getUnclippedBoundsInRoot()
+        if (bounds.right - bounds.left <= 0.dp) continue
+        assertTrue("dark=$isDark node starts inside: $bounds", bounds.left >= root.left - 0.5.dp)
+        assertTrue(
+          "dark=$isDark node ends inside $root: $bounds",
+          bounds.right <= root.right + 0.5.dp,
+        )
+      }
+      compose.onNodeWithTag("stats.monthBar.12").assertIsDisplayed()
+    }
+  }
+
+  private fun show(state: StatsScreen.State) {
+    compose.setContent { StatsUi().Content(state, Modifier) }
+  }
+
+  private fun state(
+    finished: FinishedStats = finishedStats(),
+  ): StatsScreen.State =
+    StatsScreen.State(
+      finished = finished,
+      inProgressByKind = mapOf(Kind.ANIME to 1, Kind.MANGA to 1, Kind.BOOK to 0),
       recent = emptyList(),
       eventSink = {},
     )
-  }
+
+  private fun finishedStats(): FinishedStats =
+    FinishedStats(
+      thisYear = 3,
+      thisMonth = 1,
+      allTime = 6,
+      currentYear = 2026,
+      firstYear = 2024,
+      years =
+        listOf(
+          FinishedYear(2026, 3, mapOf(Kind.ANIME to 1, Kind.MANGA to 1, Kind.BOOK to 1)),
+          FinishedYear(2025, 2, mapOf(Kind.ANIME to 2, Kind.MANGA to 0, Kind.BOOK to 0)),
+          FinishedYear(2024, 1, mapOf(Kind.ANIME to 0, Kind.MANGA to 1, Kind.BOOK to 0)),
+        ),
+      months =
+        mapOf(
+          2024 to months(anime = emptyMap(), manga = mapOf(1 to 1), book = emptyMap()),
+          2025 to months(anime = mapOf(2 to 2), manga = emptyMap(), book = emptyMap()),
+          2026 to months(anime = mapOf(1 to 1), manga = mapOf(1 to 1), book = mapOf(3 to 1)),
+        ),
+    )
+
+  private fun months(
+    anime: Map<Int, Int>,
+    manga: Map<Int, Int>,
+    book: Map<Int, Int>,
+  ): List<FinishedMonth> =
+    Month.entries.map { month ->
+      val byKind =
+        mapOf(
+          Kind.ANIME to (anime[month.value] ?: 0),
+          Kind.MANGA to (manga[month.value] ?: 0),
+          Kind.BOOK to (book[month.value] ?: 0),
+        )
+      FinishedMonth(month, byKind.values.sum(), byKind)
+    }
 }
