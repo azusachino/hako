@@ -57,14 +57,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.stats.FinishedMonth
 import com.azusachino.hako.core.stats.FinishedStats
 import com.azusachino.hako.shell.StatsScreen
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.cardCoverRequest
 import com.azusachino.hako.ui.components.TonalCard
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
@@ -671,7 +670,7 @@ private fun RecentRow(
 @Composable
 private fun CoverThumb(entry: StatsScreen.RecentEntry) {
   val context = LocalContext.current
-  Box(
+  BoxWithConstraints(
     modifier =
       Modifier.size(width = 40.dp, height = 56.dp)
         .clip(RoundedCornerShape(6.dp))
@@ -681,7 +680,7 @@ private fun CoverThumb(entry: StatsScreen.RecentEntry) {
       PlaceholderLetter(entry.title)
     } else {
       SubcomposeAsyncImage(
-        model = ImageRequest.Builder(context).data(entry.coverUrl).crossfade(true).build(),
+        model = cardCoverRequest(context, entry.coverUrl, constraints.maxWidth),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),

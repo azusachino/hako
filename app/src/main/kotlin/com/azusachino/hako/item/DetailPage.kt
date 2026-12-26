@@ -99,6 +99,8 @@ import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.tracking.TrackingSheet
 import com.azusachino.hako.ui.CoverImage
+import com.azusachino.hako.ui.cardCoverMemoryKey
+import com.azusachino.hako.ui.fullCoverMemoryKey
 
 /**
  * What the shared detail page draws (owner request 2026-12-20: "why not display a detail page for
@@ -303,7 +305,7 @@ private fun Header(model: DetailPageModel) {
         model =
           ImageRequest.Builder(LocalContext.current)
             .data(model.coverUrl)
-            .placeholderMemoryCacheKey(model.coverUrl)
+            .placeholderMemoryCacheKey(cardCoverMemoryKey(model.coverUrl))
             .crossfade(true)
             .build(),
         contentDescription = null,
@@ -428,8 +430,8 @@ private fun Cover(coverUrl: String?, title: String) {
         model =
           ImageRequest.Builder(LocalContext.current)
             .data(coverUrl)
-            .memoryCacheKey(coverUrl)
-            .placeholderMemoryCacheKey(coverUrl)
+            .memoryCacheKey(fullCoverMemoryKey(coverUrl))
+            .placeholderMemoryCacheKey(cardCoverMemoryKey(coverUrl))
             .crossfade(true)
             .build(),
         contentDescription = title,

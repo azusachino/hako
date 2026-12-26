@@ -1,7 +1,8 @@
 package com.azusachino.hako.ui
 
+import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -21,6 +22,7 @@ import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.azusachino.hako.shell.sharedCover
+import java.net.URI
 
 /**
  * AC-29, AC-31, AC-34: one cover for every screen that shows a tracker's artwork — the library
@@ -51,7 +53,7 @@ fun CoverImage(
   val shape = MaterialTheme.shapes.medium
   val surface = MaterialTheme.colorScheme.surfaceVariant
 
-  Box(
+  BoxWithConstraints(
     modifier =
       modifier
         .aspectRatio(COVER_ASPECT_RATIO)
@@ -65,13 +67,7 @@ fun CoverImage(
       CoverPlaceholder(contentDescription)
     } else {
       SubcomposeAsyncImage(
-        model =
-          ImageRequest.Builder(LocalContext.current)
-            .data(url)
-            .memoryCacheKey(url)
-            .placeholderMemoryCacheKey(url)
-            .crossfade(true)
-            .build(),
+        model = cardCoverRequest(LocalContext.current, url, constraints.maxWidth),
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),
@@ -82,6 +78,45 @@ fun CoverImage(
   }
 }
 
+/**
+ * AC-97: the address a card loads for a stored cover. Bangumi's original (`large`) art is about 339
+ * KB where a card needs about 60 KB, so Bangumi's own `common` (`/r/400/`) and `medium` (`/r/800/`)
+ * forms serve cards, the wider form once the drawn card passes 400 px. Every other address —
+ * AniList, Hardcover, one already under `/r/`, null, blank or unparsable — is returned unchanged.
+ * The API documents both sizes: <https://bangumi.github.io/api/>, `Images`.
+ */
+fun cardCoverUrl(url: String?, cardWidthPx: Int): String? {
+  if (url.isNullOrBlank()) return url
+  val uri =
+    try {
+      URI(url)
+    } catch (_: Exception) {
+      return url
+    }
+  if (uri.scheme != "https" || uri.host != "lain.bgm.tv") return url
+  val path = uri.rawPath ?: return url
+  if (!path.startsWith("/pic/cover/l/")) return url
+  val size = if (cardWidthPx > CARD_WIDE_PX) "800" else "400"
+  return "https://lain.bgm.tv/r/$size$path" +
+    (uri.rawQuery?.let { "?$it" } ?: "") +
+    (uri.rawFragment?.let { "#$it" } ?: "")
+}
+
+/** The memory-cache key a card's cover bitmap lives under, the same at every card width. */
+fun cardCoverMemoryKey(url: String): String = "card:$url"
+
+/** The memory-cache key the detail page's full cover lives under, never the card's key. */
+fun fullCoverMemoryKey(url: String): String = "full:$url"
+
+/** The one card request builder: the card address, the card memory key and the crossfade. */
+fun cardCoverRequest(context: Context, url: String, cardWidthPx: Int): ImageRequest =
+  ImageRequest.Builder(context)
+    .data(cardCoverUrl(url, cardWidthPx))
+    .memoryCacheKey(cardCoverMemoryKey(url))
+    .placeholderMemoryCacheKey(cardCoverMemoryKey(url))
+    .crossfade(true)
+    .build()
+
 /** The tag the cover test finds; the grid and the detail page render many of these at once. */
 const val CoverImageTag: String = "cover-image"
 
@@ -89,6 +124,9 @@ const val CoverImageTag: String = "cover-image"
 const val CoverImagePlaceholderTag: String = "cover-image-placeholder"
 
 private const val COVER_ASPECT_RATIO = 2f / 3f
+
+/** The viewport width above which a card asks Bangumi for its 800px `medium` image. */
+private const val CARD_WIDE_PX = 400
 
 /**
  * A cover's stand-in: the same surface the box already paints, with one icon so an empty cover

@@ -63,13 +63,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.azusachino.hako.R
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.cardCoverRequest
 import com.azusachino.hako.ui.components.PeriodDropdownMenu
 import com.azusachino.hako.ui.components.TonalCard
 import com.azusachino.hako.ui.components.selectedColor
@@ -569,7 +568,7 @@ private fun PosterCard(
   val coverShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
   TonalCard(modifier = modifier.testTag("explore.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
-      Box(
+      BoxWithConstraints(
         modifier =
           Modifier.fillMaxWidth()
             .aspectRatio(POSTER_RATIO)
@@ -578,7 +577,7 @@ private fun PosterCard(
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .testTag("explore.cover"),
       ) {
-        Cover(row)
+        Cover(row, constraints.maxWidth)
       }
       Text(
         text = row.title,
@@ -598,20 +597,14 @@ private const val POSTER_RATIO = 0.65f
 
 /** The cover art, or the title's first letter where the tracker sent none (AC-29). */
 @Composable
-private fun Cover(row: SearchScreen.Row) {
+private fun Cover(row: SearchScreen.Row, cardWidthPx: Int) {
   val headline = row.title
   val context = LocalContext.current
   if (row.coverUrl.isNullOrBlank()) {
     Placeholder(headline)
   } else {
     SubcomposeAsyncImage(
-      model =
-        ImageRequest.Builder(context)
-          .data(row.coverUrl)
-          .memoryCacheKey(row.coverUrl)
-          .placeholderMemoryCacheKey(row.coverUrl)
-          .crossfade(true)
-          .build(),
+      model = cardCoverRequest(context, row.coverUrl, cardWidthPx),
       contentDescription = headline,
       contentScale = ContentScale.Crop,
       modifier = Modifier.fillMaxSize(),
