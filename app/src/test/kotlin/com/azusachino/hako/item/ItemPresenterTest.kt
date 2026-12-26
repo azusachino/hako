@@ -154,7 +154,6 @@ class ItemPresenterTest {
       val failure = state.trackers.single().state
       assertTrue(failure is LinkSync.Failed)
       assertEquals("episode out of range", (failure as LinkSync.Failed).reason)
-      assertEquals("failed: episode out of range", failure.label)
       cancelAndIgnoreRemainingEvents()
     }
   }

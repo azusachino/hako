@@ -118,6 +118,8 @@ class BangumiTrackerTest {
             "Original Title One",
             total = 12,
             titles = Titles("Original Title One", "中文标题一"),
+            format = "TV",
+            year = 2002,
           ),
         ),
       ),
@@ -1113,6 +1115,8 @@ class BangumiTrackerTest {
             total = 12,
             coverUrl = "https://lain.bgm.tv/pic/cover/l/aa/bb/1001.jpg",
             titles = Titles("オリジナルタイトル一", "中文标题一"),
+            format = "TV",
+            year = 2026,
           ),
           // A blank `name_cn`, no `images` and no episode count read as absent, exactly as a search
           // result with neither would map: the native name is the title and there is no cover.

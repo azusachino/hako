@@ -27,6 +27,12 @@ data class Candidate(
    * it changes no search, write or merge.
    */
   val titles: Titles = Titles(),
+  /**
+   * What tells two results of one name apart: the form as the tracker names it (`TV`, `Light
+   * novel`, 漫画) and the year it started. Display data only, `null` when the result says neither.
+   */
+  val format: String? = null,
+  val year: Int? = null,
 )
 
 /**

@@ -47,11 +47,11 @@ import org.robolectric.RuntimeEnvironment
 /**
  * AC-64 from the sheet's side: every *enabled* plugin supporting the item's kind is listed (the
  * registry answers, never a hard list), each row carries its link's own numbers and AC-12's sync
- * state inline, and the answers go through the repository and `:core`'s engine — `Retry` clears
- * rule 10's backoff and drains now (AC-37), bind and re-match run the engine's bind path (a remote
- * ahead merges through rules 6–8, an unreadable one owes the initial write), `Unlink` is rule 11,
- * and the anime offset recomputes that link's owed write and drains it. A drain any of them leaves
- * owed schedules rule 10's next attempt (AC-17), like every other repository write's drain.
+ * state inline, and the answers go through the repository and `:core`'s engine — bind and re-match
+ * run the engine's bind path (a remote ahead merges through rules 6–8, an unreadable one owes the
+ * initial write), `Unlink` is rule 11, and the anime offset recomputes that link's owed write and
+ * drains it. A drain any of them leaves owed schedules rule 10's next attempt (AC-17), like every
+ * other repository write's drain.
  */
 @RunWith(RobolectricTestRunner::class)
 class TrackingSheetPresenterTest {
@@ -196,9 +196,9 @@ class TrackingSheetPresenterTest {
     }
   }
 
-  /** AC-64: a failing owed write shows its state inline — the reason and all. */
+  /** AC-64: a write the tracker refused tells the owner why. */
   @Test
-  fun aFailingOwedWriteShowsItsStateInline() = runTest {
+  fun aRefusedWriteTellsTheOwnerWhy() = runTest {
     val repository = repository()
     addItem(repository)
     repository.save(
@@ -223,106 +223,10 @@ class TrackingSheetPresenterTest {
     presenter(repository).test {
       val state = awaitState { it.rows.isNotEmpty() && it.rows.first().sync is LinkSync.Failed }
 
-      assertEquals("failed: episode out of range", state.rows.first().sync.label)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-37 and AC-64: `Retry` clears rule 10's backoff and the write drains now. */
-  @Test
-  fun retryClearsBackoffAndDrainsTheWriteNow() = runTest {
-    val repository = repository()
-    addItem(repository)
-    // The drain's read-before-write answers the tracker's own entry, so the write goes out.
-    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW)
-    // A write that failed transiently and is waiting out rule 10's backoff.
-    repository.save(
-      repository
-        .state()
-        .withLink(
-          ITEM_ID,
-          Link(
-            TrackerId.BANGUMI,
-            REMOTE_ID,
-            confirmed = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW),
-            owed =
-              OwedWrite(
-                status = Status.CURRENT,
-                progress = 6,
-                attempts = 1,
-                dueAt = NOW.plusSeconds(30),
-                failure = TrackerFailure.Transient,
-              ),
-          ),
-        ),
-    )
-
-    presenter(repository).test {
-      val failed = awaitState { it.rows.isNotEmpty() && it.rows.first().sync is LinkSync.Failed }
-
-      failed.eventSink(TrackingSheet.Event.Retry)
-
-      val drained = awaitState { it.rows.isNotEmpty() && it.rows.first().sync == LinkSync.Synced }
-
-      // The write went out: the tracker was written and nothing is owed any more. Rule 3 wrote
-      // the differing progress only, so the status argument stayed null.
-      assertEquals(listOf(Triple(TrackerId.BANGUMI, null, 6)), bangumi.writes)
-      assertNull(repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!.owed)
-      assertEquals(LinkSync.Synced, drained.rows.first().sync)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /**
-   * Rule 10 and AC-17: a Retry whose write fails *transiently* does not end the story — the sheet
-   * reschedules the ladder's next attempt at the write's new due time, like every other repository
-   * write's drain does. The seeded write waits out its backoff showing `Pending`, so the `Failed`
-   * frame only the drain can produce is the settled one.
-   */
-  @Test
-  fun aFailingDrainAfterRetryLeavesADelayedDrainScheduled() = runTest {
-    val repository = repository()
-    addItem(repository)
-    // The drain's read-before-write answers the tracker's own entry, so the write goes out...
-    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW)
-    // ...and fails transiently, as an offline moment would.
-    bangumi.writeResult = TrackerResult.Failed(TrackerFailure.Transient)
-    // A write waiting out rule 10's backoff — Retry is what runs it before it is due.
-    repository.save(
-      repository
-        .state()
-        .withLink(
-          ITEM_ID,
-          Link(
-            TrackerId.BANGUMI,
-            REMOTE_ID,
-            confirmed = RemoteEntry(REMOTE_ID, Status.CURRENT, 5, NOW),
-            owed =
-              OwedWrite(
-                status = Status.CURRENT,
-                progress = 6,
-                attempts = 1,
-                dueAt = NOW.plusSeconds(30),
-              ),
-          ),
-        ),
-    )
-    scheduler.drains.clear()
-
-    presenter(repository).test {
-      val waiting = awaitState { it.rows.isNotEmpty() && it.rows.first().sync is LinkSync.Pending }
-
-      waiting.eventSink(TrackingSheet.Event.Retry)
-
-      // The frame only the drain can produce: the write went out and failed transiently.
-      val settled = awaitState { it.rows.isNotEmpty() && it.rows.first().sync is LinkSync.Failed }
-
-      // The write went out and failed again; the ladder's first step (30 s) is scheduled.
-      assertEquals(listOf(Triple(TrackerId.BANGUMI, null, 6)), bangumi.writes)
-      assertEquals(listOf(30.seconds), scheduler.drains)
-      val owed = repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!.owed!!
-      assertEquals(TrackerFailure.Transient, owed.failure)
-      assertTrue(settled.rows.first().sync is LinkSync.Failed)
+      assertEquals(
+        "Bangumi refused the last change: episode out of range",
+        state.rows.first().sync.problem("Bangumi"),
+      )
       cancelAndIgnoreRemainingEvents()
     }
   }

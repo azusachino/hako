@@ -4,6 +4,8 @@
       "media": [
         {
           "id": 21,
+          "format": "TV",
+          "startDate": { "year": 2023 },
           "title": {
             "romaji": "Sousou no Frieren",
             "english": "Frieren: Beyond Journey's End",

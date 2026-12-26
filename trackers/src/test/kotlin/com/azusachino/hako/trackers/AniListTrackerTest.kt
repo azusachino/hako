@@ -72,6 +72,7 @@ class AniListTrackerTest {
                 romaji = "Sousou no Frieren",
                 english = "Frieren: Beyond Journey's End",
               ),
+            format = "TV",
           ),
           Candidate(
             "22",
@@ -80,6 +81,7 @@ class AniListTrackerTest {
             // No `extraLarge` sent, so the documented `large` fallback answers (MediaCoverImage).
             coverUrl = MUSHISHI_COVER_LARGE,
             titles = Titles(original = "蟲師", romaji = "Mushishi"),
+            format = "TV",
           ),
         ),
       ),
@@ -114,6 +116,8 @@ class AniListTrackerTest {
                 romaji = "Sousou no Frieren",
                 english = "Frieren: Beyond Journey's End",
               ),
+            format = "TV",
+            year = 2023,
           ),
         ),
       ),
@@ -135,6 +139,9 @@ class AniListTrackerTest {
             "Kino's Journey",
             "キノの旅",
             titles = Titles(original = "キノの旅", romaji = "Kino no Tabi", english = "Kino's Journey"),
+            // `NOVEL` reads as what it is: the type alone would call it a manga.
+            format = "Light novel",
+            year = 2000,
           ),
           Candidate(
             "32",
@@ -719,7 +726,7 @@ private val VIEWER_QUERY = "query { Viewer { id name } }"
 /** `Page.media`, the search: `search` is the keyword and `type` the kind. */
 private val SEARCH_QUERY =
   "query (\$search: String!, \$type: MediaType!) { Page(perPage: 20) { " +
-    "media(search: \$search, type: \$type) { id title { romaji english native } " +
+    "media(search: \$search, type: \$type) { id format startDate { year } title { romaji english native } " +
     "coverImage { extraLarge large } episodes chapters volumes } } }"
 
 /** AniList's trending order: `Page(page:, perPage:)` on `TRENDING_DESC` anime, adults excluded. */

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -45,11 +47,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.add.AddScreen
+import com.azusachino.hako.add.details
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.ui.CoverImage
 import com.azusachino.hako.ui.components.TrackerLogo
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -57,10 +61,10 @@ import com.slack.circuit.runtime.CircuitUiState
 /**
  * AC-64's `TrackingSheet`, hosted by the Detail page while its `Tracking` button is tapped: every
  * *enabled* plugin supporting the item's kind, each with a 2-cell `[Status | Progress / Total]`
- * bar, its sync state inline, and the answers AC-64 names — a 1-tap `Retry` that clears rule 10's
- * backoff and drains now (AC-37), bind and re-match through the engine's own bind path, `Unlink`
- * (rule 11), and the anime episode offset that recomputes the link's owed write. The state comes
- * from [TrackingSheetPresenter], so every answer goes through the repository like any screen's.
+ * bar, a line only when the tracker needs the owner, and the answers AC-64 names — bind and
+ * re-match through the engine's own bind path, `Unlink` (rule 11), and the anime episode offset
+ * that recomputes the link's owed write. The state comes from [TrackingSheetPresenter], so every
+ * answer goes through the repository like any screen's.
  */
 object TrackingSheet {
   data class State(
@@ -100,12 +104,6 @@ object TrackingSheet {
   )
 
   sealed interface Event : CircuitUiEvent {
-    /**
-     * AC-37: clear rule 10's backoff on the item's owed writes and drain them now. A rejected write
-     * stays put (rule 10); a new log action replaces it.
-     */
-    data object Retry : Event
-
     /**
      * AC-64: bind (or re-match — same call, the link is replaced per tracker) [tracker] to
      * [remoteId], through the engine's bind path: a read remote entry merges through rules 6–8, a
@@ -147,10 +145,10 @@ private fun Status.label(): String =
  * The sheet itself: a scrim over the Detail page and, at the bottom, the `28dp` modal surface the
  * visual tokens name — drag handle first, then one Mihon-style card per plugin. A bound card draws
  * Mihon's `TrackInfoItem` shape: the `48dp` logo on the left, the tracked title beside it, then the
- * detail cells `[Status | Progress / Total]` in a `surfaceContainerHighest` box, the inline sync
- * state with `Retry` beside it when a write is waiting or failed (AC-37), and the overflow answers
- * (Re-match, Episode offset on anime, Unlink). An unbound card is Mihon's `TrackInfoItemEmpty`: the
- * logo and `+ Add tracking`, which opens the inline search. Tapping the scrim dismisses.
+ * detail cells `[Status | Progress / Total]` in a `surfaceContainerHighest` box, a line only when
+ * the tracker needs the owner ([problem]), and the overflow answers (Re-match, Episode offset on
+ * anime, Unlink). An unbound card is Mihon's `TrackInfoItemEmpty`: the logo and `+ Add tracking`,
+ * which opens the inline search. Tapping the scrim dismisses.
  */
 @Composable
 fun TrackingSheet(
@@ -206,12 +204,12 @@ fun TrackingSheet(
       }
     }
   }
-  state.picking?.let { picking -> PickingDialog(picking, state.eventSink) }
+  state.picking?.let { picking -> PickingDialog(state.kind, picking, state.eventSink) }
 }
 
 /**
- * One plugin's Mihon-style card: the logo and title row, and under it the detail cells, the sync
- * state and the answers it offers.
+ * One plugin's Mihon-style card: the logo and title row, and under it the detail cells and the
+ * problem the owner has to act on, if any.
  */
 @Composable
 private fun TrackingRow(state: TrackingSheet.State, row: TrackingSheet.Row) {
@@ -275,7 +273,14 @@ private fun TrackingRow(state: TrackingSheet.State, row: TrackingSheet.Row) {
     }
     if (row.bound) {
       StatsBar(row)
-      SyncLine(state, row)
+      row.sync.problem(row.displayName)?.let { problem ->
+        Text(
+          problem,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.padding(top = 4.dp).testTag("tracking.problem"),
+        )
+      }
     }
   }
   if (offsetOpen) {
@@ -340,33 +345,17 @@ private fun TrackingSheet.Row.progressLabel(): String =
   }
 
 /**
- * The inline sync state, with the 1-tap `Retry` beside it while a write is waiting or failed
- * (AC-37): the retry clears rule 10's backoff and drains the item's owed writes now.
+ * What the owner has to act on for this tracker, or `null`: synced, pending and retrying writes
+ * need nothing from them, and the top bar's pill already shows those (AC-37).
  */
-@Composable
-private fun SyncLine(state: TrackingSheet.State, row: TrackingSheet.Row) {
-  if (!row.bound) return
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Text(
-      row.sync.label,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.weight(1f),
-    )
-    if (row.sync == LinkSync.Pending || row.sync is LinkSync.Failed) {
-      TextButton(
-        onClick = { state.eventSink(TrackingSheet.Event.Retry) },
-        modifier = Modifier.testTag("tracking.retry"),
-      ) {
-        Text("Retry")
-      }
-    }
+internal fun LinkSync.problem(tracker: String): String? =
+  when (this) {
+    LinkSync.Synced,
+    LinkSync.Pending -> null
+    LinkSync.SignedOut -> "Signed out. Sign in again in Settings."
+    LinkSync.Missing -> "No longer on $tracker."
+    is LinkSync.Failed -> if (retrying) null else "$tracker refused the last change: $reason"
   }
-}
 
 /**
  * US-3's inline bind search: the query is prefilled with the item's own name, the candidates are
@@ -374,12 +363,19 @@ private fun SyncLine(state: TrackingSheet.State, row: TrackingSheet.Row) {
  * plugin. The sheet hosts it as a dialog so the rows stay put behind it.
  */
 @Composable
-private fun PickingDialog(picking: AddScreen.Counterpart, sink: (TrackingSheet.Event) -> Unit) {
+private fun PickingDialog(
+  kind: Kind,
+  picking: AddScreen.Counterpart,
+  sink: (TrackingSheet.Event) -> Unit,
+) {
   AlertDialog(
     onDismissRequest = { sink(TrackingSheet.Event.CloseSearch) },
-    title = { Text("Match on ${picking.plugin.label()}") },
+    title = { Text("Match ${kind.label().lowercase()} on ${picking.plugin.label()}") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         OutlinedTextField(
           value = picking.query,
           onValueChange = { sink(TrackingSheet.Event.ChangeQuery(picking.plugin, it)) },
@@ -398,18 +394,7 @@ private fun PickingDialog(picking: AddScreen.Counterpart, sink: (TrackingSheet.E
           Text("Searching…", style = MaterialTheme.typography.bodySmall)
         }
         picking.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        picking.candidates.forEach { candidate ->
-          TextButton(
-            onClick = { sink(TrackingSheet.Event.Bind(picking.plugin, candidate.remoteId)) },
-            modifier = Modifier.testTag("tracking.candidate:${candidate.remoteId}"),
-          ) {
-            Text(
-              (if (candidate.remoteId == picking.selected) "✓ " else "") + candidate.title,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
+        MatchResults(kind, picking, sink)
       }
     },
     confirmButton = {},
@@ -417,6 +402,45 @@ private fun PickingDialog(picking: AddScreen.Counterpart, sink: (TrackingSheet.E
       TextButton(onClick = { sink(TrackingSheet.Event.CloseSearch) }) { Text("Close") }
     },
   )
+}
+
+/** The matches: a cover and what each one is, because one name is often several works. */
+@Composable
+internal fun MatchResults(
+  kind: Kind,
+  picking: AddScreen.Counterpart,
+  sink: (TrackingSheet.Event) -> Unit,
+) {
+  picking.candidates.forEach { candidate ->
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clickable { sink(TrackingSheet.Event.Bind(picking.plugin, candidate.remoteId)) }
+          .testTag("tracking.candidate:${candidate.remoteId}")
+          .padding(vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      CoverImage(
+        url = candidate.coverUrl,
+        contentDescription = candidate.title,
+        modifier = Modifier.width(40.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          (if (candidate.remoteId == picking.selected) "✓ " else "") + candidate.title,
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          candidate.details(kind),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
 }
 
 /**

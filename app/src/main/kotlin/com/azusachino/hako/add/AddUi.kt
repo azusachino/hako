@@ -210,6 +210,11 @@ private fun CounterpartRow(state: AddScreen.State, counterpart: AddScreen.Counte
                   overflow = TextOverflow.Ellipsis,
                 )
               }
+              Text(
+                text = candidate.details(state.kind),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
             if (candidate.selected) {
               Button(

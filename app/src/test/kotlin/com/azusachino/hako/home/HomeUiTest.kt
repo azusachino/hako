@@ -3,6 +3,7 @@ package com.azusachino.hako.home
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -28,76 +29,27 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * AC-62 and AC-69 from the screen's side: a card's `+1` and `Finish` send their log events and
- * answer a snackbar whose `Undo` sends the undo; the progress label opens the keypad sheet whose
- * `Set` sends the page; the triage banner shows only while the open inbox count is above zero and
- * its `Review` opens `TriageSheet` with the three answers; and the empty desk offers Search and
- * Collection with no import control (AC-51). The screen is driven from a state the tests build, the
- * way the presenter hands it one. Source:
+ * AC-62 and AC-69 from the screen's side: a card's progress label opens the keypad sheet whose
+ * `Set` sends the page and answers a snackbar whose `Undo` sends the undo; the triage banner shows
+ * only while the open inbox count is above zero and its `Review` opens `TriageSheet` with the three
+ * answers; and the empty desk offers Search and Collection with no import control (AC-51). The
+ * screen is driven from a state the tests build, the way the presenter hands it one. Source:
  * <https://developer.android.com/develop/ui/compose/testing>.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomeUiTest {
   @get:Rule val compose = createComposeRule()
 
-  /** AC-62: the card's title, its progress, and the two log pills. */
+  /** AC-62: the card's title, and its progress, with no log shortcut. */
   @Test
   fun aCardShowsItsTitleProgressAndControls() {
     show(state(cards = listOf(card("a1", "First Title", progress = 12, total = 24))))
 
     compose.onNodeWithText("First Title").assertIsDisplayed()
     compose.onNodeWithText("12 / 24").assertIsDisplayed()
-    compose.onNodeWithText("+1").assertIsDisplayed()
-    compose.onNodeWithText("Finish").assertIsDisplayed()
-  }
-
-  /** AC-9: `+1` logs one more and the snackbar names it, with `Undo` behind it. */
-  @Test
-  fun tappingPlusOneLogsAndOffersUndo() {
-    val events = mutableListOf<HomeScreen.Event>()
-    show(
-      state(
-        cards = listOf(card("a1", "First Title", progress = 12, total = 24)),
-        onEvent = events::add,
-      ),
-    )
-
-    compose.onNodeWithText("+1").performClick()
-
-    assertEquals(listOf(HomeScreen.Event.Increment("a1")), events)
-    compose.onNodeWithText("Logged Episode 13").assertIsDisplayed()
-    compose.onNodeWithText("Undo").assertIsDisplayed()
-
-    compose.onNodeWithText("Undo").performClick()
-
-    assertEquals(
-      listOf(HomeScreen.Event.Increment("a1"), HomeScreen.Event.Undo("a1")),
-      events,
-    )
-  }
-
-  /** AC-62: `Finish` logs the completion and the snackbar's `Undo` un-completes it. */
-  @Test
-  fun finishingShowsItsSnackbarWithUndo() {
-    val events = mutableListOf<HomeScreen.Event>()
-    show(
-      state(
-        cards = listOf(card("a1", "First Title", progress = 12, total = 24)),
-        onEvent = events::add,
-      ),
-    )
-
-    compose.onNodeWithText("Finish").performClick()
-
-    assertEquals(listOf(HomeScreen.Event.Finish("a1")), events)
-    compose.onNodeWithText("Finished First Title").assertIsDisplayed()
-
-    compose.onNodeWithText("Undo").performClick()
-
-    assertEquals(
-      listOf(HomeScreen.Event.Finish("a1"), HomeScreen.Event.Undo("a1")),
-      events,
-    )
+    // The owner dropped both shortcuts on 2026-12-26: the number and the item page are enough.
+    compose.onAllNodesWithText("+1").assertCountEquals(0)
+    compose.onAllNodesWithText("Finish").assertCountEquals(0)
   }
 
   /** AC-62: the progress label opens the keypad sheet, and `Set` logs the exact page. */
@@ -122,6 +74,14 @@ class HomeUiTest {
     compose.onNodeWithText("Set").performClick()
 
     assertEquals(listOf(HomeScreen.Event.SetPage("a1", 42)), events)
+    compose.onNodeWithText("Logged Episode 42").assertIsDisplayed()
+
+    compose.onNodeWithText("Undo").performClick()
+
+    assertEquals(
+      listOf(HomeScreen.Event.SetPage("a1", 42), HomeScreen.Event.Undo("a1")),
+      events,
+    )
   }
 
   /**
@@ -234,10 +194,10 @@ class HomeUiTest {
 
   /**
    * AC-85: at 200% font scale, the airing-today unit line stays single-line and never pushes the
-   * title or the +1 / Finish buttons out of place compared to an unmarked card.
+   * title or the progress number out of place compared to an unmarked card.
    */
   @Test
-  fun theAiringTodayMarkDoesNotPushTitleOrButtonsAt200PercentFontScale() {
+  fun theAiringTodayMarkDoesNotPushTitleOrProgressAt200PercentFontScale() {
     compose.setContent {
       val current = LocalDensity.current
       CompositionLocalProvider(
@@ -272,19 +232,16 @@ class HomeUiTest {
         .onNodeWithText("Episode", useUnmergedTree = true)
         .assertIsDisplayed()
         .getUnclippedBoundsInRoot()
-    val plusOneNodes = compose.onAllNodesWithText("+1", useUnmergedTree = true)
-    val finishNodes = compose.onAllNodesWithText("Finish", useUnmergedTree = true)
-    val airingPlusOne = plusOneNodes[0].assertIsDisplayed().getUnclippedBoundsInRoot()
-    val airingFinish = finishNodes[0].assertIsDisplayed().getUnclippedBoundsInRoot()
+    val airingProgress =
+      compose
+        .onAllNodesWithText("8 / 12", useUnmergedTree = true)[0]
+        .assertIsDisplayed()
+        .getUnclippedBoundsInRoot()
 
     // Single-line unit text: identical height to the unmarked card's unit line.
     assertEquals(plainUnit.bottom - plainUnit.top, airingUnit.bottom - airingUnit.top)
     assertTrue("title=$airingTitle unit=$airingUnit", airingTitle.bottom <= airingUnit.top)
-    assertTrue("unit=$airingUnit plusOne=$airingPlusOne", airingUnit.bottom <= airingPlusOne.top)
-    assertTrue(
-      "plusOne=$airingPlusOne finish=$airingFinish",
-      airingPlusOne.right <= airingFinish.left,
-    )
+    assertTrue("unit=$airingUnit progress=$airingProgress", airingUnit.bottom <= airingProgress.top)
   }
 
   /** AC-85: returning Home to the foreground after pause emits [HomeScreen.Event.Resumed]. */

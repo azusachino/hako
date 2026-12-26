@@ -10,11 +10,11 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-62's active desk: one tonal card per `CURRENT` item, newest edit first, with the ways to log —
- * `+1`, the keypad sheet for an exact page, `Finish` — and AC-69's triage banner above the cards
- * while pulled entries wait in the inbox. The shell's own flat top bar titles the tab, so this
- * screen draws no bar of its own; the empty desk's two ways out switch to the Explore and
- * Collection tabs rather than pushing their screens above Home.
+ * AC-62's active desk: one tonal card per `CURRENT` item, newest edit first, with the keypad sheet
+ * to log an exact page, and AC-69's triage banner above the cards while pulled entries wait in the
+ * inbox. The shell's own flat top bar titles the tab, so this screen draws no bar of its own; the
+ * empty desk's two ways out switch to the Explore and Collection tabs rather than pushing their
+ * screens above Home.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -48,11 +48,11 @@ data object HomeScreen : Screen {
     val title: String,
     /** AC-58: the cover the app owns, or `null` and the card draws its placeholder. */
     val coverUrl: String?,
-    /** AC-62: the kind, which names the unit `+1` logs and the keypad edits. */
+    /** AC-62: the kind, which names the unit the keypad edits. */
     val kind: Kind,
     /** AC-9: the progress as a number, so the snackbar can say what the last one logged. */
     val progress: Int,
-    /** AC-62: the known total, if any — `Finish` reads it, the progress bar draws against it. */
+    /** AC-62: the known total, if any; the progress bar draws against it. */
     val total: Int?,
     /** AC-9: `n / total` when the total is known, else `n`; tapping it opens the keypad sheet. */
     val progressLabel: String,
@@ -63,14 +63,8 @@ data object HomeScreen : Screen {
   )
 
   sealed interface Event : CircuitUiEvent {
-    /** AC-62 and rule 1: `+1` lands locally at once, from the card's tonal pill. */
-    data class Increment(val itemId: String) : Event
-
     /** AC-62: the keypad sheet set an exact progress, which logs like any page edit. */
     data class SetPage(val itemId: String, val page: Int) : Event
-
-    /** AC-62: `Finish` sets `COMPLETED` and `progress = total ?: progress`. */
-    data class Finish(val itemId: String) : Event
 
     /**
      * Rule 13: the snackbar's `Undo` reverts the last log — item, outbox and its `activity_log`

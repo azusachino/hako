@@ -64,7 +64,7 @@ It comes from the owner's v0.2 issue (#7) and changes how the app looks, navigat
 
 - Matching: on add and on import the best counterpart is pre-selected, one confirm tap links it, and nothing links without that confirmation.
 
-- Sync state: per item and overall (synced, pending, failed), with a retry that runs the item's owed write now.
+- Sync state: per item and overall (synced, pending, failed), with a *Sync now* that runs the owed writes at once.
 
 - Look: edge-to-edge with correct insets, light and dark, and a theme picked from named color schemes generated from a seed color, with Material You's wallpaper color on Android 12 and later as one choice among them.
 
@@ -106,7 +106,7 @@ Canonical user flows live in [user-stories.md](user-stories.md); the structural 
 - **Modular `TrackerPlugin` registry:** Trackers register through a `:core` descriptor and `:app` registry, with per-plugin `Enable` and `Pin in Global Search` preferences in Settings. Bangumi and AniList support unauthenticated public search so 0-tracker users get covers and metadata before signing in.
 - **3-tab adaptive shell:** Bottom navigation holds **Home** (active daily logging desk), **Collection** (full shelf with `All` + 5 status pill tabs, kind filter, inline search, and Grid/List toggle), and **Stats** (hero totals, 14-day bar / 12-week heatmap, in-progress breakdown, recent activity log). Wide screens (`>=600dp`) use a `NavigationRail` with a leading Search FAB. **Search**, tonal **Sync**, and **Settings** sit in the flat top bar.
 - **1-step Search to `Add & Track` / `Mark Finished`:** Global Search queries pinned enabled plugins concurrently; tapping a result opens a modal sheet with pre-selected counterparts across other signed-in plugins and dual `Add to Collection` / `Mark Finished` actions that immediately queue owed writes and drain.
-- **Detail & `TrackingSheet`:** Blurred-cover hero header, clean `0.65` poster, local controls, related works, item activity slice, and a modal `TrackingSheet` for per-plugin status/progress, inline sync state + 1-tap Retry, bind/re-match, unlink, and anime episode offset.
+- **Detail & `TrackingSheet`:** Blurred-cover hero header, clean `0.65` poster, local controls, related works, item activity slice, and a modal `TrackingSheet` for per-plugin status/progress, a line only when a tracker needs the owner, bind/re-match, unlink, and anime episode offset.
 - **Silent auto-merge & exception-only Home triage:** Unlinked remote pull entries satisfying strict 1-to-1 guards link and merge silently; only ambiguous or unmatched entries appear in a conditional Home banner opening `TriageSheet` with cover art.
 - **Activity log & Backup v3:** An append-only `activity_log` records local logging and remote-pull advances (never bulk imports or silent hydrations) to drive Stats, exported in `hako-backup` `version: 3` with zero credentials.
 - **Kazumi M3 tonal aesthetic:** Zero-shadow surface hierarchy (`surface` -> `surfaceContainerLow` -> `surfaceContainerHigh` -> `surfaceContainerHighest`), clean covers with metadata footers below art, and Pure Black OLED contrast that keeps tonal cards raised.

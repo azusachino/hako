@@ -6,6 +6,8 @@
     {
       "id": 1001,
       "type": 2,
+      "platform": "TV",
+      "date": "2002-04-02",
       "name": "Original Title One",
       "name_cn": "中文标题一",
       "series": false,

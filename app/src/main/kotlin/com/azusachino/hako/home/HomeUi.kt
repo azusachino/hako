@@ -71,11 +71,10 @@ import kotlinx.coroutines.launch
 
 /**
  * AC-62's desk: the shell's flat top bar titles the tab, and between banner and cards this screen
- * draws the logging itself — one tonal card per `CURRENT` item with its cover, its `+1` and
- * `Finish` pills, the tappable progress label that opens the keypad sheet, and the snackbar whose
- * `Undo` unlogs (rule 13). AC-69's triage banner sits atop the list only while pulled entries wait,
- * and its `Review` opens the [TriageSheet] over the desk. AC-38's pull-to-refresh wraps it all,
- * over the same one-shot pull the app start asks for (AC-14).
+ * draws one tonal card per `CURRENT` item with its cover, the tappable progress label that opens
+ * the keypad sheet, and the snackbar whose `Undo` unlogs (rule 13). AC-69's triage banner sits atop
+ * the list only while pulled entries wait, and its `Review` opens the [TriageSheet] over the desk.
+ * AC-38's pull-to-refresh wraps it all, over the same one-shot pull the app start asks for (AC-14).
  */
 @CircuitInject(HomeScreen::class, AppScope::class)
 @Inject
@@ -207,36 +206,19 @@ private fun DeskList(
           coverTransition?.arm(coverKey)
           state.eventSink(HomeScreen.Event.OpenItem(card.id))
         },
-        onIncrement = {
-          state.eventSink(HomeScreen.Event.Increment(card.id))
-          showUndoable(
-            snackbar,
-            scope,
-            "Logged ${card.kind.unit()} ${card.progress + 1}",
-            card,
-          ) {
-            state.eventSink
-          }
-        },
         onKeypad = { onKeypad(card.id) },
-        onFinish = {
-          state.eventSink(HomeScreen.Event.Finish(card.id))
-          showUndoable(snackbar, scope, "Finished ${card.title}", card) { state.eventSink }
-        },
       )
     }
   }
 }
 
-/** AC-62: one Kazumi tonal card — cover, title, unit line, thin progress bar, the two pills. */
+/** AC-62: one Kazumi tonal card — cover, title, unit line, thin progress bar, its number. */
 @Composable
 private fun DeskCard(
   card: HomeScreen.Card,
   coverKey: String,
   onOpen: () -> Unit,
-  onIncrement: () -> Unit,
   onKeypad: () -> Unit,
-  onFinish: () -> Unit,
 ) {
   TonalCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
     Row(
@@ -297,42 +279,21 @@ private fun DeskCard(
           )
         }
         Row(
-          modifier = Modifier.padding(top = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          // AC-62: the progress label is the keypad sheet's own door — an exact page, not +1.
+          // AC-62: the progress label is the keypad sheet's own door.
           Text(
             card.progressLabel,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.clickable(onClick = onKeypad).testTag("home.progress"),
+            modifier =
+              Modifier.clickable(onClick = onKeypad)
+                .testTag("home.progress")
+                // The one log control on the card, so its touch target is a full one.
+                .padding(vertical = 12.dp)
+                .padding(end = 24.dp),
           )
-          Spacer(Modifier.weight(1f))
-          TonalPill("+1", onClick = onIncrement)
-          TonalPill("Finish", onClick = onFinish, filled = true)
         }
       }
-    }
-  }
-}
-
-/** US-1's `40dp` tonal action pill; `Finish` is the filled one of the two. */
-@Composable
-private fun TonalPill(text: String, onClick: () -> Unit, filled: Boolean = false) {
-  val (container, content) =
-    if (filled) {
-      MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
-    } else {
-      MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-    }
-  Surface(
-    onClick = onClick,
-    shape = RoundedCornerShape(20.dp),
-    color = container,
-    contentColor = content,
-  ) {
-    Box(Modifier.height(40.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-      Text(text, style = MaterialTheme.typography.labelLarge)
     }
   }
 }
@@ -475,8 +436,8 @@ private fun SheetSurface(onDismiss: () -> Unit, content: @Composable () -> Unit)
 }
 
 /**
- * US-1: the snackbar reads `Logged <Unit> <n>` — or `Finished <Title>` — with `Undo`, which sends
- * the card's [HomeScreen.Event.Undo]; one snack at a time, so a fast second log replaces the first.
+ * US-1: the snackbar reads `Logged <Unit> <n>` with `Undo`, which sends the card's
+ * [HomeScreen.Event.Undo]; one snack at a time, so a fast second log replaces the first.
  */
 private fun showUndoable(
   snackbar: SnackbarHostState,
@@ -492,7 +453,7 @@ private fun showUndoable(
   }
 }
 
-/** AC-62: the unit the kind counts in, which `+1`, the keypad and the snackbar all name. */
+/** AC-62: the unit the kind counts in, which the keypad and the snackbar both name. */
 private fun Kind.unit(): String =
   when (this) {
     Kind.ANIME -> "Episode"

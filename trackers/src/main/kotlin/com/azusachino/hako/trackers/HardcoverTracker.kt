@@ -123,6 +123,7 @@ class HardcoverTracker(
       total = pages?.takeIf { it > 0 },
       coverUrl = coverUrl(),
       titles = Titles(original = name),
+      year = releaseYear,
     )
   }
 

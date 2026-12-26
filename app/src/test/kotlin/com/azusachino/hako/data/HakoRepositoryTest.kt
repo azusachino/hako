@@ -661,6 +661,57 @@ class HakoRepositoryTest {
   }
 
   /**
+   * Rule 10 and AC-37: a write waiting out an hour's backoff goes out with the next pull, so *Sync
+   * now* sends what is owed instead of leaving it for its timer.
+   */
+  @Test
+  fun aPullSendsAWriteThatStillWaitsOutItsBackoff() = runTest {
+    val tokens = newTokenStore(context)
+    tokens.save(TrackerId.ANILIST, "token-anilist")
+    val held = RemoteEntry("1", Status.CURRENT, progress = 3, updatedAt = NOW)
+    val anilist = FakeTracker(TrackerId.ANILIST, entry = held)
+    val repository =
+      newRepository(
+        database,
+        scheduler,
+        trackers = mapOf(TrackerId.ANILIST to anilist),
+        tokens = tokens,
+      )
+    val waiting =
+      OwedWrite(
+        status = Status.CURRENT,
+        progress = 4,
+        attempts = 4,
+        dueAt = NOW.plusSeconds(3600),
+        failure = TrackerFailure.Transient,
+      )
+    repository.save(
+      SyncState(
+        items =
+          listOf(
+            Item(
+              id = "waiting",
+              kind = Kind.ANIME,
+              status = Status.CURRENT,
+              progress = 4,
+              total = 12,
+              statusChangedAt = NOW,
+              links = listOf(Link(TrackerId.ANILIST, "1", confirmed = held, owed = waiting)),
+            ),
+          ),
+      ),
+    )
+    // The timer's own drain leaves it alone, which is what made the manual sync look stuck.
+    repository.drain(NOW)
+    assertTrue(anilist.writes.isEmpty())
+
+    val after = repository.pull(NOW)
+
+    assertEquals(listOf(4), anilist.writes.map { it.third })
+    assertNull(after.item("waiting")!!.link(TrackerId.ANILIST)!!.owed)
+  }
+
+  /**
    * AC-61: an add is one step — the item, rule 2's initial write for a link whose remote differs,
    * and the drain enqueued behind it — and appends its one `LOCAL` activity row (rule 13).
    */

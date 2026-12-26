@@ -5,6 +5,7 @@
         {
           "id": 31,
           "format": "NOVEL",
+          "startDate": { "year": 2000 },
           "title": {
             "romaji": "Kino no Tabi",
             "english": "Kino's Journey",
@@ -13,7 +14,6 @@
         },
         {
           "id": 32,
-          "format": "MANGA",
           "title": {
             "romaji": "Yotsuba to!",
             "english": null,

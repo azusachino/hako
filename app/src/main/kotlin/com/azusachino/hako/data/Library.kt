@@ -96,17 +96,8 @@ sealed interface LinkSync {
 
   data object Missing : LinkSync
 
-  data class Failed(val reason: String) : LinkSync
-
-  val label: String
-    get() =
-      when (this) {
-        Synced -> "synced"
-        Pending -> "pending"
-        SignedOut -> "signed out"
-        Missing -> "missing"
-        is Failed -> "failed: $reason"
-      }
+  /** [retrying] when hako sends the write again on its own, so there is nothing for the owner. */
+  data class Failed(val reason: String, val retrying: Boolean = false) : LinkSync
 }
 
 /**
@@ -119,11 +110,21 @@ internal fun Link.sync(signedOut: Set<TrackerId>): LinkSync {
   return when {
     missing -> LinkSync.Missing
     tracker in signedOut -> LinkSync.SignedOut
-    failure != null -> LinkSync.Failed(failure.reason())
+    failure != null -> LinkSync.Failed(failure.reason(), retrying = failure.retries())
     owed != null -> LinkSync.Pending
     else -> LinkSync.Synced
   }
 }
+
+/** Rule 10: whether hako sends the write again by itself after this failure. */
+private fun TrackerFailure.retries(): Boolean =
+  when (this) {
+    TrackerFailure.Transient,
+    is TrackerFailure.BadAnswer,
+    is TrackerFailure.RateLimited -> true
+    TrackerFailure.Unauthorized,
+    is TrackerFailure.Rejected -> false
+  }
 
 /** What a tracker that answered did wrong, as the end of a sentence that names it. */
 internal fun TrackerFailure.BadAnswer.problem(): String =

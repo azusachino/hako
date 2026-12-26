@@ -40,13 +40,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * AC-62's active desk, read through [HakoRepository.library] — rule 1's list, so `+1`, the keypad's
- * page and `Finish` land before any network call and owe their writes afterwards. The cards are the
- * `CURRENT` items only, newest edit first by [Item.updatedAt]; a completion moves off the desk. The
- * snackbar's `Undo` goes through [HakoRepository.undoLastLog], which restores the item, its owed
- * writes and deletes the action's transient `activity_log` row (rule 13). AC-69's triage banner and
- * the [TriageSheetPresenter] behind its `Review` ride on the same state. AC-14: pull-to-refresh
- * pulls now. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
+ * AC-62's active desk, read through [HakoRepository.library] — rule 1's list, so the keypad's page
+ * lands before any network call and owes its writes afterwards. The cards are the `CURRENT` items
+ * only, newest edit first by [Item.updatedAt]; a completion moves off the desk. The snackbar's
+ * `Undo` goes through [HakoRepository.undoLastLog], which restores the item, its owed writes and
+ * deletes the action's transient `activity_log` row (rule 13). AC-69's triage banner and the
+ * [TriageSheetPresenter] behind its `Review` ride on the same state. AC-14: pull-to-refresh pulls
+ * now. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
  */
 @AssistedInject
 class HomePresenter(
@@ -147,17 +147,8 @@ class HomePresenter(
       loaded = library != null,
       eventSink = { event ->
         when (event) {
-          is HomeScreen.Event.Increment -> scope.launch { repository.increment(event.itemId) }
           is HomeScreen.Event.SetPage ->
             scope.launch { repository.log(event.itemId, progress = event.page) }
-          is HomeScreen.Event.Finish ->
-            // US-1: `Finish` is COMPLETED at the known total — at the progress read, when the
-            // total is unknown. One log action, so one owed write per link and one activity row.
-            (library ?: Library()).item(event.itemId)?.let { item ->
-              scope.launch {
-                repository.log(event.itemId, progress = item.total, status = Status.COMPLETED)
-              }
-            }
           is HomeScreen.Event.Undo -> scope.launch { repository.undoLastLog(event.itemId) }
           is HomeScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
           // US-1: the empty desk's two ways out are tabs, not screens pushed above Home. *Search to

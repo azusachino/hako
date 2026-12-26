@@ -788,7 +788,10 @@ class HakoRepository(
     // got a connection). What they decide is only *decided* here; the transaction below applies
     // the decisions onto the state as it stands at commit time, the way rule14's transaction
     // applies its own planned decisions (MidPullChangeTest).
-    val stored = dao.readState()
+    // Rule 10: a pull retries what waits out a backoff. The cleared backoff is saved before the
+    // reads start, so the drain's outcomes land on the state it saw; nothing to clear, no write.
+    val held = dao.readState()
+    val stored = if (SyncEngine.retry(held) == held) held else update(SyncEngine::retry)
     val runStopped = mutableSetOf<TrackerId>()
     val fetch = driver.readAll(stored, tokens, now, activeRateLimits(now), clock = clock)
     recordRateLimits(fetch.rateLimitedUntil)

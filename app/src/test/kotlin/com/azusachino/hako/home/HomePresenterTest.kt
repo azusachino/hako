@@ -51,11 +51,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-62 from the desk's side: the cards are the `CURRENT` items only, newest edit first; `+1`, the
- * keypad's page and `Finish` log through the repository with no tracker reachable; the snackbar's
- * `Undo` after `+1` and after `Finish` restores the prior state; a pull runs on app start and on
- * pull-to-refresh; and the triage banner answers the open inbox count. AC-69's half: the banner is
- * there at an open count of one and gone at zero.
+ * AC-62 from the desk's side: the cards are the `CURRENT` items only, newest edit first; the
+ * keypad's page logs through the repository with no tracker reachable; the snackbar's `Undo`
+ * restores the prior state; a pull runs on app start and on pull-to-refresh; and the triage banner
+ * answers the open inbox count. AC-69's half: the banner is there at an open count of one and gone
+ * at zero.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomePresenterTest {
@@ -192,11 +192,11 @@ class HomePresenterTest {
   }
 
   /**
-   * AC-58 and AC-62: a `+1` stamps its own edit time on `updatedAt`, so the card the owner just
+   * AC-58 and AC-62: a set page stamps its own edit time on `updatedAt`, so the card the owner just
    * logged jumps first — the desk is ordered by the edit, not by the status move.
    */
   @Test
-  fun aPlusOneBumpsUpdatedAtAndReordersTheDesk() = runTest {
+  fun aSetPageBumpsUpdatedAtAndReordersTheDesk() = runTest {
     val repository = repository()
     seed(
       repository,
@@ -214,30 +214,12 @@ class HomePresenterTest {
 
       assertEquals(listOf("b1", "a1"), before.cards.map { it.id })
 
-      before.eventSink(HomeScreen.Event.Increment("a1"))
+      before.eventSink(HomeScreen.Event.SetPage("a1", 7))
 
       val after = awaitState { it.cards.firstOrNull()?.id == "a1" }
 
       assertEquals(listOf("a1", "b1"), after.cards.map { it.id })
       assertEquals("7 / 12", after.cards.first().progressLabel)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-9 and rule 1: a card's `+1` lands at once, with no tracker reachable and no network. */
-  @Test
-  fun incrementLogsThroughTheRepository() = runTest {
-    val repository = repository()
-    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 5)
-
-    presenter(repository).test {
-      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Increment("a1"))
-
-      val after = awaitState { it.cards.single().progress == 6 }
-
-      assertEquals("6 / 12", after.cards.single().progressLabel)
-      assertEquals(6, repository.state().item("a1")!!.progress)
-      assertTrue(scheduler.drains.isNotEmpty())
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -255,60 +237,23 @@ class HomePresenterTest {
 
       assertEquals("42 / 100", after.cards.single().progressLabel)
       assertEquals(42, repository.state().item("a1")!!.progress)
+      assertTrue(scheduler.drains.isNotEmpty())
       cancelAndIgnoreRemainingEvents()
     }
   }
 
   /**
-   * AC-62 and AC-11: `Finish` is `COMPLETED` at the known total, and the card moves off the desk.
+   * Rule 13: `Undo` after a set page calls `undoLastLog` — the item reads its prior progress again
+   * and the desk shows the prior state.
    */
   @Test
-  fun finishCompletesAtTheKnownTotal() = runTest {
-    val repository = repository()
-    seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 3)
-
-    presenter(repository).test {
-      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Finish("a1"))
-
-      val after = awaitState { it.cards.isEmpty() }
-
-      val item = repository.state().item("a1")!!
-      assertEquals(Status.COMPLETED, item.status)
-      assertEquals(12, item.progress)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /** AC-62: a `Finish` with no known total completes at the progress the item already reads. */
-  @Test
-  fun finishWithAnUnknownTotalKeepsTheProgress() = runTest {
-    val repository = repository()
-    seed(repository, "a1", "Alpha", Status.CURRENT, total = null, progress = 3)
-
-    presenter(repository).test {
-      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Finish("a1"))
-
-      val after = awaitState { it.cards.isEmpty() }
-
-      val item = repository.state().item("a1")!!
-      assertEquals(Status.COMPLETED, item.status)
-      assertEquals(3, item.progress)
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /**
-   * Rule 13: `Undo` after a `+1` calls `undoLastLog` — the item reads its prior progress again and
-   * the desk shows the prior state.
-   */
-  @Test
-  fun undoAfterAPlusOneRestoresThePriorState() = runTest {
+  fun undoAfterASetPageRestoresThePriorState() = runTest {
     val repository = repository()
     seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 5)
 
     presenter(repository).test {
       awaitState { it.cards.size == 1 && it.cards[0].progress == 5 }
-        .eventSink(HomeScreen.Event.Increment("a1"))
+        .eventSink(HomeScreen.Event.SetPage("a1", 6))
 
       awaitState { it.cards.size == 1 && it.cards[0].progress == 6 }
         .eventSink(HomeScreen.Event.Undo("a1"))
@@ -321,14 +266,17 @@ class HomePresenterTest {
     }
   }
 
-  /** Rule 13: `Undo` after a `Finish` un-completes — the item returns to the desk where it was. */
+  /**
+   * Rule 13: `Undo` after the last unit (rule 5) un-completes — the item returns to the desk where
+   * it was.
+   */
   @Test
-  fun undoAfterAFinishRestoresThePriorStatus() = runTest {
+  fun undoAfterReachingTheTotalRestoresThePriorStatus() = runTest {
     val repository = repository()
     seed(repository, "a1", "Alpha", Status.CURRENT, total = 12, progress = 3)
 
     presenter(repository).test {
-      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.Finish("a1"))
+      awaitState { it.cards.isNotEmpty() }.eventSink(HomeScreen.Event.SetPage("a1", 12))
 
       awaitState { it.cards.isEmpty() }.eventSink(HomeScreen.Event.Undo("a1"))
 
@@ -366,7 +314,7 @@ class HomePresenterTest {
       val synced = awaitState { it.cards.isNotEmpty() }
       assertEquals(false, synced.cards.single().needsAttention)
 
-      synced.eventSink(HomeScreen.Event.Increment("a1"))
+      synced.eventSink(HomeScreen.Event.SetPage("a1", 6))
 
       val owed = awaitState { it.cards.single().needsAttention }
 
