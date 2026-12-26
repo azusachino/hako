@@ -142,7 +142,7 @@ object ItemMerge {
   fun pairOf(one: Item, other: Item): RemotePair = RemotePair.of(one.key(), other.key())
 
   private fun RemoteEntry.stillAt(item: Item, target: Int?): Boolean =
-    status == item.status && (target == null || progress == target)
+    status == item.status && standsAt(target)
 
   private fun Item.firstTracker(): TrackerId = links.minOf { it.tracker }
 

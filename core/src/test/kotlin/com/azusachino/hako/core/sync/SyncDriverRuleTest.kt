@@ -56,6 +56,33 @@ class SyncDriverRuleTest {
     assertEquals(4, after.item("a1")!!.link(TrackerId.BANGUMI)!!.confirmed!!.progress)
   }
 
+  /**
+   * A write of zero that is already queued ends without reaching a tracker that has no progress.
+   */
+  @Test
+  fun rule03_noProgressAlreadyMeansZero() = runTest {
+    val bangumi = bangumiWith(progress = null)
+    val before = pending(state(item(links = listOf(link(TrackerId.BANGUMI)))), progress = 0)
+
+    val after = driver(bangumi).drain(before, tokens, T1)
+
+    assertTrue(bangumi.writes.isEmpty())
+    assertNull(owedOf(after))
+  }
+
+  @Test
+  fun rule02_aCreatedEntryIsNotSentAZero() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val before = pending(state(item(links = listOf(link(TrackerId.BANGUMI)))), progress = 0)
+
+    driver(bangumi).drain(before, tokens, T1)
+
+    assertEquals(
+      FakeTracker.Write(remoteId, Kind.ANIME, Status.CURRENT, null),
+      bangumi.writes.single(),
+    )
+  }
+
   @Test
   fun rule03_statusOnlyDifferenceWritesStatusOnly() = runTest {
     val bangumi = bangumiWith(progress = 4)
