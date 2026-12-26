@@ -1173,7 +1173,7 @@ class BangumiTrackerTest {
     assertTrue(result is TrackerResult.Ok)
     assertEquals(
       json(
-        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "tag": ["日常"], "rank": [">0"], "air_date": [">=2026-10-01", "<2027-01-01"], "nsfw": false}}""",
+        """{"keyword": "", "sort": "heat", "filter": {"type": [2], "tag": ["日常"], "air_date": [">=2026-10-01", "<2027-01-01"], "nsfw": false}}""",
       ),
       json(fake.requests.single().body),
     )
@@ -1205,7 +1205,7 @@ class BangumiTrackerTest {
     )
     assertEquals(
       json(
-        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "rank": [">0"], "air_date": [">=2026-10-01", "<2027-01-01"], "nsfw": false}}""",
+        """{"keyword": "", "sort": "heat", "filter": {"type": [2], "air_date": [">=2026-10-01", "<2027-01-01"], "nsfw": false}}""",
       ),
       json(fake.requests.single().body),
     )

@@ -466,7 +466,7 @@ class AniListTracker(
       """
       query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}season: MediaSeason, ${'$'}seasonYear: Int) {
         Page(page: ${'$'}page, perPage: ${'$'}perPage) {
-          media(type: ANIME, season: ${'$'}season, seasonYear: ${'$'}seasonYear, isAdult: false) {
+          media(type: ANIME, season: ${'$'}season, seasonYear: ${'$'}seasonYear, sort: POPULARITY_DESC, isAdult: false) {
             id
             title {
               romaji
@@ -489,7 +489,7 @@ class AniListTracker(
       """
       query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}seasonYear: Int) {
         Page(page: ${'$'}page, perPage: ${'$'}perPage) {
-          media(type: ANIME, seasonYear: ${'$'}seasonYear, isAdult: false) {
+          media(type: ANIME, seasonYear: ${'$'}seasonYear, sort: POPULARITY_DESC, isAdult: false) {
             id
             title {
               romaji

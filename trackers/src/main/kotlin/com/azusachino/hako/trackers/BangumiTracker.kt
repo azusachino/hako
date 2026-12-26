@@ -174,17 +174,22 @@ class BangumiTracker(
       "/v0/search/subjects?limit=$limit&offset=$offset",
       buildJsonObject {
         put("keyword", "")
-        put("sort", "rank")
+        val period = airDateFrom != null || airDateTo != null
+        // AC-91: new shows have no rank yet, so a period browses by heat with no rank filter;
+        // a tag with no period keeps the ranked wiki-rank body unchanged.
+        put("sort", if (period) "heat" else "rank")
         put(
           "filter",
           buildJsonObject {
             put("type", buildJsonArray { add(JsonPrimitive(SUBJECT_ANIME)) })
             // AC-91: with no tag chosen the filter is sent without a `tag` key at all.
             if (tag != null) put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
-            // An unranked subject reads as rank 0, and sort:rank would lead with it; this
-            // comparison keeps the grid on ranked subjects only.
-            put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
-            if (airDateFrom != null || airDateTo != null) {
+            if (!period) {
+              // An unranked subject reads as rank 0, and sort:rank would lead with it; this
+              // comparison keeps the grid on ranked subjects only.
+              put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
+            }
+            if (period) {
               put(
                 "air_date",
                 buildJsonArray {

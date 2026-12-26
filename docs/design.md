@@ -371,9 +371,11 @@ period menu now picks a year or one of its seasons on both sources. It is a
 `Fall 2026`, opening a `DropdownMenu` of years newest first from next year back
 to 1990 and, for a chosen year, *All year* plus *Winter*, *Spring*, *Summer* and
 *Fall* — not Kazumi's 20-year sheet. Bangumi narrows `/v0/search/subjects`
-with the documented `filter.air_date` comparison strings (`>=`, `<`), with the
-`tag` filter only when a tag is chosen; AniList narrows with
-`media(type: ANIME, season:, seasonYear:)` or `seasonYear` alone. Both sources
+with the documented `filter.air_date` comparison strings (`>=`, `<`), sorted by
+`heat` with no `rank` key because new shows are unranked, with the `tag`
+filter only when a tag is chosen; AniList narrows with
+`media(type: ANIME, season:, seasonYear:)` or `seasonYear` alone, both sorted
+`POPULARITY_DESC`. Both sources
 use Winter January–March, Spring April–June, Summer July–September and Fall
 October–December — AniList's `MediaSeason` documentation lists the same
 starting months, not a December Winter — and the section title names the

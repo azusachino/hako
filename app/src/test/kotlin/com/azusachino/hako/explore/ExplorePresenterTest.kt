@@ -27,6 +27,7 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -366,6 +367,41 @@ class ExplorePresenterTest {
         fake.requests,
       )
       cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-91: the Bangumi air-date bounds are ISO `YYYY-MM-DD` Latin digits under a device locale that
+   * uses native digits — never locale-formatted numerals the API cannot read.
+   */
+  @Test
+  fun periodBoundsUseIsoLatinDigitsUnderAnArabicLocale() = runTest {
+    val previous = Locale.getDefault()
+    Locale.setDefault(Locale.forLanguageTag("ar-EG-u-nu-arab"))
+    try {
+      val fake =
+        FakeTrending(
+          OK to page(SUBJECT_ONE),
+          OK to subjects(TAGGED_SUBJECT_ONE),
+        )
+      presenter(source = fake.source).test(timeout = 60.seconds) {
+        val loaded = awaitState { !it.loading && it.cards.size == 1 }
+        loaded.eventSink(
+          ExploreScreen.Event.SelectPeriod(
+            ExploreScreen.Period(2026, ExploreScreen.Season.FALL),
+          ),
+        )
+        awaitState {
+          it.period == ExploreScreen.Period(2026, ExploreScreen.Season.FALL) &&
+            !it.loading &&
+            it.cards.size == 1
+        }
+        val body = fake.bodies.last()
+        assertTrue(body, body.contains("\"air_date\":[\">=2026-10-01\",\"<2027-01-01\"]"))
+        cancelAndIgnoreRemainingEvents()
+      }
+    } finally {
+      Locale.setDefault(previous)
     }
   }
 

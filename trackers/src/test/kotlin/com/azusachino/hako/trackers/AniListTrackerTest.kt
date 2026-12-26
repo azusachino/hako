@@ -816,14 +816,14 @@ private val TRENDING_QUERY =
 private val TRENDING_SEASON_QUERY =
   "query (\$page: Int, \$perPage: Int, \$season: MediaSeason, \$seasonYear: Int) { " +
     "Page(page: \$page, perPage: \$perPage) { " +
-    "media(type: ANIME, season: \$season, seasonYear: \$seasonYear, isAdult: false) { " +
+    "media(type: ANIME, season: \$season, seasonYear: \$seasonYear, sort: POPULARITY_DESC, isAdult: false) { " +
     "id title { romaji english native } coverImage { extraLarge large } episodes } } }"
 
 /** AC-91: a whole-year browse on `seasonYear` alone. */
 private val TRENDING_YEAR_QUERY =
   "query (\$page: Int, \$perPage: Int, \$seasonYear: Int) { " +
     "Page(page: \$page, perPage: \$perPage) { " +
-    "media(type: ANIME, seasonYear: \$seasonYear, isAdult: false) { " +
+    "media(type: ANIME, seasonYear: \$seasonYear, sort: POPULARITY_DESC, isAdult: false) { " +
     "id title { romaji english native } coverImage { extraLarge large } episodes } } }"
 
 /** `MediaList`: the viewer's own entry for one media; AniList never infers the account. */

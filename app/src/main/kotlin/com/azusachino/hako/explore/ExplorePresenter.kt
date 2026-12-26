@@ -555,6 +555,7 @@ private fun airDateRange(period: ExploreScreen.Period): Pair<String, String> {
       ExploreScreen.Season.SUMMER -> Triple(7, 10, period.year)
       ExploreScreen.Season.FALL -> Triple(10, 1, period.year + 1)
     }
-  return String.format("%04d-%02d-01", period.year, startMonth) to
-    String.format("%04d-%02d-01", endYear, endMonth)
+  // LocalDate.toString() is ISO YYYY-MM-DD in Latin digits whatever the device's locale.
+  return LocalDate.of(period.year, startMonth, 1).toString() to
+    LocalDate.of(endYear, endMonth, 1).toString()
 }
