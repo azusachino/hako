@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The GraphQL payloads and answers these operations read. Every type and field is named as
@@ -167,29 +168,15 @@ internal data class HardcoverInsertReadData(
   @SerialName("insert_user_book_read") val inserted: HardcoverReadIdType? = null,
 )
 
-/** `books`, as the detail page's one read asks for it; every display field is nullable. */
-@Serializable
-internal data class HardcoverSubjectData(val books: List<HardcoverSubjectBook>? = null)
+/**
+ * `HardcoverTracker.subject`'s lenient read (AC-90): a display field Hardcover sends in another
+ * JSON type than the schema names — a `release_date` as a number, a `rating` as an object — reads
+ * as absent, so the book's other details still show. Only `subject` uses this; every other read
+ * keeps its strict decoding and a mistyped field there is still a bad answer.
+ */
+internal fun JsonObject.lenientString(key: String): String? =
+  (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-@Serializable
-internal data class HardcoverSubjectBook(
-  val description: String? = null,
-  @SerialName("release_date") val releaseDate: String? = null,
-  val rating: Double? = null,
-  @SerialName("taggable_counts") val tagCounts: List<HardcoverTagCount>? = null,
-)
-
-/** `taggable_counts`: one tag on the book, with the share of its uses marked as a spoiler. */
-@Serializable
-internal data class HardcoverTagCount(
-  @SerialName("spoiler_ratio") val spoilerRatio: Double? = null,
-  val tag: HardcoverTag? = null,
-)
-
-@Serializable
-internal data class HardcoverTag(
-  val tag: String? = null,
-  @SerialName("tag_category") val category: HardcoverTagCategory? = null,
-)
-
-@Serializable internal data class HardcoverTagCategory(val category: String? = null)
+/** A finite JSON number, quoted or not, or `null` when absent or sent as anything else. */
+internal fun JsonObject.lenientNumber(key: String): Double? =
+  (this[key] as? JsonPrimitive)?.content?.toDoubleOrNull()?.takeIf { it.isFinite() }

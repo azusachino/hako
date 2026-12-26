@@ -34,6 +34,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -167,32 +170,64 @@ class HardcoverTracker(
    * `ContentWarning` category name are from `schema.graphql` in
    * <https://github.com/hardcoverapp/hardcover-docs>. `cached_tags` is untyped `jsonb`, so it is
    * not read.
+   *
+   * AC-90: every display field this read takes is read leniently — one sent in another JSON type
+   * than the schema names reads as absent (a number sent as text reads as its number), and one bad
+   * tag drops that tag alone — so a single mistyped field never hides the book's other details. A
+   * tag whose spoiler or warning mark is present but unreadable is dropped, never shown.
    */
   suspend fun subject(token: String, remoteId: String): TrackerResult<SubjectDetail> {
     val bookId = bookIdOf(remoteId) ?: return notAnId(remoteId)
     val variables = buildJsonObject { put("id", bookId) }
     return call(token, QUERY_SUBJECT, variables) { data ->
       val book =
-        json.decodeFromJsonElement<HardcoverSubjectData>(data).books?.firstOrNull()
+        (data["books"] as? JsonArray)?.firstOrNull() as? JsonObject
           ?: malformed("Hardcover returned no book $bookId")
       SubjectDetail(
-        summary = book.description?.trim().orEmpty(),
-        tags = book.tagCounts.orEmpty().mapNotNull { it.shown() }.distinct().take(TAG_LIMIT),
-        date = book.releaseDate?.takeIf { it.isNotBlank() },
+        summary = book.lenientString("description")?.trim().orEmpty(),
+        tags =
+          (book["taggable_counts"] as? JsonArray)
+            .orEmpty()
+            .mapNotNull { (it as? JsonObject)?.shown() }
+            .distinct()
+            .take(TAG_LIMIT),
+        date = book.lenientString("release_date")?.takeIf { it.isNotBlank() },
         platform = null,
-        score = book.rating?.takeIf { it > 0 }?.let { (it * 10).roundToInt() / 10.0 },
+        score =
+          book.lenientNumber("rating")?.takeIf { it > 0 }?.let { (it * 10).roundToInt() / 10.0 },
         totalEpisodes = null,
       )
     }
   }
 
-  private fun HardcoverTagCount.shown(): String? {
-    if ((spoilerRatio ?: 0.0) > SPOILER_LIMIT) return null
-    if (tag?.category?.category?.replace(" ", "").equals(CONTENT_WARNING, ignoreCase = true)) {
+  /**
+   * A tag's name, or `null` when it is not shown: a spoiler ratio above the limit, a content
+   * warning, or a spoiler or warning mark that is present but unreadable — an unexpected type
+   * rather than a missing or null one. A missing or null mark reads as no spoiler and no warning.
+   */
+  private fun JsonObject.shown(): String? {
+    if (present("spoiler_ratio") != null) {
+      val ratio = lenientNumber("spoiler_ratio") ?: return null
+      if (ratio > SPOILER_LIMIT) return null
+    }
+    val tag = present("tag") as? JsonObject ?: return null
+    val categoryNode = tag.present("tag_category")
+    val category =
+      if (categoryNode == null) null
+      else {
+        val categoryObject = categoryNode as? JsonObject ?: return null
+        if (categoryObject.present("category") == null) null
+        else categoryObject.lenientString("category") ?: return null
+      }
+    if (category?.replace(" ", "").equals(CONTENT_WARNING, ignoreCase = true)) {
       return null
     }
-    return tag?.tag?.trim()?.takeIf { it.isNotEmpty() }
+    return tag.lenientString("tag")?.trim()?.takeIf { it.isNotEmpty() }
   }
+
+  /** A field that is present and not `null`; absent and `null` both read as `null` here. */
+  private fun JsonObject.present(key: String): JsonElement? =
+    this[key]?.takeUnless { it is JsonNull }
 
   /** The ids a query names: editions' works for an ISBN, `search`'s ids for anything else. */
   private suspend fun bookIds(token: String, query: String): TrackerResult<List<Int>> {
