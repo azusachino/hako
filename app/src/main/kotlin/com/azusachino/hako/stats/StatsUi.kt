@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,22 +14,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonGroup
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,8 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +52,9 @@ import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.azusachino.hako.add.label
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.stats.FinishedMonth
+import com.azusachino.hako.core.stats.FinishedStats
 import com.azusachino.hako.shell.StatsScreen
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
 import com.azusachino.hako.ui.components.TonalCard
@@ -60,24 +63,39 @@ import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import java.time.Instant
-import java.time.LocalDate
+import java.time.Month
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * AC-70 and AC-71's Stats tab, the shell's third tab: the Kazumi `MySpaceView` hero card
- * (`primaryContainer`, `28dp` radius, `displaySmall` w800 tabular numerals, vertical dividers),
- * then `surfaceContainerLow` `16dp` `TonalCard` sections — Activity over time with the 14-day bars
- * and the 12-week heatmap, In progress, and the Recent log with cover thumbnails and source badges.
- * The shell's own flat top bar titles the tab, so this screen draws no bar of its own.
+ * AC-93 and AC-71's Stats tab, the shell's third tab: the Kazumi `MySpaceView` hero card
+ * (`primaryContainer`, `28dp` radius, `displaySmall` w800 tabular numerals, vertical dividers)
+ * counting works finished this year, this month and all time; then the `surfaceContainerLow`
+ * `TonalCard` sections — Finished by month (twelve stacked bars, one theme color per kind, with a
+ * year control, legend, tap-to-read month counts and the import-date note), By year (newest first,
+ * each row choosing its year in the chart), In progress by kind, and the Recent log. With nothing
+ * finished, the chart card says so in one sentence. The shell's flat top bar titles the tab, so
+ * this screen draws no bar of its own.
  */
 @CircuitInject(StatsScreen::class, AppScope::class)
 @Inject
 class StatsUi : Ui<StatsScreen.State> {
   @Composable
   override fun Content(state: StatsScreen.State, modifier: Modifier) {
+    var selectedYear by rememberSaveable { mutableStateOf(state.finished.currentYear) }
+    var selectedMonthNumber by rememberSaveable { mutableStateOf<Int?>(null) }
+    val firstYear = state.finished.firstYear
+    val currentYear = state.finished.currentYear
+    val year = if (firstYear == null) currentYear else selectedYear.coerceIn(firstYear, currentYear)
+    val selectedMonth = selectedMonthNumber?.let(Month::of)
+    val chooseYear = { chosen: Int ->
+      selectedYear = chosen
+      selectedMonthNumber = null
+    }
+
     Column(modifier.fillMaxSize()) {
       LazyColumn(
         // The list's position is this visit's: the hero leads the tab, and returning to the tab
@@ -89,7 +107,18 @@ class StatsUi : Ui<StatsScreen.State> {
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         item { Hero(state) }
-        item { ActivityOverTime(state) }
+        item {
+          FinishedByMonth(
+            stats = state.finished,
+            year = year,
+            selectedMonth = selectedMonth,
+            onChooseYear = chooseYear,
+            onChooseMonth = { selectedMonthNumber = it.value },
+          )
+        }
+        if (firstYear != null) {
+          item { ByYear(state.finished, year, onChooseYear = chooseYear) }
+        }
         item { InProgress(state) }
         item { Recent(state) }
       }
@@ -98,12 +127,13 @@ class StatsUi : Ui<StatsScreen.State> {
 }
 
 /**
- * AC-70's hero: Completed (with per-kind sub-counts), Active and This month in one
- * `primaryContainer` panel, `28dp` radius, the numbers in `displaySmall` w800 with tabular
- * numerals, and vertical dividers between the cells.
+ * AC-93's hero: works finished this year, this month and all time in one `primaryContainer` panel,
+ * `28dp` radius, the numbers in `displaySmall` w800 with tabular numerals, and vertical dividers
+ * between the cells.
  */
 @Composable
 private fun Hero(state: StatsScreen.State) {
+  val finished = state.finished
   Surface(
     shape = RoundedCornerShape(28.dp),
     color = MaterialTheme.colorScheme.primaryContainer,
@@ -111,19 +141,26 @@ private fun Hero(state: StatsScreen.State) {
     modifier = Modifier.fillMaxWidth(),
   ) {
     Row(Modifier.padding(vertical = 20.dp)) {
-      Metric("Completed", state.completed, Modifier.weight(1f)) {
-        Text(
-          state.completedByKind.entries.joinToString(" · ") { "${it.key.label()} ${it.value}" },
-          style = MaterialTheme.typography.labelSmall,
-          textAlign = TextAlign.Center,
-          color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        )
-      }
+      Metric(
+        label = "This year",
+        value = finished.thisYear,
+        modifier = Modifier.weight(1f),
+        valueTag = "stats.finished.thisYear",
+      )
       Divider()
-      Metric("Active", state.active, Modifier.weight(1f))
+      Metric(
+        label = "This month",
+        value = finished.thisMonth,
+        modifier = Modifier.weight(1f),
+        valueTag = "stats.finished.thisMonth",
+      )
       Divider()
-      Metric("This month", state.thisMonth, Modifier.weight(1f))
+      Metric(
+        label = "All time",
+        value = finished.allTime,
+        modifier = Modifier.weight(1f),
+        valueTag = "stats.finished.allTime",
+      )
     }
   }
 }
@@ -134,7 +171,7 @@ private fun Metric(
   label: String,
   value: Int,
   modifier: Modifier = Modifier,
-  below: @Composable () -> Unit = {},
+  valueTag: String? = null,
 ) {
   Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
     Text(
@@ -145,9 +182,14 @@ private fun Metric(
           fontWeight = FontWeight.ExtraBold,
           fontFeatureSettings = "tnum",
         ),
+      modifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier,
     )
-    Text(label, style = MaterialTheme.typography.labelMedium)
-    below()
+    Text(
+      label,
+      style = MaterialTheme.typography.labelMedium,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.fillMaxWidth(),
+    )
   }
 }
 
@@ -157,108 +199,235 @@ private fun Divider() {
   VerticalDivider(Modifier.height(56.dp).padding(vertical = 4.dp))
 }
 
-/** US-6's Activity-over-time card: the 14-day bars and the 12-week heatmap, one at a time. */
+/**
+ * AC-93's Finished-by-month card: the chosen year's twelve stacked bars, one theme color per kind,
+ * the legend with each kind's count for the year, the year control bounded by the first finished
+ * year and the current one, the tapped month's counts as text, and the one-line import note. With
+ * nothing finished the card says so in one sentence in place of the chart.
+ */
 @Composable
-private fun ActivityOverTime(state: StatsScreen.State) {
-  // The drawing is this visit's view state: a rotation keeps it, nothing stores it.
-  var chart by rememberSaveable { mutableStateOf(Chart.BARS) }
+private fun FinishedByMonth(
+  stats: FinishedStats,
+  year: Int,
+  selectedMonth: Month?,
+  onChooseYear: (Int) -> Unit,
+  onChooseMonth: (Month) -> Unit,
+) {
   TonalCard {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          "Activity over time",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        ChartToggle(selected = chart, onSelect = { chart = it })
-      }
-      when (chart) {
-        Chart.BARS -> Bars(state.days)
-        Chart.HEATMAP -> Heatmap(state.weeks)
-      }
       Text(
-        "Net units logged per day",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        "Finished by month",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
       )
+      val firstYear = stats.firstYear
+      if (firstYear == null) {
+        Text(
+          "Nothing finished yet.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("stats.nothingFinished"),
+        )
+      } else {
+        YearControl(
+          year = year,
+          firstYear = firstYear,
+          currentYear = stats.currentYear,
+          onChooseYear = onChooseYear,
+        )
+        val yearRow = stats.years.firstOrNull { it.year == year }
+        val byKind = yearRow?.byKind ?: emptyByKind()
+        Legend(byKind)
+        val months = stats.months[year].orEmpty()
+        MonthBars(year, months, onChooseMonth)
+        if (selectedMonth != null) {
+          val month = months.firstOrNull { it.month == selectedMonth }
+          if (month != null) {
+            Text(
+              "${selectedMonth.displayName()} $year: ${byKindText(month.byKind)}",
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.testTag("stats.monthDetail"),
+            )
+          }
+        }
+        Text(
+          "Imported works count on the date their tracker last changed them.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+/** The year stepper between the first year with a finished work and the current one. */
+@Composable
+private fun YearControl(
+  year: Int,
+  firstYear: Int,
+  currentYear: Int,
+  onChooseYear: (Int) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.Center,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    IconButton(
+      onClick = { onChooseYear(year - 1) },
+      enabled = year > firstYear,
+      modifier = Modifier.testTag("stats.previousYear"),
+    ) {
+      Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Previous year")
+    }
+    Text(
+      "$year",
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.testTag("stats.chartYear"),
+    )
+    IconButton(
+      onClick = { onChooseYear(year + 1) },
+      enabled = year < currentYear,
+      modifier = Modifier.testTag("stats.nextYear"),
+    ) {
+      Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Next year")
+    }
+  }
+}
+
+/** The kind colors from the theme, one per kind — legend swatches and stacked bar segments. */
+@Composable
+private fun kindColor(kind: Kind) =
+  when (kind) {
+    Kind.ANIME -> MaterialTheme.colorScheme.primary
+    Kind.MANGA -> MaterialTheme.colorScheme.tertiary
+    Kind.BOOK -> MaterialTheme.colorScheme.secondary
+  }
+
+/** AC-93's legend: one swatch and that kind's count for the chosen year. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Legend(byKind: Map<Kind, Int>) {
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Kind.entries.forEach { kind ->
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Box(
+          Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(kindColor(kind)),
+        )
+        Text("${kind.label()} ${byKind[kind] ?: 0}", style = MaterialTheme.typography.bodySmall)
+      }
     }
   }
 }
 
 /**
- * AC-70's 14-day bar chart, on a baseline with day labels: one bottom-aligned bar per UTC day in
- * day order, the window's first and last days named — the owner's phone review (2026-12-20) read a
- * single bar as a floating green block, and the baseline and labels give it its frame.
+ * AC-93's stacked month bars: twelve bars always drawn, a future month empty rather than missing,
+ * each with a content description naming its month and counts so color is never the only carrier.
  */
 @Composable
-private fun Bars(days: List<StatsScreen.DayUnits>) {
-  val tallest = days.maxOfOrNull { it.units }?.coerceAtLeast(1) ?: 1
+private fun MonthBars(
+  year: Int,
+  months: List<FinishedMonth>,
+  onChooseMonth: (Month) -> Unit,
+) {
+  val tallest = months.maxOfOrNull { it.total }?.coerceAtLeast(1) ?: 1
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Row(
-      modifier = Modifier.fillMaxWidth().height(96.dp),
+      modifier = Modifier.fillMaxWidth().height(112.dp),
       horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.Bottom,
     ) {
-      days.forEach { day ->
+      months.forEach { month ->
+        val description = "${month.month.displayName()} $year: ${byKindText(month.byKind)}"
         Box(
           modifier =
             Modifier.weight(1f)
-              .fillMaxHeight(day.units / tallest.toFloat())
-              .clip(RoundedCornerShape(3.dp))
-              .background(
-                if (day.units > 0) {
-                  MaterialTheme.colorScheme.primary
-                } else {
-                  MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-              ),
-        )
+              .fillMaxHeight()
+              .testTag("stats.monthBar.${month.month.value}")
+              .semantics { contentDescription = description }
+              .clickable { onChooseMonth(month.month) },
+          contentAlignment = Alignment.BottomCenter,
+        ) {
+          if (month.total > 0) {
+            val barHeight = (112f * month.total / tallest).dp
+            Column(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(barHeight)
+                  .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
+              verticalArrangement = Arrangement.Bottom,
+            ) {
+              Kind.entries.forEach { kind ->
+                val count = month.byKind[kind] ?: 0
+                if (count > 0) {
+                  Box(
+                    Modifier.fillMaxWidth().weight(count.toFloat()).background(kindColor(kind)),
+                  )
+                }
+              }
+            }
+          }
+        }
       }
     }
-    // The line every bar stands on: a zero day is a gap on it, not the absence of a chart.
+    // The line every bar stands on: a zero month is an empty bar on it, not a missing bar.
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Row(Modifier.fillMaxWidth()) {
-      Text(
-        dayLabel(days.first().day),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Spacer(Modifier.weight(1f))
-      Text(
-        dayLabel(days.last().day),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
   }
 }
 
-/** The chart's day labels: the locale's own short numeric date — a position, not prose. */
-private fun dayLabel(day: LocalDate): String =
-  day.format(DateTimeFormatter.ofPattern("M/d", Locale.getDefault()))
-
-/** AC-70's 12-week heatmap: seven rows of twelve cells, one cell per UTC day, oldest week left. */
+/**
+ * AC-93's By-year rows: one per year, newest first, total and per-kind counts; tap chooses year.
+ */
 @Composable
-private fun Heatmap(weeks: List<List<StatsScreen.DayUnits>>) {
-  val tallest = weeks.flatten().maxOfOrNull { it.units }?.coerceAtLeast(1) ?: 1
-  Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-    repeat(7) { row ->
-      Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        weeks.forEach { week ->
-          val day = week[row]
-          Box(
-            modifier =
-              Modifier.size(14.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(
-                  when {
-                    day.units <= 0 -> MaterialTheme.colorScheme.surfaceContainerHighest
-                    else ->
-                      MaterialTheme.colorScheme.primary.copy(
-                        alpha = 0.25f + 0.75f * day.units / tallest,
-                      )
-                  },
-                ),
+private fun ByYear(stats: FinishedStats, selectedYear: Int, onChooseYear: (Int) -> Unit) {
+  TonalCard(modifier = Modifier.fillMaxWidth()) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(
+        "By year",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+      )
+      stats.years.forEach { entry ->
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .testTag("stats.year.${entry.year}")
+              .clickable { onChooseYear(entry.year) }
+              .padding(vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              "${entry.year}",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color =
+                if (entry.year == selectedYear) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                },
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              "${entry.total}",
+              style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            )
+          }
+          Text(
+            byKindText(entry.byKind),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
@@ -267,11 +436,12 @@ private fun Heatmap(weeks: List<List<StatsScreen.DayUnits>>) {
 }
 
 /**
- * US-6's in-progress overview: the `CURRENT` items by kind, and the aggregate over known totals.
+ * AC-71's in-progress overview: the `CURRENT` items by kind, with no unit total summed across
+ * kinds.
  */
 @Composable
 private fun InProgress(state: StatsScreen.State) {
-  TonalCard {
+  TonalCard(modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(
         "In progress",
@@ -288,16 +458,9 @@ private fun InProgress(state: StatsScreen.State) {
           Text(
             "$count",
             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            modifier = Modifier.testTag("stats.inProgress.${kind.name}"),
           )
         }
-      }
-      val total = state.inProgressTotalUnits
-      if (total != null && total > 0) {
-        Text(
-          "${state.inProgressUnits} of $total units across items with a known total",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
       }
     }
   }
@@ -408,63 +571,20 @@ private fun PlaceholderLetter(title: String) {
 }
 
 /**
- * The row's timestamp, the locale's own short date-time, read in UTC — the same days the charts and
- * the aggregator count by. The pattern the review replaced built `M12 20, 01:05` on the owner's
- * phone, a `Locale.ROOT` artifact no reader could parse.
+ * The row's timestamp, the locale's own short date-time, read in UTC — the same days the log rows
+ * were written on. The pattern the review replaced built `M12 20, 01:05` on the owner's phone, a
+ * `Locale.ROOT` artifact no reader could parse.
  */
 private fun timestamp(at: Instant): String =
   DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
     .withLocale(Locale.getDefault())
     .format(at.atZone(ZoneOffset.UTC))
 
-/** The Activity-over-time card's two drawings. */
-private enum class Chart(val label: String) {
-  BARS("14 days"),
-  HEATMAP("12 weeks"),
-}
+/** The locale's full month name, for a bar's content description and the tapped month line. */
+private fun Month.displayName(): String = getDisplayName(TextStyle.FULL, Locale.getDefault())
 
-/**
- * Material 3's connected `ButtonGroup` for switching between the 14-day bars and 12-week heatmap:
- * single-choice radio semantics for TalkBack (`selectableGroup` + `Role.RadioButton`) and at least
- * 48dp touch targets.
- */
-@Composable
-private fun ChartToggle(selected: Chart, onSelect: (Chart) -> Unit) {
-  val charts = Chart.entries
-  ButtonGroup(
-    overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-    modifier = Modifier.fillMaxWidth().selectableGroup().testTag("stats.chartToggle"),
-    expandedRatio = 0f,
-    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-  ) {
-    charts.forEachIndexed { index, option ->
-      customItem(
-        buttonGroupContent = {
-          ToggleButton(
-            checked = selected == option,
-            onCheckedChange = { onSelect(option) },
-            modifier =
-              Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
-            shapes =
-              when (index) {
-                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                charts.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-              },
-          ) {
-            Text(option.label)
-          }
-        },
-        menuContent = { state ->
-          DropdownMenuItem(
-            text = { Text(option.label) },
-            onClick = {
-              onSelect(option)
-              state.dismiss()
-            },
-          )
-        },
-      )
-    }
-  }
-}
+/** The per-kind counts as one line: every kind answers, zero included. */
+private fun byKindText(byKind: Map<Kind, Int>): String =
+  Kind.entries.joinToString(" · ") { "${it.label()} ${byKind[it] ?: 0}" }
+
+private fun emptyByKind(): Map<Kind, Int> = Kind.entries.associateWith { 0 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
@@ -341,15 +342,34 @@ class E2eJourneyTest {
     tapTab("Stats")
   }
 
-  // 5. AC-70 and AC-71: the hero counts the journey — Completed at the marked-finished total, the
-  // month's 252 units — the silent merge made the old shelf item active at 5, and the Recent log
-  // holds the three Local rows alone, with nothing from the pull.
+  // 5. AC-93 and AC-71: the hero counts the journey — one book finished this year, this month and
+  // all time (marked finished) — the month chart's legend gives the current year Book 1, the
+  // silent merge made the old shelf item active at 5 beside Darkness, so In progress holds two
+  // books and no unit total line, and the Recent log holds the three Local rows alone.
   private fun readTheStatsTheJourneyEarned() {
-    awaitText("Anime 0 · Manga 0 · Book 1")
-    awaitText("$THIS_MONTH_UNITS")
+    awaitTagText("stats.finished.thisYear", "1")
+    awaitTagText("stats.finished.thisMonth", "1")
+    awaitTagText("stats.finished.allTime", "1")
+
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("Finished by month"))
+    awaitText("Finished by month")
+    awaitText("Book 1")
+    awaitText("Imported works count on the date their tracker last changed them.")
+
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("By year"))
+    awaitText("By year")
+    val year = java.time.LocalDate.now().year
+    check(compose.onAllNodesWithTag("stats.year.$year").fetchSemanticsNodes().isNotEmpty()) {
+      "the By year rows lost the current year $year"
+    }
 
     compose.onNode(hasScrollAction()).performScrollToNode(hasText("In progress"))
-    awaitText("$ACTIVE_UNITS of $SILENT_PLUS_DARKNESS_UNITS units across items with a known total")
+    awaitTagText("stats.inProgress.ANIME", "0")
+    awaitTagText("stats.inProgress.MANGA", "0")
+    awaitTagText("stats.inProgress.BOOK", "2")
+    check(compose.onAllNodesWithText("units", substring = true).fetchSemanticsNodes().isEmpty()) {
+      "the In progress card still sums units across kinds"
+    }
 
     compose.onNode(hasScrollAction()).performScrollToNode(hasText("Recent log"))
     // The row renders its summary and timestamp as one line, so the summary matches as a substring.
@@ -449,6 +469,14 @@ class E2eJourneyTest {
         .joinToString("; ")
     return "sheetOpen=$sheetOpen, signInButton=$buttonState, busy=$progressVisible, " +
       "errorText=[$errorText], visibleTexts=${texts.joinToString(" | ")}"
+  }
+
+  private fun awaitTagText(tag: String, text: String) {
+    await("tag '$tag' with text '$text'") {
+      compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().any { node ->
+        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true
+      }
+    }
   }
 
   private fun awaitText(text: String) {
@@ -721,14 +749,5 @@ class E2eJourneyTest {
 
     /** The old shelf item's clock: an hour before the pull, so rule 7 adopts the newer status. */
     val SHELF_TIME: Instant = Instant.now().minusSeconds(3600)
-
-    /** This month's net units: the mark-finished 250 plus the offline two. */
-    const val THIS_MONTH_UNITS: Int = WIZARD_PAGES + 2
-
-    /** The units the two active books sit at: the silent merge's 5 plus the offline two. */
-    const val ACTIVE_UNITS: Int = 7
-
-    /** The known totals the in-progress overview sums: the two active books' 12 and 300. */
-    const val SILENT_PLUS_DARKNESS_UNITS: Int = SILENT_TOTAL + DARKNESS_PAGES
   }
 }

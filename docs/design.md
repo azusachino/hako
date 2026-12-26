@@ -620,14 +620,24 @@ pairs, then grouped settings tiles (`my_space_view.dart:137-204`).
 badge and press motion. Sections are 16dp `TonalCard`s
 (`StatsUi.kt:149,242,277`).
 
-**hako will.** Keep the hero; add Kazumi's three refinements: the 32dp
-vertical dividers at `onPrimaryContainer` 16% (`my_space_view.dart:295-305`),
-the compact header row (badge optional; the `titleSmall` w700 label is what
-carries), and the press-scale .97 on hero and cards (Compose:
-`Modifier.pressScale()`-style interaction-driven `animateFloatAsState` —
-Kazumi's 150ms in / 300ms ease-out-back out, `my_space_view.dart:676-682`).
-Section cards stay 16dp `TonalCard`; the 14-day bars and heatmap stand as
-built.
+**hako will.** Keep the hero's shape, now counting works finished this year (the
+primary number), this month and all time; a `COMPLETED` item finishes on the
+earlier of `statusChangedAt` and `updatedAt`, computed in `:core` on the
+device's zone. Finished by month is a stacked bar chart of the chosen year —
+twelve bars, one theme color per kind (Anime, Manga, Book), a legend giving
+each kind's count for the year, and a year control stepping between the first
+year with a finished work and the current one; a future month is an empty bar,
+not a missing one. Tapping a month shows its per-kind counts as text, and each
+bar carries a content description naming its month and counts so color is
+never the only carrier. By year lists one row per year, newest first, with the
+total and each kind's count; tapping a row chooses that year in the chart. One
+line under the chart reads *Imported works count on the date their tracker
+last changed them.* With nothing finished the page says so in one sentence in
+place of the chart. In progress keeps its per-kind counts without a unit total
+across kinds, and the Recent log stays last. Section cards stay 16dp
+`TonalCard`; the 14-day bars, 12-week heatmap and unit totals are removed with
+the code and tests only they used. The page holds at 412dp wide and 200% font
+scale in light and dark.
 
 ## 9. Trackers (Mihon)
 

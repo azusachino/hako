@@ -21,13 +21,13 @@ import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import java.time.Instant
-import java.time.ZoneOffset
+import java.time.ZoneId
 
 /**
- * AC-70 and AC-71's Stats presenter: the repository's library and activity log, computed with
- * `:core`'s [StatsAggregator] — the same-day netting and the per-item-day clamp are the
- * aggregator's, never this class's; here the output is only windowed for the charts. The hero's
- * Completed and Active read the library's items; This-month and the two series read the log.
+ * AC-93 and AC-71's Stats presenter: the repository's library and activity log, with the
+ * finished-works counts computed purely by `:core`'s [StatsAggregator] on the device's zone and
+ * this tab's clock. The hero, month chart and year rows all read that one summary; In progress
+ * reads the library's `CURRENT` items and the Recent log reads the activity log.
  */
 @AssistedInject
 class StatsPresenter(
@@ -39,11 +39,14 @@ class StatsPresenter(
   private val registry: TrackerPluginRegistry,
 ) : Presenter<StatsScreen.State> {
   /**
-   * The tab's clock, on `:core`'s controllable-clock terms: This-month and the chart windows read
-   * this, never the wall directly. The graph has no clock binding, so the tests re-point this one
-   * seam instead of sleeping to a wall clock.
+   * The tab's clock, on `:core`'s controllable-clock terms: the current year and month read this,
+   * never the wall directly. The graph has no clock binding, so the tests re-point this one seam
+   * instead of sleeping to a wall clock.
    */
   internal var clock: () -> Instant = Instant::now
+
+  /** The device zone the months and years follow; tests pin it instead of the machine's. */
+  internal var zone: () -> ZoneId = ZoneId::systemDefault
 
   @CircuitInject(StatsScreen::class, AppScope::class)
   @AssistedFactory
@@ -59,18 +62,8 @@ class StatsPresenter(
     val inProgress = library.inProgress()
 
     return StatsScreen.State(
-      completed = library.items.count { it.status == Status.COMPLETED },
-      completedByKind =
-        byKind { kind ->
-          library.items.count { it.status == Status.COMPLETED && it.kind == kind }
-        },
-      active = inProgress.size,
-      thisMonth = StatsAggregator.thisMonth(events, now),
-      days = days(events, now),
-      weeks = weeks(events, now),
+      finished = StatsAggregator.finished(library.items, zone(), now),
       inProgressByKind = byKind { kind -> inProgress.count { it.kind == kind } },
-      inProgressUnits = inProgress.filter { it.total != null }.sumOf { it.progress },
-      inProgressTotalUnits = inProgress.mapNotNull { it.total }.takeIf { it.isNotEmpty() }?.sum(),
       recent = events.take(RECENT_LIMIT).map { it.entry(library, registry) },
       eventSink = { event ->
         when (event) {
@@ -78,28 +71,6 @@ class StatsPresenter(
         }
       },
     )
-  }
-
-  /** AC-70's 14-day bar series: the aggregator's daily output over the last 14 UTC days. */
-  private fun days(events: List<ActivityEvent>, now: Instant): List<StatsScreen.DayUnits> {
-    val daily = StatsAggregator.daily(events)
-    val today = now.atZone(ZoneOffset.UTC).toLocalDate()
-    return (DAYS - 1 downTo 0).map { back ->
-      val day = today.minusDays(back.toLong())
-      StatsScreen.DayUnits(day, daily[day] ?: 0)
-    }
-  }
-
-  /** AC-70's 12-week heatmap: the same output over the last 84 UTC days, in seven-day columns. */
-  private fun weeks(events: List<ActivityEvent>, now: Instant): List<List<StatsScreen.DayUnits>> {
-    val daily = StatsAggregator.daily(events)
-    val today = now.atZone(ZoneOffset.UTC).toLocalDate()
-    return (WEEKS * 7 - 1 downTo 0)
-      .map { back ->
-        val day = today.minusDays(back.toLong())
-        StatsScreen.DayUnits(day, daily[day] ?: 0)
-      }
-      .chunked(7)
   }
 
   /** Every kind answers, zero included, so a sub-count never disappears on the owner. */
@@ -153,10 +124,6 @@ class StatsPresenter(
     }
 
   private companion object {
-    /** AC-70's windows. */
-    const val DAYS = 14
-    const val WEEKS = 12
-
     /** AC-71: how far back the Recent log reads before the older rows stay in the database. */
     const val RECENT_LIMIT = 50
   }
