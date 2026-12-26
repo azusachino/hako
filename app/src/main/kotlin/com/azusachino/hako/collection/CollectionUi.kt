@@ -706,13 +706,33 @@ private fun Empty(state: CollectionScreen.State) {
       tint = MaterialTheme.colorScheme.primary,
     )
     if (state.hiddenCompletedMatches > 0) {
-      // AC-89: a search that only matches completed works says so and offers to show them.
+      // AC-89: a search that only matches completed works inside the period says so and offers to
+      // show them.
       Text(
-        text = "Only completed works match this search",
+        text =
+          if (state.query.isBlank()) "Completed works are hidden"
+          else "Only completed works match this search",
         style = MaterialTheme.typography.bodyLarge,
       )
       TextButton(onClick = { state.eventSink(Event.SetShowCompleted(true)) }) {
         Text("Show completed works")
+      }
+    } else if (state.needsShowCompletedAndClearPeriod && state.period != null) {
+      // AC-96: completed works match only outside the period, so the empty shelf says so and its
+      // one action does both things it takes to draw them.
+      Text(
+        text =
+          if (state.query.isBlank()) "Completed works outside ${state.period.label} are hidden"
+          else "Completed works outside ${state.period.label} match this search",
+        style = MaterialTheme.typography.bodyLarge,
+      )
+      TextButton(
+        onClick = {
+          state.eventSink(Event.SetShowCompleted(true))
+          state.eventSink(Event.SelectPeriod(null))
+        },
+      ) {
+        Text("Show completed works and clear period")
       }
     } else if (state.emptyByPeriod && state.period != null) {
       // AC-96: a search or tab left empty by the period says so and offers to clear it.

@@ -122,6 +122,10 @@ class CollectionPresenter(
       }
     val hasUndated =
       remember(dates, kind) { settled.items.any { it.holds(kind) && dates[it.id] == null } }
+    val view =
+      remember(settled, tab, kind, query, sort, showCompleted, period, dates) {
+        settled.shelfView(tab, kind, query, sort, showCompleted, period, dates)
+      }
 
     // AC-14: the pull runs in WorkManager, so the indicator stops after a beat rather than
     // spinning on a pull that changed nothing.
@@ -144,15 +148,11 @@ class CollectionPresenter(
       period = period,
       years = years,
       hasUndated = hasUndated,
-      hiddenCompletedMatches = settled.hiddenCompletedMatches(tab, kind, query, showCompleted),
-      emptyByPeriod =
-        period != null &&
-          settled.shelf(tab, kind, query, sort, showCompleted, period, dates).isEmpty() &&
-          settled.items.any {
-            tab.holds(it, showCompleted) && it.holds(kind) && it.matches(settled, query)
-          },
-      counts = settled.counts(kind, showCompleted, period, dates),
-      entries = settled.shelf(tab, kind, query, sort, showCompleted, period, dates),
+      hiddenCompletedMatches = view.hiddenCompletedMatches,
+      emptyByPeriod = view.emptyByPeriod,
+      needsShowCompletedAndClearPeriod = view.needsShowCompletedAndClearPeriod,
+      counts = view.counts,
+      entries = view.entries,
       refreshing = refreshing,
       loaded = library != null,
       eventSink = { event ->
@@ -220,42 +220,21 @@ class CollectionPresenter(
   }
 }
 
-/**
- * AC-65 and AC-89: the tab counts, each the number of items that tab would show under [kind], so
- * the counts narrow live with the kind filter and *All* counts only what it shows — completed works
- * included only while [showCompleted] is on. The search text does not change the counts.
- */
-private fun Library.counts(
-  kind: Kind?,
-  showCompleted: Boolean,
-  period: PeriodFilter?,
-  dates: Map<String, ReleaseDate?>,
-): Map<CollectionTab, Int> =
-  CollectionTab.entries.associateWith { tab ->
-    items.count { tab.holds(it, showCompleted) && it.holds(kind) && it.holds(period, dates) }
-  }
+/** AC-65, AC-89 and AC-96: the shelf built once per redraw — counts, entries and empty hints. */
+internal data class ShelfView(
+  val counts: Map<CollectionTab, Int>,
+  val entries: List<CollectionScreen.Entry>,
+  val hiddenCompletedMatches: Int,
+  val emptyByPeriod: Boolean,
+  val needsShowCompletedAndClearPeriod: Boolean,
+)
 
 /**
- * AC-89: completed works that match the current *All* search while completed works are hidden, so
- * an empty result can say they exist and offer to show them instead of claiming nothing matched.
+ * AC-65, AC-89 and AC-96: one pass over the library builds the selected tab's entries, every tab's
+ * count and the empty-state hints together, so a redraw filters once, sorts once and maps each
+ * visible work to its entry once (AC-96's quick shelf at 2200 works).
  */
-private fun Library.hiddenCompletedMatches(
-  tab: CollectionTab,
-  kind: Kind?,
-  query: String,
-  showCompleted: Boolean,
-): Int {
-  if (tab != CollectionTab.ALL || showCompleted || query.isBlank()) return 0
-  return items.count {
-    it.status == Status.COMPLETED && it.holds(kind) && it.matches(this, query)
-  }
-}
-
-/**
- * AC-65 and AC-89: the selected tab's entries, narrowed by the kind filter and the inline search,
- * ordered by the chosen sort; *All* leaves out completed works unless [showCompleted] is on.
- */
-private fun Library.shelf(
+internal fun Library.shelfView(
   tab: CollectionTab,
   kind: Kind?,
   query: String,
@@ -263,26 +242,60 @@ private fun Library.shelf(
   showCompleted: Boolean,
   period: PeriodFilter?,
   dates: Map<String, ReleaseDate?>,
-): List<CollectionScreen.Entry> =
-  items
-    .filter {
-      tab.holds(it, showCompleted) &&
-        it.holds(kind) &&
-        it.matches(this, query) &&
-        it.holds(period, dates)
+): ShelfView {
+  val inKind = items.filter { it.holds(kind) }
+  val inPeriod = if (period == null) inKind else inKind.filter { it.holds(period, dates) }
+  val counts =
+    CollectionTab.entries.associateWith { each ->
+      inPeriod.count { each.holds(it, showCompleted) }
     }
-    .sortedWith(order.order(this))
-    .map { item ->
-      CollectionScreen.Entry(
-        id = item.id,
-        title = title(item.id),
-        coverUrl = cover(item.id),
-        kind = item.kind,
-        status = item.status,
-        progress = item.progress,
-        progressLabel = item.progressLabel(),
-      )
+  val matchingInPeriod =
+    if (query.isBlank()) inPeriod else inPeriod.filter { it.matches(this, query) }
+  val entries =
+    matchingInPeriod
+      .filter { tab.holds(it, showCompleted) }
+      .sortedWith(order.order(this))
+      .map { item ->
+        CollectionScreen.Entry(
+          id = item.id,
+          title = title(item.id),
+          coverUrl = cover(item.id),
+          kind = item.kind,
+          status = item.status,
+          progress = item.progress,
+          progressLabel = item.progressLabel(),
+        )
+      }
+  val empty = entries.isEmpty()
+  val hiddenCompletedMatches =
+    if (empty && tab == CollectionTab.ALL && !showCompleted) {
+      matchingInPeriod.count { it.status == Status.COMPLETED }
+    } else {
+      0
     }
+  val ignoringPeriod =
+    if (period != null && empty) {
+      if (query.isBlank()) inKind else inKind.filter { it.matches(this, query) }
+    } else {
+      emptyList()
+    }
+  val emptyByPeriod = period != null && empty && ignoringPeriod.any { tab.holds(it, showCompleted) }
+  val needsShowCompletedAndClearPeriod =
+    period != null &&
+      empty &&
+      tab == CollectionTab.ALL &&
+      !showCompleted &&
+      hiddenCompletedMatches == 0 &&
+      !emptyByPeriod &&
+      ignoringPeriod.any { it.status == Status.COMPLETED }
+  return ShelfView(
+    counts = counts,
+    entries = entries,
+    hiddenCompletedMatches = hiddenCompletedMatches,
+    emptyByPeriod = emptyByPeriod,
+    needsShowCompletedAndClearPeriod = needsShowCompletedAndClearPeriod,
+  )
+}
 
 /**
  * AC-65 and AC-89: `All` holds everything except completed works while they are hidden; the

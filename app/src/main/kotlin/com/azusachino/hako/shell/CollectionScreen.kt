@@ -56,10 +56,15 @@ data object CollectionScreen : Screen {
      */
     val emptyByPeriod: Boolean = false,
     /**
-     * AC-89: completed works that match the current *All* search while they are hidden, so an empty
-     * result can say they exist and offer to show them.
+     * AC-89 and AC-96: completed works inside the chosen [period] that match the current *All*
+     * search while they are hidden, so an empty result can say they exist and offer to show them.
      */
     val hiddenCompletedMatches: Int = 0,
+    /**
+     * AC-96: the shelf is empty, and only showing completed works *and* clearing [period] would
+     * draw a work, so the empty state says so and offers both actions.
+     */
+    val needsShowCompletedAndClearPeriod: Boolean = false,
     /**
      * AC-65: how many items each pill tab holds under the current [kind], so a count is never a
      * promise the tab does not keep once tapped.

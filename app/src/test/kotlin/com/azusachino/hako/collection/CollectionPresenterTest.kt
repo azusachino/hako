@@ -507,6 +507,93 @@ class CollectionPresenterTest {
   }
 
   /**
+   * AC-89 and AC-96: a hidden completed match outside the chosen period is not a hidden completed
+   * match for the shelf, and a completed match is still offered while inside the period.
+   */
+  @Test
+  fun hiddenCompletedMatchesFollowTheChosenPeriod() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "c1",
+      title = "Lantern Story",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2019),
+    )
+    seedItem(
+      id = "a1",
+      title = "Sea Voyage",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026),
+    )
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState {
+        it.loaded && it.entries.map { e -> e.title } == listOf("Sea Voyage")
+      }
+      initial.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026)))
+      val period = awaitState { it.period == PeriodFilter.Year(2026) }
+
+      period.eventSink(CollectionScreen.Event.Query("Lantern"))
+      val empty = awaitState { it.query == "Lantern" && it.entries.isEmpty() }
+      assertEquals(0, empty.hiddenCompletedMatches)
+      assertEquals(false, empty.emptyByPeriod)
+      assertEquals(true, empty.needsShowCompletedAndClearPeriod)
+
+      // Showing completed alone still finds nothing until the period is cleared too.
+      empty.eventSink(CollectionScreen.Event.SetShowCompleted(true))
+      val shown = awaitState { it.showCompleted && it.entries.isEmpty() }
+      assertEquals(0, shown.hiddenCompletedMatches)
+      assertEquals(true, shown.emptyByPeriod)
+      assertEquals(false, shown.needsShowCompletedAndClearPeriod)
+      shown.eventSink(CollectionScreen.Event.SelectPeriod(null))
+      val found = awaitState { it.entries.map { e -> e.title } == listOf("Lantern Story") }
+      assertEquals(0, found.hiddenCompletedMatches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-89 and AC-96: a hidden completed match inside the period still offers to show it. */
+  @Test
+  fun aHiddenCompletedMatchInsideThePeriodStillOffersToShowIt() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "c1",
+      title = "Lantern Story",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026, 10),
+    )
+    seedItem(
+      id = "a1",
+      title = "Sea Voyage",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026),
+    )
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState {
+        it.loaded && it.entries.map { e -> e.title } == listOf("Sea Voyage")
+      }
+      initial.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026)))
+      val period = awaitState { it.period == PeriodFilter.Year(2026) }
+      period.eventSink(CollectionScreen.Event.Query("Lantern"))
+      val empty = awaitState { it.query == "Lantern" && it.entries.isEmpty() }
+
+      assertEquals(1, empty.hiddenCompletedMatches)
+      assertEquals(false, empty.emptyByPeriod)
+      assertEquals(false, empty.needsShowCompletedAndClearPeriod)
+
+      empty.eventSink(CollectionScreen.Event.SetShowCompleted(true))
+      val found = awaitState { it.entries.map { e -> e.title } == listOf("Lantern Story") }
+      assertEquals(0, found.hiddenCompletedMatches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-65: the search text leaves the tab counts alone; only the kind filter and *All*'s completed
    * rule narrow them.
    */

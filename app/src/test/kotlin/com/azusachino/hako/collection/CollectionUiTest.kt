@@ -114,6 +114,8 @@ class CollectionUiTest {
     showCompleted: Boolean = false,
     entries: List<CollectionScreen.Entry> = listOf(covered, uncovered),
     hiddenCompletedMatches: Int = 0,
+    needsShowCompletedAndClearPeriod: Boolean = false,
+    query: String = "",
     kind: Kind? = null,
     period: PeriodFilter? = null,
     years: List<Int> = listOf(2026, 2024),
@@ -123,13 +125,14 @@ class CollectionUiTest {
     CollectionScreen.State(
       tab = tab,
       kind = kind,
-      query = "",
+      query = query,
       sort = SortOrder.LAST_UPDATED,
       viewMode = viewMode,
       gridSize = gridSize,
       progressBadges = progressBadges,
       showCompleted = showCompleted,
       hiddenCompletedMatches = hiddenCompletedMatches,
+      needsShowCompletedAndClearPeriod = needsShowCompletedAndClearPeriod,
       period = period,
       years = years,
       hasUndated = hasUndated,
@@ -513,6 +516,7 @@ class CollectionUiTest {
         showCompleted = false,
         entries = emptyList(),
         hiddenCompletedMatches = 2,
+        query = "Lantern",
       ),
     )
     compose.onNodeWithText("Only completed works match this search").assertIsDisplayed()
@@ -520,6 +524,34 @@ class CollectionUiTest {
     assertEquals(
       listOf(CollectionScreen.Event.SetShowCompleted(true)),
       events.filterIsInstance<CollectionScreen.Event.SetShowCompleted>(),
+    )
+  }
+
+  /**
+   * AC-96: when completed works match only outside the period, one message says so and its action
+   * both shows completed works and clears the period.
+   */
+  @Test
+  fun aSearchEmptyForCompletedWorksOutsideThePeriodDoesBoth() {
+    show(
+      state(
+        showCompleted = false,
+        entries = emptyList(),
+        needsShowCompletedAndClearPeriod = true,
+        query = "Lantern",
+        period = PeriodFilter.Year(2026),
+      ),
+    )
+    compose.onNodeWithText("Completed works outside 2026 match this search").assertIsDisplayed()
+    compose.onNodeWithText("Show completed works and clear period").performClick()
+    assertEquals(
+      listOf(
+        CollectionScreen.Event.SetShowCompleted(true),
+        CollectionScreen.Event.SelectPeriod(null),
+      ),
+      events.filter {
+        it is CollectionScreen.Event.SetShowCompleted || it is CollectionScreen.Event.SelectPeriod
+      },
     )
   }
 
