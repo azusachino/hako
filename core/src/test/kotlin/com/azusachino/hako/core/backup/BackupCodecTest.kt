@@ -32,7 +32,16 @@ class BackupCodecTest {
     assertEquals(BACKUP_VERSION, root.getValue("version").jsonPrimitive.int)
     assertEquals(BACKUP_AT, Instant.parse(root.getValue("createdAt").jsonPrimitive.content))
     assertEquals(
-      setOf("items", "links", "outbox", "inbox", "activityLog", "settings"),
+      setOf(
+        "items",
+        "links",
+        "outbox",
+        "inbox",
+        "activityLog",
+        "settings",
+        "merges",
+        "different",
+      ),
       root.getValue("data").jsonObject.keys,
     )
   }

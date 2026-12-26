@@ -186,6 +186,29 @@ class HakoMigrationTest {
     }
   }
 
+  /** v7 → v8: rule 15's two tables arrive empty, and the library before them is untouched. */
+  @Test
+  fun v7GivesMergesAndDifferentWorksTheirTables() = runTest {
+    helper.createDatabase(7).use { connection ->
+      connection.execSQL(
+        "INSERT INTO items (id, kind, status, progress, statusChangedAt, updatedAt) " +
+          "VALUES ('a1', 'ANIME', 'CURRENT', 3, 0, 0)",
+      )
+    }
+
+    helper.runMigrationsAndValidate(8, listOf(HakoMigrations.MIGRATION_7_8)).use { migrated ->
+      migrated
+        .prepare(
+          "SELECT (SELECT COUNT(*) FROM items), (SELECT COUNT(*) FROM merges), " +
+            "(SELECT COUNT(*) FROM different_works)",
+        )
+        .use { row ->
+          assertTrue(row.step())
+          assertEquals(listOf(1L, 0L, 0L), (0..2).map { row.getLong(it) })
+        }
+    }
+  }
+
   private companion object {
     /** The helper deletes and recreates this file per test. */
     const val TEST_DATABASE: String = "hako-migration-test.db"

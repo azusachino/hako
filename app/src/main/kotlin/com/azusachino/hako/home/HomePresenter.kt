@@ -17,6 +17,7 @@ import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.data.progressLabel
+import com.azusachino.hako.duplicates.DuplicatesScreen
 import com.azusachino.hako.explore.ExploreCalendar
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
@@ -89,6 +90,14 @@ class HomePresenter(
           value = it.size
         }
       }
+    var lastDuplicateCount by rememberRetained { mutableStateOf(0) }
+    val duplicateCount by
+      produceState(lastDuplicateCount) {
+        repository.duplicates().collect {
+          lastDuplicateCount = it.size
+          value = it.size
+        }
+      }
     val triage = remember(repository) { TriageSheetPresenter(repository) }.present()
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -145,6 +154,7 @@ class HomePresenter(
       triage = triage,
       refreshing = refreshing,
       loaded = library != null,
+      duplicateCount = duplicateCount,
       eventSink = { event ->
         when (event) {
           is HomeScreen.Event.SetPage ->
@@ -159,6 +169,7 @@ class HomePresenter(
             navigator.goTo(SearchScreen)
           }
           HomeScreen.Event.OpenCollection -> navigator.switchTab(Destination.COLLECTION)
+          HomeScreen.Event.OpenDuplicates -> navigator.goTo(DuplicatesScreen)
           HomeScreen.Event.Refresh -> {
             today = LocalDate.now(clock).dayOfWeek.value
             refreshing = true

@@ -1,5 +1,8 @@
 package com.azusachino.hako.item
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -445,6 +448,23 @@ class ItemUiTest {
     compose.onNodeWithText("+1 → 7").assertIsDisplayed()
     compose.onNodeWithText("-1 → 6").assertIsDisplayed()
     compose.onNodeWithText("Pulled").assertIsDisplayed()
+  }
+
+  /** AC-87: only a merged item offers the split, and the menu entry sends it. */
+  @Test
+  fun aMergedItemCanBeSplitFromTheMenu() {
+    val events = mutableListOf<ItemScreen.Event>()
+    var state by mutableStateOf(state())
+    compose.setContent { ItemUi().Content(state, Modifier) }
+
+    compose.onNodeWithTag("item.overflow").performClick()
+    compose.onNodeWithText("Remove from Collection").assertIsDisplayed()
+    compose.onNodeWithText("Split into two works").assertDoesNotExist()
+
+    state = state.copy(merged = true, eventSink = events::add)
+    compose.onNodeWithText("Split into two works").performClick()
+
+    assertEquals(listOf<ItemScreen.Event>(ItemScreen.Event.Split), events)
   }
 
   private fun state(

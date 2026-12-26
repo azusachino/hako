@@ -124,7 +124,20 @@ class HomeUi : Ui<HomeScreen.State> {
       Box(Modifier.fillMaxSize().padding(innerPadding)) {
         Column(Modifier.fillMaxSize()) {
           if (state.inboxCount > 0) {
-            TriageBanner(state.inboxCount, onReview = { triageOpen = true })
+            val entries = if (state.inboxCount == 1) "entry needs" else "entries need"
+            ReviewBanner(
+              "${state.inboxCount} remote $entries review",
+              tag = "home.triageBanner",
+              onReview = { triageOpen = true },
+            )
+          }
+          if (state.duplicateCount > 0) {
+            val works = if (state.duplicateCount == 1) "work is" else "works are"
+            ReviewBanner(
+              "${state.duplicateCount} $works in hako twice",
+              tag = "home.duplicatesBanner",
+              onReview = { state.eventSink(HomeScreen.Event.OpenDuplicates) },
+            )
           }
           PullToRefreshBox(
             isRefreshing = state.refreshing,
@@ -300,17 +313,17 @@ private fun DeskCard(
 
 /** AC-69: the banner, only while the open inbox count is above zero — `Review` opens the sheet. */
 @Composable
-private fun TriageBanner(count: Int, onReview: () -> Unit) {
+private fun ReviewBanner(text: String, tag: String, onReview: () -> Unit) {
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLow,
-    modifier = Modifier.fillMaxWidth().testTag("home.triageBanner"),
+    modifier = Modifier.fillMaxWidth().testTag(tag),
   ) {
     Row(
       modifier = Modifier.padding(start = 16.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        "$count remote ${if (count == 1) "entry needs" else "entries need"} review",
+        text,
         style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.weight(1f).padding(vertical = 12.dp),
       )

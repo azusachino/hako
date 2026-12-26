@@ -38,6 +38,8 @@ data object HomeScreen : Screen {
      * holds). Defaults true, so a state built by hand reads as settled.
      */
     val loaded: Boolean = true,
+    /** AC-87: how many works rule 15 finds twice; the banner shows only above zero. */
+    val duplicateCount: Int = 0,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -83,6 +85,9 @@ data object HomeScreen : Screen {
 
     /** US-1 and AC-57: the empty desk's *Browse Collection* switches to the Collection tab. */
     data object OpenCollection : Event
+
+    /** AC-87: the duplicates banner opens the list. */
+    data object OpenDuplicates : Event
 
     /** AC-14 and AC-38: pull-to-refresh asks for a one-shot pull. */
     data object Refresh : Event
