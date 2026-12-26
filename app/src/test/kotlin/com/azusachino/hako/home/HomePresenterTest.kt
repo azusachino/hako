@@ -25,10 +25,13 @@ import com.azusachino.hako.explore.ExploreSessionCache
 import com.azusachino.hako.explore.TrendingSource
 import com.azusachino.hako.finished.FinishedScreen
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.shell.CollectionScreen
+import com.azusachino.hako.shell.StatsScreen
+import com.azusachino.hako.stats.StatsPresenter
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
@@ -589,6 +592,58 @@ class HomePresenterTest {
       updatedAt = NOW,
       title = "Alpha",
     )
+
+  /**
+   * AC-93 with AC-62 and AC-88: Stats' In progress counts the same works Home's desk lists — one
+   * unstarted current work and one already at its known total stay out, and one with no known total
+   * counts once started.
+   */
+  @Test
+  fun statsAndHomeCountTheSameInProgressWorks() = runTest {
+    val repository = repository()
+    seed(repository, "unstarted", "Alpha", Status.CURRENT, total = 12, progress = 0)
+    seed(repository, "atTotal", "Beta", Status.CURRENT, total = 12, progress = 12)
+    seed(repository, "open", "Gamma", Status.CURRENT, total = null, progress = 3)
+    seed(repository, "started", "Delta", Status.CURRENT, total = 12, progress = 5)
+    seed(repository, "done", "Echo", Status.COMPLETED, total = 12, progress = 12)
+
+    var homeCardCount = -1
+    presenter(repository).test {
+      val state = awaitState { it.loaded }
+
+      assertEquals(listOf("open", "started"), state.cards.map { it.id }.sorted())
+      homeCardCount = state.cards.size
+      cancelAndIgnoreRemainingEvents()
+    }
+
+    StatsPresenter(
+        FakeNavigator(StatsScreen),
+        repository,
+        TrackerPluginRegistry(FakeStore()),
+      )
+      .apply {
+        clock = { NOW }
+        zone = { ZoneOffset.UTC }
+      }
+      .test {
+        var state: StatsScreen.State? = null
+        for (i in 0 until 20) {
+          val next = awaitItem()
+          if (next.inProgressByKind[Kind.ANIME] == homeCardCount) {
+            state = next
+            break
+          }
+        }
+        val loaded = state ?: throw AssertionError("No emitted state matched after 20 items")
+
+        assertEquals(homeCardCount, loaded.inProgressByKind.values.sum())
+        assertEquals(
+          mapOf(Kind.ANIME to 2, Kind.MANGA to 0, Kind.BOOK to 0),
+          loaded.inProgressByKind,
+        )
+        cancelAndIgnoreRemainingEvents()
+      }
+  }
 
   private fun presenter(
     repository: HakoRepository,
