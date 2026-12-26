@@ -19,6 +19,14 @@ data class PullReading(
 )
 
 /**
+ * Rule 9: whether the tracker already stands at [target]. An entry with no progress stands at zero
+ * (Hardcover sends none for a book with no page logged), so nothing is owed to say so; a `null`
+ * [target] is a tracker that takes status only.
+ */
+internal fun RemoteEntry.standsAt(target: Int?): Boolean =
+  target == null || (progress ?: 0) == target
+
+/**
  * The sync rules as pure functions of (state, input, now). No I/O and no clock: the caller supplies
  * [Instant]s, and every rule that needs a tracker goes through [SyncDriver].
  */
@@ -207,9 +215,7 @@ object SyncEngine {
     val target = ProgressMapping.toRemote(tracker, item.kind, item.progress, offset)
     val confirmed = link.confirmed
     val equalsTarget =
-      confirmed != null &&
-        confirmed.status == item.status &&
-        (target == null || confirmed.progress == target)
+      confirmed != null && confirmed.status == item.status && confirmed.standsAt(target)
     val owed = if (equalsTarget) null else OwedWrite(status = item.status, progress = item.progress)
     return state.withItem(
       item.copy(
@@ -325,7 +331,7 @@ object SyncEngine {
         }
         val target = ProgressMapping.toRemote(link.tracker, item.kind, progress, link.offset)
         // Rules 8 and 9: owe a write only where the tracker's own state differs from the merge.
-        val differs = entry.status != status || (target != null && target != entry.progress)
+        val differs = entry.status != status || !entry.standsAt(target)
         link.copy(
           confirmed = entry,
           missing = false,

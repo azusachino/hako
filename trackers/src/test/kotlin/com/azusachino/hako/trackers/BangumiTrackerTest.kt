@@ -167,6 +167,20 @@ class BangumiTrackerTest {
     )
   }
 
+  /** Bangumi sends `"date": null` for a work with no air date; one such result hid all the rest. */
+  @Test
+  fun aResultWithNoAirDateDoesNotHideTheOthers() {
+    val body =
+      """{"total":2,"limit":20,"offset":0,"data":[
+        {"id":1,"name":"Undated","date":null},
+        {"id":2,"name":"Dated","date":"2026-07-02"}]}"""
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
+
+    val found = ok(runBlocking { fake.tracker.search(TOKEN, Kind.ANIME, "x") })
+
+    assertEquals(listOf("1" to null, "2" to 2026), found.map { it.remoteId to it.year })
+  }
+
   /** AC-26: a result the API sends without `images` still parses, and simply has no cover. */
   @Test
   fun searchWithoutImagesCarriesNoCover() {

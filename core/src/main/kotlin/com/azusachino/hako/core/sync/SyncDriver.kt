@@ -259,7 +259,9 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
     val status = owed.status ?: item.status
     val progress =
       ProgressMapping.toRemote(link.tracker, item.kind, owed.progress ?: item.progress, link.offset)
-    return when (val written = tracker.write(token, link.remoteId, item.kind, status, progress)) {
+    // A new entry already stands at zero; sending it would open an empty read on Hardcover.
+    val sent = progress?.takeIf { it > 0 }
+    return when (val written = tracker.write(token, link.remoteId, item.kind, status, sent)) {
       is TrackerResult.Failed ->
         // The entry is still absent remotely; rule 10 books the attempt and its next due time.
         link.copy(missing = true, owed = failed(owed, written.failure, now, maxOf(now, clock())))
@@ -298,7 +300,7 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
       )
     // Rules 3 and 4: write only what differs, and never lower progress unless it is exact.
     val progress = target?.takeIf {
-      if (owed.exact) it != entry.progress else entry.progress == null || it > entry.progress
+      if (owed.exact) !entry.standsAt(it) else it > (entry.progress ?: 0)
     }
     if (status == null && progress == null) {
       return link.copy(owed = null, confirmed = entry, missing = false)

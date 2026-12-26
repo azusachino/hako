@@ -1,5 +1,8 @@
 package com.azusachino.hako.core.sync
 
+import com.azusachino.hako.core.model.Item
+import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerFailure
@@ -345,6 +348,28 @@ class SyncEngineRuleTest {
       assertNull(link.owed)
       assertEquals(remote(tracker, progress = 7, updatedAt = T1), link.confirmed)
     }
+  }
+
+  /** The owner's library, 2026-12-26: one pull owed "page 0" to every book with no page logged. */
+  @Test
+  fun rule09_aBookWithNoPagesOnTheTrackerIsOwedNoPageZero() {
+    val entry = remote(TrackerId.HARDCOVER, progress = null, updatedAt = T1)
+    val book =
+      Item(
+        "a1",
+        Kind.BOOK,
+        Status.CURRENT,
+        statusChangedAt = T0,
+        links = listOf(Link(TrackerId.HARDCOVER, entry.remoteId, confirmed = entry)),
+      )
+    fun pulled(item: Item) =
+      SyncEngine.mergePull(state(item), listOf(PullReading("a1", TrackerId.HARDCOVER, entry)), T1)
+        .item("a1")!!
+        .link(TrackerId.HARDCOVER)!!
+        .owed
+
+    assertNull(pulled(book))
+    assertEquals(40, pulled(book.copy(progress = 40))!!.progress)
   }
 
   @Test

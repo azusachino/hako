@@ -503,7 +503,7 @@ class BangumiTracker(
         coverUrl = subject.images?.cover,
         titles = titlesOf(subject.name, subject.nameCn),
         format = subject.platform.takeIf { it.isNotBlank() },
-        year = subject.date.take(4).toIntOrNull(),
+        year = subject.date?.take(4)?.toIntOrNull(),
       )
     }
 
@@ -683,7 +683,7 @@ class BangumiTracker(
       SubjectDetail(
         summary = subject.summary,
         tags = subject.tags.map { it.name }.filter { it.isNotBlank() }.take(TAG_LIMIT),
-        date = subject.date.takeIf { it.isNotBlank() },
+        date = subject.date?.takeIf { it.isNotBlank() },
         platform = subject.platform.takeIf { it.isNotBlank() },
         score = subject.rating?.score?.takeIf { it > 0.0 },
         totalEpisodes = subject.totalEpisodes.takeIf { it > 0 } ?: subject.eps.takeIf { it > 0 },

@@ -25,7 +25,9 @@ screenshots: ## Record screenshot test baselines
 	$(ANDROID) :app:recordRoborazziDebug --tests 'com.azusachino.hako.screenshot.*'
 
 validate: check ## Check plus lint, debug APKs and release R8 assembly
-	$(ANDROID) :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+	# Lint reads the generated release sources, so it must not share a run with the build writing them.
+	$(ANDROID) :app:lintDebug
+	$(ANDROID) :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
 
 release: ## Build and verify the signed, R8-optimized release APK
 	./scripts/release.sh $(GRADLE_ARGS)
