@@ -1171,6 +1171,45 @@ class Rule14PullTest {
     assertEquals(NOW.minusSeconds(60), item.updatedAt)
   }
 
+  /**
+   * AC-58: a real change never moves the work's date backwards to a tracker's behind clock — the
+   * item dated NOW-600 at progress 5 whose entry advances to 6 at NOW-700 stays at NOW-600.
+   */
+  @Test
+  fun aRealChangeNeverMovesTheItemsDateBackwards() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val repository = datedRepository(bangumi)
+    val before = NOW.minusSeconds(600)
+    val confirmed = RemoteEntry("b1", Status.CURRENT, progress = 5, updatedAt = before)
+    seedDated(repository, Kind.ANIME, 5, before, Link(TrackerId.BANGUMI, "b1", 0, confirmed))
+    bangumi.entry = confirmed.copy(progress = 6, updatedAt = NOW.minusSeconds(700))
+
+    repository.pull(NOW)
+
+    val item = repository.state().item("dated")!!
+    assertEquals(6, item.progress)
+    assertEquals(before, item.updatedAt)
+  }
+
+  /**
+   * AC-58: a changed entry's own later time is still used, never replaced by the pull's instant.
+   */
+  @Test
+  fun aRealChangeTakesAChangedEntrysLaterTime() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val repository = datedRepository(bangumi)
+    val before = NOW.minusSeconds(600)
+    val confirmed = RemoteEntry("b1", Status.CURRENT, progress = 5, updatedAt = before)
+    seedDated(repository, Kind.ANIME, 5, before, Link(TrackerId.BANGUMI, "b1", 0, confirmed))
+    bangumi.entry = confirmed.copy(progress = 6, updatedAt = NOW.minusSeconds(60))
+
+    repository.pull(NOW)
+
+    val item = repository.state().item("dated")!!
+    assertEquals(6, item.progress)
+    assertEquals(NOW.minusSeconds(60), item.updatedAt)
+  }
+
   private fun datedRepository(vararg trackers: FakeTracker): HakoRepository {
     val tokens = newTokenStore(context)
     for (tracker in trackers) tokens.save(tracker.id, "token")
