@@ -502,6 +502,8 @@ class BangumiTracker(
         total = subject.totalOf(kind),
         coverUrl = subject.images?.cover,
         titles = titlesOf(subject.name, subject.nameCn),
+        format = subject.platform.takeIf { it.isNotBlank() },
+        year = subject.date.take(4).toIntOrNull(),
       )
     }
 

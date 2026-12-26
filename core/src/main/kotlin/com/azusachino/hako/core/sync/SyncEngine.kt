@@ -221,22 +221,32 @@ object SyncEngine {
     )
   }
 
-  /** AC-37's retry: clear rule 10's backoff so the next drain runs the write now. */
-  fun retry(state: SyncState, itemId: String): SyncState {
-    val item = state.item(itemId) ?: return state
-    return state.withItem(
-      item.copy(
-        links =
-          item.links.map { link ->
-            val owed = link.owed ?: return@map link
-            // A rejected request failed visibly and is never retried (rule 10); a new log action
-            // replaces it instead.
-            if (owed.failure is TrackerFailure.Rejected) return@map link
-            link.copy(owed = owed.copy(attempts = 0, dueAt = null, failure = null))
-          },
-      ),
+  /**
+   * Rule 10: a pull starts by clearing the backoff of every write that waits on it, so *Sync now*
+   * sends what is owed instead of skipping it (AC-37). A rate limit keeps the tracker's own
+   * deadline, a 401 waits for sign-in, and a rejected write waits for a new log action.
+   */
+  fun retry(state: SyncState): SyncState =
+    state.copy(
+      items =
+        state.items.map { item ->
+          item.copy(
+            links =
+              item.links.map { link ->
+                val owed = link.owed ?: return@map link
+                when (owed.failure) {
+                  null,
+                  TrackerFailure.Transient,
+                  is TrackerFailure.BadAnswer ->
+                    link.copy(owed = owed.copy(attempts = 0, dueAt = null, failure = null))
+                  TrackerFailure.Unauthorized,
+                  is TrackerFailure.RateLimited,
+                  is TrackerFailure.Rejected -> link
+                }
+              },
+          )
+        },
     )
-  }
 
   /** Linking refuses a tracker the kind does not reach, and keeps at most one link per tracker. */
   fun addLink(state: SyncState, itemId: String, link: Link): SyncState {

@@ -54,7 +54,25 @@ internal fun Candidate.row(tracker: TrackerId, selected: Boolean = false): AddSc
     coverUrl = coverUrl,
     titles = titles.names(),
     selected = selected,
+    format = format,
+    year = year,
   )
+}
+
+/**
+ * What tells this result from another of the same name: `TV · 2024 · 12 episodes`. It always starts
+ * with a type, the item's own [kind] when the tracker names no form. A manga's count is left out: a
+ * tracker answers it in chapters or in volumes and does not say which.
+ */
+internal fun AddScreen.Row.details(kind: Kind): String {
+  val length = total?.let {
+    when (kind) {
+      Kind.ANIME -> if (it == 1) "1 episode" else "$it episodes"
+      Kind.MANGA -> null
+      Kind.BOOK -> "$it pages"
+    }
+  }
+  return listOfNotNull(format ?: kind.label(), year?.toString(), length).joinToString(" · ")
 }
 
 /** AC-26's names, each once, in the order the trackers' fields are read. */

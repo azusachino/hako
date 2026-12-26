@@ -11,6 +11,7 @@ import com.azusachino.hako.add.AddScreen
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.add.SearchOutcome
 import com.azusachino.hako.add.bestMatch
+import com.azusachino.hako.add.row
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Item
@@ -33,12 +34,12 @@ import kotlinx.coroutines.launch
 /**
  * AC-64's sheet state: every *enabled* plugin supporting the item's kind — the registry answers,
  * never a hard list (AC-72) — each with what its link holds and AC-64's answers. Every write goes
- * through the repository and `:core`'s own engine entries: `Retry` is [SyncEngine.retry] plus the
- * repository's drain (AC-37), bind and re-match are [SyncEngine.bindLink] — rule 2's best-effort
- * remote read first, so a read entry merges through rules 6–8 and an unreadable one owes the
- * initial write — then the drain; `Unlink` is the repository's `removeLink` (rule 11), and the
- * anime offset is [SyncEngine.changeOffset], which recomputes that link's owed write (rule 2). The
- * Detail page hosts this presenter while its `Tracking` button is tapped.
+ * through the repository and `:core`'s own engine entries: bind and re-match are
+ * [SyncEngine.bindLink] — rule 2's best-effort remote read first, so a read entry merges through
+ * rules 6–8 and an unreadable one owes the initial write — then the drain; `Unlink` is the
+ * repository's `removeLink` (rule 11), and the anime offset is [SyncEngine.changeOffset], which
+ * recomputes that link's owed write (rule 2). The Detail page hosts this presenter while its
+ * `Tracking` button is tapped.
  */
 @Inject
 class TrackingSheetPresenter(
@@ -61,13 +62,6 @@ class TrackingSheetPresenter(
 
     fun sink(event: TrackingSheet.Event) {
       when (event) {
-        TrackingSheet.Event.Retry ->
-          scope.launch {
-            // AC-37: the engine clears rule 10's backoff; the drain then runs the write now, and
-            // a write it leaves owed waits on rule 10's next attempt (AC-17).
-            repository.update { SyncEngine.retry(it, itemId) }
-            repository.rescheduleOwed(repository.drain())
-          }
         is TrackingSheet.Event.Bind ->
           scope.launch {
             picking = null
@@ -220,18 +214,6 @@ class TrackingSheetPresenter(
       }
     }
   }
-
-  /** One candidate as the picking dialog's row — `AddScreen.Row`, so the shapes stay shared. */
-  private fun Candidate.row(plugin: TrackerId): AddScreen.Row =
-    AddScreen.Row(
-      tracker = plugin,
-      remoteId = remoteId,
-      title = titles.display() ?: title,
-      alternateTitle = alternateTitle,
-      total = total,
-      coverUrl = coverUrl,
-      titles = listOfNotNull(titles.original, titles.romaji, titles.english, titles.localized),
-    )
 }
 
 /**

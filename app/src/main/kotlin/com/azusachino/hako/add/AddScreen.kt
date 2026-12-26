@@ -83,6 +83,9 @@ data class AddScreen(val prefill: Prefill? = null) : Screen {
     /** AC-26: every name the tracker holds for this work, each one once. */
     val titles: List<String> = emptyList(),
     val selected: Boolean = false,
+    /** The form the tracker names (`TV`, `Light novel`) and the year it started, when known. */
+    val format: String? = null,
+    val year: Int? = null,
   )
 
   /**

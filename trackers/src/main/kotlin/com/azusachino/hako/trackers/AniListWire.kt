@@ -42,7 +42,13 @@ internal data class AniListMedia(
   val episodes: Int? = null,
   val chapters: Int? = null,
   val volumes: Int? = null,
+  /** `MediaFormat`, asked for by the search alone. */
+  val format: String? = null,
+  val startDate: AniListFuzzyDate? = null,
 )
+
+/** `FuzzyDate`: any part can be missing (<https://docs.anilist.co/reference/object/fuzzydate>). */
+@Serializable internal data class AniListFuzzyDate(val year: Int? = null)
 
 /**
  * `MediaCoverImage`: the cover at each size. Its own description says `extraLarge` is the largest

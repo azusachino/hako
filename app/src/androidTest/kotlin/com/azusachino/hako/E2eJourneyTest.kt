@@ -69,8 +69,8 @@ import org.junit.runners.model.Statement
  * 2. The Explore tab's top-bar glyph opens Global Search, which asks the pinned plugins at once;
  *    one answer is saved with *Mark Finished* (COMPLETED at the result's total) and another with
  *    *Add to Collection* (AC-59 to AC-61).
- * 3. Home, offline: `+1` logs at once and leaves the write owed; reconnecting drains it into the
- *    fake (rules 1 and 2).
+ * 3. Home, offline: a set page logs at once and leaves the write owed; reconnecting drains it into
+ *    the fake (rules 1 and 2).
  * 4. A pull silently auto-links one collection entry onto the owner's old shelf item (rule 14, zero
  *    activity rows, no echo) and raises the triage banner for the stray entry the guards cannot
  *    place — the owner's auto-import founds an item for an unmatched entry, so what stays for
@@ -263,13 +263,17 @@ class E2eJourneyTest {
     }
   }
 
-  // 3. Rules 1 and 2: with the fake down like a network outage, +1 lands on the desk at once and
+  // 3. Rules 1 and 2: with the fake down like a network outage, a set page lands on the desk at
+  // once and
   // leaves the write owed; reconnecting and running the drain WorkManager held delivers it.
   private fun logOneUnitOfflineAndDrainIt() {
     tapTab("Home")
     awaitText(DARKNESS_TITLE)
     harness.fakes.offline = true
-    compose.onNodeWithText("+1").performClick()
+    compose.onNodeWithTag("home.progress", useUnmergedTree = true).performClick()
+    awaitText("Set Page")
+    compose.onNodeWithText("1").performClick()
+    compose.onNodeWithText("Set").performClick()
     awaitText("Logged Page 1")
     awaitText("1 / $DARKNESS_PAGES")
     awaitContentDescription("waiting to sync")

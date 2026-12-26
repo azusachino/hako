@@ -8,6 +8,7 @@ import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -260,7 +261,7 @@ class BindLinkTest {
   }
 
   @Test
-  fun ac37_retryClearsTheBackoffAndRunsTheWriteNow() {
+  fun rule10_aPullsRetryClearsTheBackoff() {
     val backedOff =
       OwedWrite(
         status = Status.CURRENT,
@@ -282,7 +283,7 @@ class BindLinkTest {
         ),
       )
 
-    val after = SyncEngine.retry(before, "a1")
+    val after = SyncEngine.retry(before)
 
     for (link in after.item("a1")!!.links) {
       assertEquals(0, link.owed!!.attempts)
@@ -291,26 +292,36 @@ class BindLinkTest {
     }
   }
 
+  /**
+   * Rule 10: a limit keeps the tracker's deadline, a 401 its sign-in, a rejection its log action.
+   */
   @Test
-  fun ac37_aRejectedWriteIsStillNeverRetried() {
-    val rejected =
-      OwedWrite(
-        status = Status.CURRENT,
-        progress = 4,
-        failure = TrackerFailure.Rejected("placeholder"),
+  fun rule10_aPullsRetryLeavesWhatATimerOrTheOwnerHolds() {
+    listOf(
+        TrackerFailure.Rejected("placeholder"),
+        TrackerFailure.RateLimited(60.seconds),
+        TrackerFailure.Unauthorized,
       )
-    val before =
-      state(
-        anime(
-          progress = 4,
-          updatedAt = T0,
-          links = listOf(link(TrackerId.BANGUMI, owed = rejected)),
-        ),
-      )
+      .forEach { failure ->
+        val held =
+          OwedWrite(
+            status = Status.CURRENT,
+            progress = 4,
+            attempts = 1,
+            dueAt = T1.plusSeconds(60),
+            failure = failure,
+          )
+        val before =
+          state(
+            anime(
+              progress = 4,
+              updatedAt = T0,
+              links = listOf(link(TrackerId.BANGUMI, owed = held)),
+            ),
+          )
 
-    val after = SyncEngine.retry(before, "a1")
-
-    assertEquals(rejected, after.item("a1")!!.link(TrackerId.BANGUMI)!!.owed)
+        assertEquals(before, SyncEngine.retry(before))
+      }
   }
 
   /** A 0-link-less variant with an explicit default link list, for readability. */

@@ -78,6 +78,7 @@ class HardcoverTrackerTest {
             "Frank Herbert",
             coverUrl = "https://assets.hardcover.app/cover/101/dune.jpg",
             titles = Titles(original = "Dune"),
+            year = 1965,
           ),
           // A book Hardcover holds no image for is still a result, with a null cover.
           Candidate(
@@ -85,6 +86,7 @@ class HardcoverTrackerTest {
             "Dune Messiah",
             "Frank Herbert",
             titles = Titles(original = "Dune Messiah"),
+            year = 1969,
           ),
         ),
       ),
@@ -108,12 +110,19 @@ class HardcoverTrackerTest {
       TrackerResult.Ok(
         listOf(
           // A response with no `image` still parses: the cover is null, the title still maps.
-          Candidate("101", "Dune", "Frank Herbert", titles = Titles(original = "Dune")),
+          Candidate(
+            "101",
+            "Dune",
+            "Frank Herbert",
+            titles = Titles(original = "Dune"),
+            year = 1965,
+          ),
           Candidate(
             "103",
             "A Book With No Author Listed",
             "1974",
             titles = Titles(original = "A Book With No Author Listed"),
+            year = 1974,
           ),
         ),
       ),
@@ -142,6 +151,7 @@ class HardcoverTrackerTest {
             "Frank Herbert",
             total = 412,
             titles = Titles(original = "Dune"),
+            year = 1965,
           ),
         ),
       ),

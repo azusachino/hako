@@ -134,8 +134,27 @@ class AniListTracker(
         }?.takeIf { it > 0 },
       coverUrl = coverUrl(),
       titles = titles.perLanguage(),
+      format = format?.let(::formatName),
+      year = startDate?.year,
     )
   }
+
+  /**
+   * `MediaFormat` (<https://docs.anilist.co/reference/enum/mediaformat>) in the owner's words. A
+   * `NOVEL` is a light novel inside `type: MANGA`, which its name alone would not show. A value
+   * AniList adds later reads as it was sent.
+   */
+  private fun formatName(format: String): String =
+    when (format) {
+      "TV_SHORT" -> "TV short"
+      "MOVIE" -> "Movie"
+      "SPECIAL" -> "Special"
+      "MUSIC" -> "Music"
+      "MANGA" -> "Manga"
+      "NOVEL" -> "Light novel"
+      "ONE_SHOT" -> "One-shot"
+      else -> format
+    }
 
   /**
    * `coverImage`: `extraLarge`, the largest size, falling back to the `large` AniList sends when it
@@ -431,6 +450,10 @@ class AniListTracker(
         Page(perPage: $SEARCH_LIMIT) {
           media(search: ${'$'}search, type: ${'$'}type) {
             id
+            format
+            startDate {
+              year
+            }
             title {
               romaji
               english
