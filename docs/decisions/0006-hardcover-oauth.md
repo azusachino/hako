@@ -51,6 +51,13 @@ The reasoning is symmetric:
 - Signing out deletes the local access token and grant first under `NonCancellable` (without waiting on any in-flight refresh), then calls `POST https://api.hardcover.app/oauth2/revoke` best-effort with a bounded timeout so the session leaves Hardcover's Authorized Apps list without stalling or blocking local sign-out when offline or when the user leaves the screen.
 - An already pasted personal access token has no stored grant, so nothing tries to refresh it and it keeps working until it expires. Browser sign-in is the primary action; pasting stays as a secondary action until the owner's live check confirms OAuth against the live service, after which AC-40's paste fallback is removed.
 
+### 2026-12-26: Bangumi shares these guarantees
+
+Bangumi's sign-in had four of the races this ADR closes for Hardcover ([hako#82](https://github.com/azusachino/hako/issues/82)).
+The tracker-neutral half of `HardcoverSession` is now `RotatingGrant`, which both sessions use, so the three invariants above, the generation-checked sign-in and sign-out, the exact-candidate `viewer` check and the transient-failure rule hold for Bangumi too.
+One difference: Bangumi documents no revoke endpoint, so a signed-out or dropped Bangumi token is only forgotten, never revoked.
+One Bangumi behaviour changes: after a 401, a transient refresh failure now surfaces the transient failure instead of the 401, so it no longer signs the owner out.
+
 ## Why
 
 - PKCE S256 with a public client requires no secret in the APK, avoiding the compromise ADR 0003 had to accept for Bangumi.

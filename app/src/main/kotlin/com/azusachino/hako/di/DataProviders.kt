@@ -9,8 +9,7 @@ import com.azusachino.hako.BuildConfig
 import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.accounts.BangumiSession
 import com.azusachino.hako.accounts.HardcoverSession
-import com.azusachino.hako.accounts.RefreshingBangumi
-import com.azusachino.hako.accounts.RefreshingHardcover
+import com.azusachino.hako.accounts.RefreshingTracker
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerId
@@ -184,9 +183,9 @@ object DataProviders {
     )
 
   /**
-   * AC-39 and AC-83: Bangumi and Hardcover are wrapped by [RefreshingBangumi] and
-   * [RefreshingHardcover] so every call — pull, drain, search, facts — renews its token at one
-   * serialized seam without callers knowing tokens expire.
+   * AC-39 and AC-83: Bangumi and Hardcover are wrapped by [RefreshingTracker] so every call — pull,
+   * drain, search, facts — renews its token at one serialized seam without callers knowing tokens
+   * expire.
    */
   @Provides
   fun provideTrackers(
@@ -197,9 +196,9 @@ object DataProviders {
     hardcoverSession: HardcoverSession,
   ): Map<TrackerId, Tracker> =
     mapOf(
-      TrackerId.BANGUMI to RefreshingBangumi(bangumi, bangumiSession),
+      TrackerId.BANGUMI to RefreshingTracker(bangumi, bangumiSession),
       TrackerId.ANILIST to aniList,
-      TrackerId.HARDCOVER to RefreshingHardcover(hardcover, hardcoverSession),
+      TrackerId.HARDCOVER to RefreshingTracker(hardcover, hardcoverSession),
     )
 
   @Provides fun provideDriver(trackers: Map<TrackerId, Tracker>): SyncDriver = SyncDriver(trackers)
@@ -256,10 +255,10 @@ object DataProviders {
   ): ImportSource =
     object : ImportSource {
       override suspend fun collected(token: String): TrackerResult<List<Collected>> =
-        bangumiSession.withToken(token) { bangumi.collected(it) }
+        bangumiSession.grant.withToken(token) { bangumi.collected(it) }
 
       override suspend fun platform(token: String, remoteId: String): TrackerResult<String> =
-        bangumiSession.withToken(token) { bangumi.platform(it, remoteId) }
+        bangumiSession.grant.withToken(token) { bangumi.platform(it, remoteId) }
     }
 
   /** AC-19 to AC-21: one import run, on the repository and tokens everything else uses. */
