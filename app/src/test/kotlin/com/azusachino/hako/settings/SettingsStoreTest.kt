@@ -118,6 +118,7 @@ class SettingsStoreTest {
           pinnedSearchPlugins = setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER),
           collectionViewMode = CollectionViewMode.LIST,
           collectionTab = CollectionTab.COMPLETED,
+          sortOrder = SortOrder.PROGRESS,
         )
       }
     }
@@ -128,6 +129,7 @@ class SettingsStoreTest {
       assertEquals(setOf(TrackerId.BANGUMI, TrackerId.HARDCOVER), settings.pinnedSearchPlugins)
       assertEquals(CollectionViewMode.LIST, settings.collectionViewMode)
       assertEquals(CollectionTab.COMPLETED, settings.collectionTab)
+      assertEquals(SortOrder.PROGRESS, settings.sortOrder)
     }
   }
 

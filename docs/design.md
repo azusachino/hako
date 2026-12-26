@@ -687,19 +687,19 @@ transition on desktop (`constants.dart:41-46`). Theme settings: mode dropdown,
 palette dialog of nine `PaletteCard` swatches in an 8dp `Wrap`, dynamic-color
 and system-font and OLED toggles (`theme_settings_page.dart:120-260`).
 
-**hako today.** `SettingsScreen` is a flat index of six sections —
-Appearance, Collection, Sync, Trackers, Backup, About — each with title,
-summary line and Material glyph, pushed as its own screen on the tab's stack
-(`settings/SettingsScreen.kt:43-64`).
+**hako today.** `SettingsScreen` is a short grouped page of three groups —
+Display (Appearance), Sync (Trackers, then Sync) and App (Backup, About) — each
+a `titleSmall` `primary` w600 header 8dp above one 16dp `TonalCard` of rows,
+with every row showing the current value in place of a fixed description and
+opening its own screen (`settings/SettingsScreen.kt`, `settings/SettingsUi.kt`).
+The Collection section is gone (AC-92): View, grid size, sort and progress
+badges live on Collection, and the tab Collection opens on sits on Appearance
+under *Open Collection on*.
 
-**hako will.** Keep the six sections and the per-section screens (hako's
-sections are the owner's decision; Kazumi's group titles do not map). Adopt
-the presentation: the index renders the six rows as one or two
-`ContentSection`-style groups — `titleSmall` `primary` w600 header over a 16dp
-`TonalCard` of rows — and, at ≥600dp, the two-pane 280dp rail with 56dp/28dp
-selected-on-`secondaryContainer` destinations (`settings_page.dart:356-410`),
-so the Appearance section's picker (§3) and each section's rows sit in
-Kazumi's settings surface.
+**hako will.** The two-pane layout from Kazumi — a 280dp rail of 56dp-high,
+28dp-radius destinations selected on `secondaryContainer` beside the section's
+pane at ≥600dp (`settings_page.dart:241-262,356-410`) — is **not built**.
+The grouped index is the whole Settings surface at every width.
 
 ## 11. Sync indicator
 

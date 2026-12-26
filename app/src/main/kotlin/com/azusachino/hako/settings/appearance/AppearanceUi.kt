@@ -24,6 +24,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.ThemeMode
 import com.azusachino.hako.shell.HakoScreenScaffold
 import com.slack.circuit.codegen.annotations.CircuitInject
@@ -122,6 +124,27 @@ class AppearanceUi : Ui<AppearanceScreen.State> {
             Text("Pure black")
           }
         }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+          // AC-92: the tab the Collection opens on, moved here from the retired Collection section.
+          SectionLabel("Open Collection on")
+        }
+        CollectionTab.entries.forEach { tab ->
+          item(span = { GridItemSpan(maxLineSpan) }) {
+            val chosen = state.collectionTab == tab
+            ListItem(
+              trailingContent = { RadioButton(selected = chosen, onClick = null) },
+              modifier =
+                Modifier.selectable(
+                  selected = chosen,
+                  onClick = {
+                    state.eventSink(AppearanceScreen.Event.SetCollectionTab(tab))
+                  },
+                ),
+            ) {
+              Text(tab.title())
+            }
+          }
+        }
       }
     }
   }
@@ -187,11 +210,22 @@ private fun SectionLabel(text: String) {
   )
 }
 
-/** AC-45: the mode's own name, which is the one thing the chip shows. */
-private val ThemeMode.label: String
+/** AC-45: the mode's own name, which is the one thing the chip shows and the index reuses. */
+internal val ThemeMode.label: String
   get() =
     when (this) {
       ThemeMode.LIGHT -> "Light"
       ThemeMode.DARK -> "Dark"
       ThemeMode.SYSTEM -> "System"
     }
+
+/** AC-92: the tab's name on the screen, which is the Collection's own tab label. */
+internal fun CollectionTab.title(): String =
+  when (this) {
+    CollectionTab.ALL -> "All"
+    CollectionTab.CURRENT -> "Current"
+    CollectionTab.PLANNING -> "Planning"
+    CollectionTab.COMPLETED -> "Completed"
+    CollectionTab.PAUSED -> "Paused"
+    CollectionTab.DROPPED -> "Dropped"
+  }

@@ -18,7 +18,7 @@ class AppearanceRoutingTest {
   @Test
   fun appearanceOpensTheAppearanceScreen() = runTest {
     val navigator = FakeNavigator(SettingsScreen)
-    SettingsPresenter(navigator).test {
+    settingsIndexPresenter(navigator).test {
       awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.APPEARANCE))
 
       assertEquals(AppearanceScreen, navigator.awaitNextScreen())

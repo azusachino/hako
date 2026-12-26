@@ -174,7 +174,7 @@ class SyncSettingsPresenterTest {
   fun theIndexOpensTheSyncScreen() = runTest {
     val navigator = FakeNavigator(SettingsScreen)
 
-    SettingsPresenter(navigator).test {
+    settingsIndexPresenter(navigator).test {
       awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.SYNC))
 
       assertEquals(SyncSettingsScreen, navigator.awaitNextScreen())

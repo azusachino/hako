@@ -16,8 +16,9 @@ import kotlinx.serialization.Serializable
 /**
  * AC-65 and AC-66's full shelf, the shell's Collection tab. The presenter (in `collection/`) reads
  * [com.azusachino.hako.data.HakoRepository.library] and the settings store's `collectionTab`,
- * `sortOrder` and `collectionViewMode` keys; the tab, the kind filter, the query and the sort are
- * the screen's own view state and are never stored. Slice 5's delegation to the home grid is gone.
+ * `sortOrder` and `collectionViewMode` keys; the tab, the kind filter and the query are the
+ * screen's own view state and are never stored, while the chosen sort writes the store (AC-92).
+ * Slice 5's delegation to the home grid is gone.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -91,7 +92,7 @@ data object CollectionScreen : Screen {
     /** AC-65: the inline search's text changed. */
     data class Query(val text: String) : Event
 
-    /** AC-65: a sort order was picked from the menu. */
+    /** AC-65 and AC-92: a sort order was picked from the menu; the choice is stored. */
     data class SelectSort(val sort: SortOrder) : Event
 
     /** AC-66: a side of the Grid/List toggle was tapped; the choice is stored. */
