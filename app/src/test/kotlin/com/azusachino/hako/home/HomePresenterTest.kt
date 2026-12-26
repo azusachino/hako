@@ -23,6 +23,7 @@ import com.azusachino.hako.explore.ExploreCalendar
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.explore.ExploreSessionCache
 import com.azusachino.hako.explore.TrendingSource
+import com.azusachino.hako.finished.FinishedScreen
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.Settings
@@ -52,11 +53,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-62 from the desk's side: the cards are the `CURRENT` items only, newest edit first; the
- * keypad's page logs through the repository with no tracker reachable; the snackbar's `Undo`
- * restores the prior state; a pull runs on app start and on pull-to-refresh; and the triage banner
- * answers the open inbox count. AC-69's half: the banner is there at an open count of one and gone
- * at zero.
+ * AC-62 from the desk's side: the cards are the works to continue, newest edit first; the keypad's
+ * page logs through the repository with no tracker reachable; the snackbar's `Undo` restores the
+ * prior state; a pull runs on app start and on pull-to-refresh; and the triage banner answers the
+ * open inbox count. AC-69's half: the banner is there at an open count of one and gone at zero.
  */
 @RunWith(RobolectricTestRunner::class)
 class HomePresenterTest {
@@ -141,6 +141,30 @@ class HomePresenterTest {
   }
 
   /**
+   * AC-62 and AC-88: a current work with no progress is not on the desk, one at its known total is
+   * counted as finished instead, and an unknown total never ends a work.
+   */
+  @Test
+  fun theDeskHoldsOnlyWorksStartedAndNotFinished() = runTest {
+    val repository = repository()
+    seed(repository, "unstarted", "Alpha", Status.CURRENT, total = 12, progress = 0)
+    seed(repository, "midway", "Beta", Status.CURRENT, total = 12, progress = 11)
+    seed(repository, "open", "Gamma", Status.CURRENT, total = null, progress = 40)
+    seed(repository, "ended", "Delta", Status.CURRENT, total = 12, progress = 12)
+    seed(repository, "past", "Echo", Status.CURRENT, total = 12, progress = 13)
+    seed(repository, "done", "Foxtrot", Status.COMPLETED, total = 12, progress = 12)
+
+    presenter(repository).test {
+      val state = awaitState { it.loaded }
+
+      assertEquals(listOf("midway", "open"), state.cards.map { it.id })
+      assertEquals(2, state.finishedCount)
+      assertEquals(1, state.unstartedCount)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-9's fallback: an item whose names never arrived still shows the stored title, never
    * (untitled).
    */
@@ -156,6 +180,7 @@ class HomePresenterTest {
       status = Status.CURRENT,
       total = 12,
       links = emptyList(),
+      progress = 1,
       now = NOW,
     )
 
@@ -181,6 +206,7 @@ class HomePresenterTest {
       status = Status.CURRENT,
       total = 12,
       links = emptyList(),
+      progress = 1,
       titles = Titles(original = "原作タイトル", localized = "中文标题"),
       now = NOW,
     )
@@ -369,6 +395,18 @@ class HomePresenterTest {
     }
   }
 
+  /** AC-88: the banner's `Review` opens the finished list. */
+  @Test
+  fun openFinishedNavigatesToTheList() = runTest {
+    val navigator = FakeNavigator(HomeScreen)
+    presenter(repository(), navigator = navigator).test {
+      awaitItem().eventSink(HomeScreen.Event.OpenFinished)
+
+      assertEquals(FinishedScreen, navigator.awaitNextScreen())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** US-1 and AC-57: the empty desk's *Browse Collection* switches to the Collection tab. */
   @Test
   fun openCollectionSwitchesToTheCollectionTab() = runTest {
@@ -467,7 +505,7 @@ class HomePresenterTest {
       RemoteEntry(
         remoteId = remoteId,
         status = Status.CURRENT,
-        progress = 0,
+        progress = 1,
         updatedAt = updatedAt,
         title = name,
         titles = Titles(original = name),
@@ -519,7 +557,7 @@ class HomePresenterTest {
     status: Status,
     kind: Kind = Kind.ANIME,
     total: Int? = null,
-    progress: Int = 0,
+    progress: Int = 1,
     links: List<Link> = emptyList(),
     updatedAt: Instant = NOW,
   ) {

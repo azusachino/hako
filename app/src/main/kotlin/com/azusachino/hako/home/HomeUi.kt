@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -35,6 +36,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -71,7 +74,7 @@ import kotlinx.coroutines.launch
 
 /**
  * AC-62's desk: the shell's flat top bar titles the tab, and between banner and cards this screen
- * draws one tonal card per `CURRENT` item with its cover, the tappable progress label that opens
+ * draws one tonal card per work to continue with its cover, the tappable progress label that opens
  * the keypad sheet, and the snackbar whose `Undo` unlogs (rule 13). AC-69's triage banner sits atop
  * the list only while pulled entries wait, and its `Review` opens the [TriageSheet] over the desk.
  * AC-38's pull-to-refresh wraps it all, over the same one-shot pull the app start asks for (AC-14).
@@ -139,6 +142,14 @@ class HomeUi : Ui<HomeScreen.State> {
               onReview = { state.eventSink(HomeScreen.Event.OpenDuplicates) },
             )
           }
+          if (state.finishedCount > 0) {
+            val works = if (state.finishedCount == 1) "work looks" else "works look"
+            ReviewBanner(
+              "${state.finishedCount} $works finished",
+              tag = "home.finishedBanner",
+              onReview = { state.eventSink(HomeScreen.Event.OpenFinished) },
+            )
+          }
           PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = { state.eventSink(HomeScreen.Event.Refresh) },
@@ -196,7 +207,7 @@ class HomeUi : Ui<HomeScreen.State> {
   }
 }
 
-/** US-1: the cards themselves, one tonal row per `CURRENT` item, newest edit first. */
+/** US-1: the cards themselves, one tonal row per work, in the presenter's order. */
 @Composable
 private fun DeskList(
   state: HomeScreen.State,
@@ -205,7 +216,17 @@ private fun DeskList(
   onKeypad: (String) -> Unit,
 ) {
   val coverTransition = LocalCoverTransition.current
+  val list = rememberLazyListState()
+  // The calendar answers after the first draw and moves today's anime up. A keyed list would hold
+  // on to the card that was first and leave them out of sight above it, so a desk at its top stays
+  // there.
+  SideEffect {
+    if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) {
+      list.requestScrollToItem(0)
+    }
+  }
   LazyColumn(
+    state = list,
     modifier = Modifier.fillMaxSize().testTag("home.list"),
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -344,9 +365,19 @@ private fun EmptyDesk(state: HomeScreen.State) {
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
   ) {
-    Text("Nothing in progress", style = MaterialTheme.typography.bodyLarge)
+    val waiting = state.unstartedCount
     Text(
-      "Titles you are reading or watching sit here",
+      if (waiting > 0) "Nothing started yet" else "Nothing in progress",
+      style = MaterialTheme.typography.bodyLarge,
+    )
+    Text(
+      when (waiting) {
+        0 -> "Titles you are reading or watching sit here"
+        1 -> "1 current title is in your collection. It shows here once you log progress."
+        else ->
+          "$waiting current titles are in your collection. They show here once you log progress."
+      },
+      textAlign = TextAlign.Center,
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

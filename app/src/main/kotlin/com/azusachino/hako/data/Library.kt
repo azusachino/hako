@@ -27,6 +27,9 @@ data class Library(
   /** AC-9: the *in progress* list is the `current` items; a completion leaves it (AC-11). */
   fun inProgress(): List<Item> = items.filter { it.status == Status.CURRENT }
 
+  /** AC-88: works marked current that already stand at their known total. */
+  fun finished(): List<Item> = items.filter { it.looksFinished() }
+
   fun item(itemId: String): Item? = items.firstOrNull { it.id == itemId }
 
   /**
@@ -79,6 +82,16 @@ private val DISPLAY_ORDER: List<TrackerId> =
 
 /** One item's links in [DISPLAY_ORDER], each tracker at most once. */
 private fun Item.displayLinks(): List<Link> = DISPLAY_ORDER.mapNotNull { link(it) }
+
+/** AC-88: marked current, and already at the known total. */
+internal fun Item.looksFinished(): Boolean {
+  val end = total ?: return false
+  return status == Status.CURRENT && progress > 0 && progress >= end
+}
+
+/** AC-62: started and not finished, which is what Home offers to continue. */
+internal fun Item.canContinue(): Boolean =
+  status == Status.CURRENT && progress > 0 && !looksFinished()
 
 /** AC-9: `n / total` when the total is known, else `n`. */
 fun Item.progressLabel(): String = if (total == null) "$progress" else "$progress / $total"

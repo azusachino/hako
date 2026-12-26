@@ -373,6 +373,21 @@ class SyncEngineRuleTest {
   }
 
   @Test
+  fun ac58_anEntryRepeatsWhatWasConfirmedWhenOnlyItsTimeOrANoneForZeroDiffers() {
+    val none = remote(TrackerId.HARDCOVER, progress = null, updatedAt = T0)
+    val zero = remote(TrackerId.HARDCOVER, progress = 0, updatedAt = T1)
+    val one = remote(TrackerId.HARDCOVER, progress = 1, updatedAt = T1)
+
+    assertTrue(zero.repeats(none))
+    assertTrue(none.repeats(zero))
+    assertTrue(one.copy(updatedAt = T0).repeats(one))
+    assertFalse(one.repeats(none))
+    assertFalse(none.repeats(one))
+    assertFalse(one.repeats(one.copy(status = Status.PAUSED)))
+    assertFalse(one.repeats(null))
+  }
+
+  @Test
   fun rule09_aLinkWithoutAReadingIsLeftAlone() {
     val before = state(anime(links = listOf(link(TrackerId.BANGUMI), link(TrackerId.ANILIST))))
 

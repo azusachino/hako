@@ -16,6 +16,8 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.explore.ExploreUi
+import com.azusachino.hako.finished.FinishedScreen
+import com.azusachino.hako.finished.FinishedUi
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.home.HomeUi
 import com.azusachino.hako.item.ItemScreen
@@ -47,7 +49,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * AC-82: visual regression tests for hako's main screens in light and dark mode (14 images).
+ * AC-82: visual regression tests for hako's main screens in light and dark mode (16 images).
  *
  * Every test renders the screen's real `Ui` inside [HakoTheme] with the default preset, a
  * hand-written fixed state, invented titles, local cover placeholders (`coverUrl = null`, zero
@@ -83,6 +85,18 @@ class ScreenScreenshotsTest {
   @Test
   fun homeDark() =
     capture("home_dark", dark = true) { HomeUi().Content(homeState(), Modifier.fillMaxSize()) }
+
+  @Test
+  fun finishedLight() =
+    capture("finished_light", dark = false) {
+      FinishedUi().Content(finishedState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun finishedDark() =
+    capture("finished_dark", dark = true) {
+      FinishedUi().Content(finishedState(), Modifier.fillMaxSize())
+    }
 
   @Test
   fun collectionGridLight() =
@@ -210,6 +224,18 @@ private fun homeState(): HomeScreen.State =
     triage = null,
     refreshing = false,
     loaded = true,
+    finishedCount = 3,
+    eventSink = {},
+  )
+
+private fun finishedState(): FinishedScreen.State =
+  FinishedScreen.State(
+    rows =
+      listOf(
+        FinishedScreen.Row("item-1", "Clockwork Harbor", null, "12 / 12"),
+        FinishedScreen.Row("item-2", "Paper Lantern Alley", null, "60 / 60", ticked = false),
+        FinishedScreen.Row("item-3", "Quiet Meridian", null, "320 / 320"),
+      ),
     eventSink = {},
   )
 

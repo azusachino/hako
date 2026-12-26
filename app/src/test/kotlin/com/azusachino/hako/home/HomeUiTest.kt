@@ -1,6 +1,7 @@
 package com.azusachino.hako.home
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
@@ -343,9 +344,57 @@ class HomeUiTest {
     assertEquals(listOf<HomeScreen.Event>(HomeScreen.Event.OpenDuplicates), events)
   }
 
+  /** AC-88: the finished banner shows only above zero, and its `Review` opens the list. */
+  @Test
+  fun theFinishedBannerOpensTheList() {
+    val events = mutableListOf<HomeScreen.Event>()
+    val shown =
+      mutableStateOf(
+        state(cards = listOf(card("a1", "First Title")), finished = 1, onEvent = events::add),
+      )
+    compose.setContent { HomeUi().Content(shown.value, Modifier) }
+
+    compose.onNodeWithText("1 work looks finished").assertIsDisplayed()
+    compose.onNodeWithText("Review").performClick()
+    assertEquals(listOf<HomeScreen.Event>(HomeScreen.Event.OpenFinished), events)
+
+    shown.value = shown.value.copy(finishedCount = 3)
+    compose.onNodeWithText("3 works look finished").assertIsDisplayed()
+
+    shown.value = shown.value.copy(finishedCount = 0)
+    compose.onNodeWithTag("home.finishedBanner").assertDoesNotExist()
+  }
+
+  /** AC-88: with current works and none started, the empty desk says where they are. */
+  @Test
+  fun theEmptyDeskSaysWhereUnstartedWorksAre() {
+    show(state(cards = emptyList()).copy(unstartedCount = 2))
+
+    compose.onNodeWithText("Nothing started yet").assertIsDisplayed()
+    compose
+      .onNodeWithText("2 current titles are in your collection.", substring = true)
+      .assertIsDisplayed()
+    compose.onNodeWithText("Nothing in progress").assertDoesNotExist()
+    compose.onNodeWithText("Browse Collection").assertIsDisplayed()
+  }
+
+  /** AC-62: a card that moves up to first is on screen when the desk was at its top. */
+  @Test
+  fun aCardThatMovesToTheTopIsSeenByADeskAtItsTop() {
+    val cards = (1..20).map { card("a$it", "Title $it") }
+    val shown = mutableStateOf(state(cards = cards))
+    compose.setContent { HomeUi().Content(shown.value, Modifier) }
+    val top = compose.onNodeWithText("Title 1").getUnclippedBoundsInRoot().top
+
+    shown.value = state(cards = listOf(cards.last()) + cards.dropLast(1))
+
+    assertEquals(top, compose.onNodeWithText("Title 20").getUnclippedBoundsInRoot().top)
+  }
+
   private fun state(
     cards: List<HomeScreen.Card>,
     inboxCount: Int = 0,
+    finished: Int = 0,
     duplicates: Int = 0,
     triage: TriageSheet.State? = null,
     emptyLibrary: Boolean = false,
@@ -359,6 +408,7 @@ class HomeUiTest {
       refreshing = false,
       loaded = loaded,
       duplicateCount = duplicates,
+      finishedCount = finished,
       eventSink = onEvent,
     )
 }

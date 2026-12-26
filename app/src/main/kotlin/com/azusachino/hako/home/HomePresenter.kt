@@ -16,9 +16,11 @@ import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
+import com.azusachino.hako.data.canContinue
 import com.azusachino.hako.data.progressLabel
 import com.azusachino.hako.duplicates.DuplicatesScreen
 import com.azusachino.hako.explore.ExploreCalendar
+import com.azusachino.hako.finished.FinishedScreen
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.settings.SettingsStore
@@ -42,12 +44,13 @@ import kotlinx.coroutines.launch
 
 /**
  * AC-62's active desk, read through [HakoRepository.library] — rule 1's list, so the keypad's page
- * lands before any network call and owes its writes afterwards. The cards are the `CURRENT` items
- * only, newest edit first by [Item.updatedAt]; a completion moves off the desk. The snackbar's
- * `Undo` goes through [HakoRepository.undoLastLog], which restores the item, its owed writes and
- * deletes the action's transient `activity_log` row (rule 13). AC-69's triage banner and the
- * [TriageSheetPresenter] behind its `Review` ride on the same state. AC-14: pull-to-refresh pulls
- * now. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
+ * lands before any network call and owes its writes afterwards. The cards are the works started and
+ * not finished, today's airing anime first and then newest first by [Item.updatedAt]; a completion
+ * moves off the desk. The snackbar's `Undo` goes through [HakoRepository.undoLastLog], which
+ * restores the item, its owed writes and deletes the action's transient `activity_log` row (rule
+ * 13). AC-69's triage banner and the [TriageSheetPresenter] behind its `Review` ride on the same
+ * state. AC-14: pull-to-refresh pulls now. Source:
+ * <https://zacsweers.github.io/metro/latest/circuit/>.
  */
 @AssistedInject
 class HomePresenter(
@@ -118,7 +121,7 @@ class HomePresenter(
     var today by remember(clock) { mutableStateOf(LocalDate.now(clock).dayOfWeek.value) }
     val hasEligibleAnime =
       library?.items?.any {
-        it.status == Status.CURRENT && it.kind == Kind.ANIME && it.link(TrackerId.BANGUMI) != null
+        it.canContinue() && it.kind == Kind.ANIME && it.link(TrackerId.BANGUMI) != null
       } == true
     val shouldReadCalendar = bangumiEnabled == true && hasEligibleAnime
     val isActive = LocalRecordLifecycle.current.isActive
@@ -155,6 +158,9 @@ class HomePresenter(
       refreshing = refreshing,
       loaded = library != null,
       duplicateCount = duplicateCount,
+      finishedCount = library?.finished()?.size ?: 0,
+      unstartedCount =
+        library?.items?.count { it.status == Status.CURRENT && it.progress == 0 } ?: 0,
       eventSink = { event ->
         when (event) {
           is HomeScreen.Event.SetPage ->
@@ -170,6 +176,7 @@ class HomePresenter(
           }
           HomeScreen.Event.OpenCollection -> navigator.switchTab(Destination.COLLECTION)
           HomeScreen.Event.OpenDuplicates -> navigator.goTo(DuplicatesScreen)
+          HomeScreen.Event.OpenFinished -> navigator.goTo(FinishedScreen)
           HomeScreen.Event.Refresh -> {
             today = LocalDate.now(clock).dayOfWeek.value
             refreshing = true
@@ -189,14 +196,18 @@ class HomePresenter(
 }
 
 /**
- * AC-62: the desk's cards — the `CURRENT` items only, ordered by `updatedAt` descending, the way
- * AC-58 stamps every edit; a tie falls back to the title, so the desk never reorders itself between
- * two reads of the same library.
+ * AC-62: the desk's cards — the works started and not finished. Anime airing today come first
+ * (AC-85's match), then `updatedAt` descending, the way AC-58 stamps every edit; a tie falls back
+ * to the title, so the desk never reorders itself between two reads of the same library.
  */
 private fun Library.desk(airingTodayIds: Set<String>): List<HomeScreen.Card> =
   items
-    .filter { it.status == Status.CURRENT }
-    .sortedWith(compareByDescending<Item> { it.updatedAt }.thenBy { title(it.id).lowercase() })
+    .filter { it.canContinue() }
+    .sortedWith(
+      compareByDescending<Item> { it.airsToday(airingTodayIds) }
+        .thenByDescending { it.updatedAt }
+        .thenBy { title(it.id).lowercase() },
+    )
     .map { item ->
       HomeScreen.Card(
         id = item.id,
@@ -208,11 +219,13 @@ private fun Library.desk(airingTodayIds: Set<String>): List<HomeScreen.Card> =
         total = item.total,
         progressLabel = item.progressLabel(),
         needsAttention = trackers(item).any { it.state.warns },
-        // AC-85: match by identity only — the item's Bangumi link remote id.
-        airingToday =
-          item.kind == Kind.ANIME && item.link(TrackerId.BANGUMI)?.remoteId in airingTodayIds,
+        airingToday = item.airsToday(airingTodayIds),
       )
     }
+
+/** AC-85: match by identity only — the item's Bangumi link remote id. */
+private fun Item.airsToday(airingTodayIds: Set<String>): Boolean =
+  kind == Kind.ANIME && link(TrackerId.BANGUMI)?.remoteId in airingTodayIds
 
 /** AC-12 and AC-37: a link owes a write or its last write failed, so the card shows the dot. */
 private val LinkSync.warns: Boolean
