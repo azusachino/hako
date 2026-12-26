@@ -6,7 +6,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.azusachino.hako.collection.CollectionUi
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
@@ -162,13 +164,30 @@ class ScreenScreenshotsTest {
 
   @Test
   fun statsLight() =
-    capture("stats_light", dark = false) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+    capture(
+      "stats_light",
+      dark = false,
+      beforeCapture = { compose.onNodeWithTag("stats.monthBar.4").performClick() },
+    ) {
+      StatsUi().Content(statsState(), Modifier.fillMaxSize())
+    }
 
   @Test
   fun statsDark() =
-    capture("stats_dark", dark = true) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+    capture(
+      "stats_dark",
+      dark = true,
+      beforeCapture = { compose.onNodeWithTag("stats.monthBar.4").performClick() },
+    ) {
+      StatsUi().Content(statsState(), Modifier.fillMaxSize())
+    }
 
-  private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
+  private fun capture(
+    name: String,
+    dark: Boolean,
+    beforeCapture: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+  ) {
     compose.setContent {
       HakoTheme(
         appearance = Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT),
@@ -181,6 +200,8 @@ class ScreenScreenshotsTest {
         )
       }
     }
+    beforeCapture?.invoke()
+    compose.waitForIdle()
     compose.onRoot().captureRoboImage("$name.png")
   }
 }

@@ -4,13 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,12 +41,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,7 +119,9 @@ class StatsUi : Ui<StatsScreen.State> {
             year = year,
             selectedMonth = selectedMonth,
             onChooseYear = chooseYear,
-            onChooseMonth = { selectedMonthNumber = it.value },
+            onChooseMonth = { chosen ->
+              selectedMonthNumber = if (selectedMonthNumber == chosen.value) null else chosen.value
+            },
           )
         }
         if (firstYear != null) {
@@ -140,27 +148,36 @@ private fun Hero(state: StatsScreen.State) {
     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     modifier = Modifier.fillMaxWidth(),
   ) {
-    Row(Modifier.padding(vertical = 20.dp)) {
-      Metric(
-        label = "This year",
-        value = finished.thisYear,
-        modifier = Modifier.weight(1f),
-        valueTag = "stats.finished.thisYear",
+    Column {
+      Text(
+        "Finished",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        modifier =
+          Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp).testTag("stats.heroHeading"),
       )
-      Divider()
-      Metric(
-        label = "This month",
-        value = finished.thisMonth,
-        modifier = Modifier.weight(1f),
-        valueTag = "stats.finished.thisMonth",
-      )
-      Divider()
-      Metric(
-        label = "All time",
-        value = finished.allTime,
-        modifier = Modifier.weight(1f),
-        valueTag = "stats.finished.allTime",
-      )
+      Row(Modifier.padding(top = 8.dp, bottom = 20.dp)) {
+        Metric(
+          label = "This year",
+          value = finished.thisYear,
+          modifier = Modifier.weight(1f),
+          valueTag = "stats.finished.thisYear",
+        )
+        Divider()
+        Metric(
+          label = "This month",
+          value = finished.thisMonth,
+          modifier = Modifier.weight(1f),
+          valueTag = "stats.finished.thisMonth",
+        )
+        Divider()
+        Metric(
+          label = "All time",
+          value = finished.allTime,
+          modifier = Modifier.weight(1f),
+          valueTag = "stats.finished.allTime",
+        )
+      }
     }
   }
 }
@@ -239,7 +256,7 @@ private fun FinishedByMonth(
         val byKind = yearRow?.byKind ?: emptyByKind()
         Legend(byKind)
         val months = stats.months[year].orEmpty()
-        MonthBars(year, months, onChooseMonth)
+        MonthBars(year, months, selectedMonth, onChooseMonth)
         if (selectedMonth != null) {
           val month = months.firstOrNull { it.month == selectedMonth }
           if (month != null) {
@@ -296,14 +313,20 @@ private fun YearControl(
   }
 }
 
-/** The kind colors from the theme, one per kind — legend swatches and stacked bar segments. */
-@Composable
-private fun kindColor(kind: Kind) =
+/**
+ * AC-93's kind colors from the theme: primaryContainer, outline and error stay at least 100 apart
+ * in 0..255 sRGB Euclidean distance in every preset in light and dark, unlike secondary (primary's
+ * hue at lower chroma) and primary/tertiary pairs that collapse in deep orange.
+ */
+internal fun kindColor(kind: Kind, scheme: ColorScheme): Color =
   when (kind) {
-    Kind.ANIME -> MaterialTheme.colorScheme.primary
-    Kind.MANGA -> MaterialTheme.colorScheme.tertiary
-    Kind.BOOK -> MaterialTheme.colorScheme.secondary
+    Kind.ANIME -> scheme.primaryContainer
+    Kind.MANGA -> scheme.outline
+    Kind.BOOK -> scheme.error
   }
+
+/** The kind colors from the theme, one per kind — legend swatches and stacked bar segments. */
+@Composable private fun kindColor(kind: Kind): Color = kindColor(kind, MaterialTheme.colorScheme)
 
 /** AC-93's legend: one swatch and that kind's count for the chosen year. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -329,50 +352,113 @@ private fun Legend(byKind: Map<Kind, Int>) {
 
 /**
  * AC-93's stacked month bars: twelve bars always drawn, a future month empty rather than missing,
- * each with a content description naming its month and counts so color is never the only carrier.
+ * each with a month label under it (short name, or one narrow letter where twelve short names do
+ * not fit), its total above it, a 2dp gap between stacked parts, a content description naming its
+ * month and counts, and the selected month marked visually and exposed as selected to
+ * accessibility.
  */
 @Composable
 private fun MonthBars(
   year: Int,
   months: List<FinishedMonth>,
+  selectedMonth: Month?,
   onChooseMonth: (Month) -> Unit,
 ) {
   val tallest = months.maxOfOrNull { it.total }?.coerceAtLeast(1) ?: 1
+  val density = LocalDensity.current
+  val measurer = rememberTextMeasurer()
+  val monthStyle = MaterialTheme.typography.labelSmall
+  val locale = Locale.getDefault()
+  val shortNames = Month.entries.map { it.getDisplayName(TextStyle.SHORT, locale) }
+  val narrowNames = Month.entries.map { it.getDisplayName(TextStyle.NARROW, locale) }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Row(
-      modifier = Modifier.fillMaxWidth().height(112.dp),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-      verticalAlignment = Alignment.Bottom,
-    ) {
-      months.forEach { month ->
-        val description = "${month.month.displayName()} $year: ${byKindText(month.byKind)}"
-        Box(
-          modifier =
-            Modifier.weight(1f)
-              .fillMaxHeight()
-              .testTag("stats.monthBar.${month.month.value}")
-              .semantics { contentDescription = description }
-              .clickable { onChooseMonth(month.month) },
-          contentAlignment = Alignment.BottomCenter,
-        ) {
-          if (month.total > 0) {
-            val barHeight = (112f * month.total / tallest).dp
-            Column(
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      val gap = 4.dp
+      val slot = (maxWidth - gap * 11) / 12
+      val slotPx = with(density) { slot.toPx() }
+      val fitMargin = with(density) { 2.dp.toPx() }
+      val useShort = shortNames.all { name ->
+        measurer.measure(text = name, style = monthStyle, density = density).size.width <=
+          slotPx - fitMargin
+      }
+      val labels = if (useShort) shortNames else narrowNames
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalAlignment = Alignment.Bottom,
+      ) {
+        months.forEach { month ->
+          val description = "${month.month.displayName()} $year: ${byKindText(month.byKind)}"
+          val selected = month.month == selectedMonth
+          Column(
+            modifier =
+              Modifier.weight(1f)
+                .testTag("stats.monthBar.${month.month.value}")
+                .semantics { contentDescription = description }
+                .selectable(
+                  selected = selected,
+                  role = Role.Button,
+                  onClick = { onChooseMonth(month.month) },
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Box(
               modifier =
                 Modifier.fillMaxWidth()
-                  .height(barHeight)
-                  .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
-              verticalArrangement = Arrangement.Bottom,
+                  .height(132.dp)
+                  .background(
+                    if (selected) {
+                      MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                      Color.Transparent
+                    },
+                    RoundedCornerShape(4.dp),
+                  ),
+              contentAlignment = Alignment.BottomCenter,
             ) {
-              Kind.entries.forEach { kind ->
-                val count = month.byKind[kind] ?: 0
-                if (count > 0) {
-                  Box(
-                    Modifier.fillMaxWidth().weight(count.toFloat()).background(kindColor(kind)),
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom,
+              ) {
+                if (month.total > 0) {
+                  Text(
+                    "${month.total}",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.testTag("stats.monthTotal.${month.month.value}"),
                   )
+                  Spacer(Modifier.height(2.dp))
+                  val barHeight = (92f * month.total / tallest).dp
+                  Column(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .height(barHeight)
+                        .testTag("stats.monthStack.${month.month.value}")
+                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)),
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom),
+                  ) {
+                    Kind.entries.forEach { kind ->
+                      val count = month.byKind[kind] ?: 0
+                      if (count > 0) {
+                        Box(
+                          Modifier.fillMaxWidth()
+                            .weight(count.toFloat())
+                            .testTag("stats.monthSegment.${month.month.value}.${kind.name}")
+                            .background(kindColor(kind)),
+                        )
+                      }
+                    }
+                  }
                 }
               }
             }
+            Text(
+              labels[month.month.value - 1],
+              style = monthStyle,
+              maxLines = 1,
+              softWrap = false,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth().testTag("stats.monthLabel.${month.month.value}"),
+            )
           }
         }
       }

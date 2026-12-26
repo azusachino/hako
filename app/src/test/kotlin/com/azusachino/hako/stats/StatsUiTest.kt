@@ -6,15 +6,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
@@ -32,13 +39,20 @@ import com.azusachino.hako.settings.ThemeMode
 import com.azusachino.hako.shell.StatsScreen
 import com.azusachino.hako.ui.theme.Appearance
 import com.azusachino.hako.ui.theme.HakoTheme
+import com.azusachino.hako.ui.theme.ThemePresets
+import com.azusachino.hako.ui.theme.schemeFor
 import java.time.Month
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * AC-93 and AC-71 from the Stats screen's side: the year control steps between the first finished
@@ -76,20 +90,143 @@ class StatsUiTest {
   }
 
   @Test
-  fun aMonthBarCarriesItsMonthAndCountsAndTappingItShowsThemAsText() {
+  fun aMonthBarCarriesItsMonthAndCountsAndTappingItShowsThemAndMarksItSelected() {
     show(state())
 
     compose
       .onNodeWithTag("stats.monthBar.3")
       .assertContentDescriptionEquals("March 2026: Anime 0 · Manga 0 · Book 1")
+      .assertIsNotSelected()
     compose.onNodeWithTag("stats.monthDetail").assertDoesNotExist()
 
     compose.onNodeWithTag("stats.monthBar.3").performClick()
 
+    compose.onNodeWithTag("stats.monthBar.3").assertIsSelected()
     compose
       .onNodeWithTag("stats.monthDetail")
       .assertIsDisplayed()
       .assertTextEquals("March 2026: Anime 0 · Manga 0 · Book 1")
+
+    compose.onNodeWithTag("stats.monthBar.3").performClick()
+    compose.onNodeWithTag("stats.monthBar.3").assertIsNotSelected()
+    compose.onNodeWithTag("stats.monthDetail").assertDoesNotExist()
+  }
+
+  @Test
+  fun theHeroSaysItCountsFinishedWorks() {
+    show(state())
+
+    compose.onNodeWithTag("stats.heroHeading").assertTextEquals("Finished")
+  }
+
+  @Test
+  fun monthLabelsUseTheLocalesShortNamesAtNormalFontScale() {
+    show(state())
+
+    val locale = Locale.getDefault()
+    for (month in Month.entries) {
+      compose
+        .onNodeWithTag("stats.monthLabel.${month.value}", useUnmergedTree = true)
+        .assertTextEquals(month.getDisplayName(TextStyle.SHORT, locale))
+    }
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun monthLabelsFoldToOneLetterWithoutOverlapAt200PercentFontScale() {
+    compose.setContent {
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        HakoTheme(appearance = Appearance(mode = ThemeMode.LIGHT), systemDark = false) {
+          Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+          ) {
+            StatsUi().Content(state(), Modifier.fillMaxSize())
+          }
+        }
+      }
+    }
+
+    val bounds =
+      (1..12).map { value ->
+        val node =
+          compose
+            .onNodeWithTag("stats.monthLabel.$value", useUnmergedTree = true)
+            .fetchSemanticsNode()
+        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+        assertEquals("month $value folds to one letter at 200%", 1, text?.length ?: 0)
+        compose
+          .onNodeWithTag("stats.monthLabel.$value", useUnmergedTree = true)
+          .getUnclippedBoundsInRoot()
+      }
+    for (index in 0 until bounds.lastIndex) {
+      assertTrue(
+        "label ${index + 1} at ${bounds[index]} does not overlap ${index + 2} at ${bounds[index + 1]}",
+        bounds[index].right <= bounds[index + 1].left + 0.5.dp,
+      )
+    }
+  }
+
+  @Test
+  fun eachMonthWritesItsTotalAboveItsBarAndAnEmptyMonthWritesNothing() {
+    show(state())
+
+    compose.onNodeWithTag("stats.monthTotal.1", useUnmergedTree = true).assertTextEquals("2")
+    compose.onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true).assertTextEquals("1")
+    compose.onNodeWithTag("stats.monthTotal.12", useUnmergedTree = true).assertDoesNotExist()
+
+    val total =
+      compose.onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val bar =
+      compose.onNodeWithTag("stats.monthStack.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    assertTrue("the total $total sits above the bar $bar", total.bottom <= bar.top + 0.5.dp)
+  }
+
+  @Test
+  fun stackedPartsLeaveATwoDpGapBetweenKinds() {
+    show(state())
+
+    val anime =
+      compose
+        .onNodeWithTag("stats.monthSegment.1.ANIME", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    val manga =
+      compose
+        .onNodeWithTag("stats.monthSegment.1.MANGA", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    val upper = if (anime.top <= manga.top) anime else manga
+    val lower = if (anime.top <= manga.top) manga else anime
+    val gap = lower.top - upper.bottom
+    assertTrue("stacked parts leave a 2dp gap, got $gap", gap >= 1.5.dp)
+  }
+
+  @Test
+  fun theThreeKindColorsStayDistinctInEveryPresetInLightAndDark() {
+    // Stated threshold: every pair stays at least 100 apart in 0..255 sRGB Euclidean distance.
+    val threshold = 100.0
+    for (preset in ThemePresets.all) {
+      for (dark in listOf(false, true)) {
+        val scheme = schemeFor(preset, dark, pureBlack = false)
+        val colors = Kind.entries.map { kindColor(it, scheme) }
+        for (i in colors.indices) {
+          for (j in i + 1 until colors.size) {
+            val distance = rgbDistance(colors[i], colors[j])
+            assertTrue(
+              "${preset.id} dark=$dark ${Kind.entries[i]} vs ${Kind.entries[j]} distance $distance < $threshold",
+              distance >= threshold,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  private fun rgbDistance(a: Color, b: Color): Double {
+    val dr = (a.red - b.red) * 255.0
+    val dg = (a.green - b.green) * 255.0
+    val db = (a.blue - b.blue) * 255.0
+    return sqrt(dr * dr + dg * dg + db * db)
   }
 
   @Test
@@ -107,6 +244,7 @@ class StatsUiTest {
   @Test
   fun tappingAYearRowChoosesThatYearInTheChart() {
     show(state())
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("By year"))
 
     compose.onNodeWithTag("stats.year.2025").performClick()
 
@@ -140,6 +278,7 @@ class StatsUiTest {
   @Test
   fun inProgressKeepsThePerKindCountsAndDropsTheUnitTotalsLine() {
     show(state())
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText("In progress"))
 
     compose.onNodeWithTag("stats.inProgress.ANIME").assertTextEquals("1")
     compose.onNodeWithTag("stats.inProgress.MANGA").assertTextEquals("1")
@@ -239,7 +378,7 @@ class StatsUiTest {
         mapOf(
           2024 to months(anime = emptyMap(), manga = mapOf(1 to 1), book = emptyMap()),
           2025 to months(anime = mapOf(2 to 2), manga = emptyMap(), book = emptyMap()),
-          2026 to months(anime = mapOf(1 to 1), manga = mapOf(2 to 1), book = mapOf(3 to 1)),
+          2026 to months(anime = mapOf(1 to 1), manga = mapOf(1 to 1), book = mapOf(3 to 1)),
         ),
     )
 
