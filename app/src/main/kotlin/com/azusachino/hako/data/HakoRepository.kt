@@ -1183,7 +1183,10 @@ private fun SyncState.applyingDrain(
  * AC-58: the newest time the linked entries give an item the owner never edited, or `null` when
  * nothing was read for it. [before] is the item as it stood ahead of the pull. An entry that
  * repeats what its link had confirmed counts only up to the date the item already had, so a tracker
- * that moves its own time cannot move the work; it can still correct a date that is too late.
+ * that moves its own time cannot move the work; it can still correct a date that is too late. When
+ * this pull moved the item's status or progress, the result is never earlier than [before]'s own
+ * `updatedAt`: a changed entry on a tracker whose clock runs behind still keeps the date the work
+ * already had.
  */
 private fun Item.activityTime(before: Item?, now: Instant): Instant? {
   val (repeated, changed) =
@@ -1199,7 +1202,8 @@ private fun Item.activityTime(before: Item?, now: Instant): Instant? {
   val times =
     changed.map { it.confirmed!!.updatedAt } +
       repeated.map { minOf(it.confirmed!!.updatedAt, limit) }
-  return times.maxOrNull()?.let { minOf(it, now) }
+  val best = times.maxOrNull()?.let { minOf(it, now) } ?: return null
+  return if (moved) maxOf(best, before!!.updatedAt) else best
 }
 
 /** One confirmed entry, as the pull read it plus whatever only [stored] still had. */
