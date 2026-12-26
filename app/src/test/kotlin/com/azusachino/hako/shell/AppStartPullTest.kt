@@ -258,9 +258,20 @@ class AppStartPullTest {
   private object NoTrending : TrendingSource {
     override suspend fun trending(limit: Int, offset: Int) = error("unread")
 
-    override suspend fun trendingAniList(page: Int, perPage: Int) = error("unread")
+    override suspend fun trendingAniList(
+      page: Int,
+      perPage: Int,
+      season: String?,
+      seasonYear: Int?,
+    ) = error("unread")
 
-    override suspend fun tagged(tag: String, limit: Int, offset: Int) = error("unread")
+    override suspend fun tagged(
+      tag: String?,
+      limit: Int,
+      offset: Int,
+      airDateFrom: String?,
+      airDateTo: String?,
+    ) = error("unread")
 
     override suspend fun calendar() = error("unread")
   }

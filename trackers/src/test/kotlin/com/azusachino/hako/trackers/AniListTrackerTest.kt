@@ -267,6 +267,83 @@ class AniListTrackerTest {
     assertTrendingRequest(request, """{"page": 1, "perPage": 24}""")
   }
 
+  /**
+   * AC-91: a seasonal browse sends AniList's `MediaSeason` and year as `season:`/`seasonYear:`
+   * arguments on `media(type: ANIME, ...)`.
+   */
+  @Test
+  fun trendingWithASeasonAsksSeasonAndYear() {
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("trending-anime.json")))
+    val result = runBlocking {
+      fake.tracker.trending(page = 1, perPage = 24, season = "FALL", seasonYear = 2026)
+    }
+
+    assertTrue(result is TrackerResult.Ok)
+    val request = fake.requests.single()
+    assertEquals(
+      TRENDING_SEASON_QUERY.normalized(),
+      Json.parseToJsonElement(request.body)
+        .jsonObject
+        .getValue("query")
+        .jsonPrimitive
+        .content
+        .normalized(),
+    )
+    assertEquals(
+      json("""{"page": 1, "perPage": 24, "season": "FALL", "seasonYear": 2026}"""),
+      Json.parseToJsonElement(request.body).jsonObject.getValue("variables"),
+    )
+  }
+
+  /** AC-91: a whole year sends `seasonYear` alone, with no `season` argument or variable. */
+  @Test
+  fun trendingWithAWholeYearAsksSeasonYearAlone() {
+    val fake =
+      FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("trending-anime-empty.json")))
+    val result = runBlocking { fake.tracker.trending(page = 1, perPage = 24, seasonYear = 2026) }
+
+    assertEquals(TrackerResult.Ok(emptyList<Candidate>()), result)
+    val request = fake.requests.single()
+    assertEquals(
+      TRENDING_YEAR_QUERY.normalized(),
+      Json.parseToJsonElement(request.body)
+        .jsonObject
+        .getValue("query")
+        .jsonPrimitive
+        .content
+        .normalized(),
+    )
+    assertEquals(
+      json("""{"page": 1, "perPage": 24, "seasonYear": 2026}"""),
+      Json.parseToJsonElement(request.body).jsonObject.getValue("variables"),
+    )
+  }
+
+  /** AC-91: an undated work still maps — `startDate: null` reads as no year, not a failure. */
+  @Test
+  fun trendingKeepsAWorkWithNoStartDate() {
+    val body =
+      """{"data": {"Page": {"media": [{"id": 3001, "title": {"romaji": "Undated", "english": null, "native": ""}, "coverImage": {"extraLarge": null, "large": null}, "episodes": null, "startDate": null}]}}}"""
+    val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Ok(
+        listOf(
+          Candidate(
+            "3001",
+            "Undated",
+            alternateTitle = null,
+            titles = Titles(romaji = "Undated"),
+            year = null,
+          ),
+        ),
+      ),
+      runBlocking {
+        fake.tracker.trending(page = 1, perPage = 24, season = "WINTER", seasonYear = 2026)
+      },
+    )
+  }
+
   /** An empty trending page is an empty answer, the grid's end-of-pages sign — not a failure. */
   @Test
   fun trendingOfAnEmptyPageIsEmpty() {
@@ -734,6 +811,20 @@ private val TRENDING_QUERY =
   "query (\$page: Int, \$perPage: Int) { Page(page: \$page, perPage: \$perPage) { " +
     "media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { id title { romaji english native } " +
     "coverImage { extraLarge large } episodes } } }"
+
+/** AC-91: a seasonal browse on `season` and `seasonYear`. */
+private val TRENDING_SEASON_QUERY =
+  "query (\$page: Int, \$perPage: Int, \$season: MediaSeason, \$seasonYear: Int) { " +
+    "Page(page: \$page, perPage: \$perPage) { " +
+    "media(type: ANIME, season: \$season, seasonYear: \$seasonYear, isAdult: false) { " +
+    "id title { romaji english native } coverImage { extraLarge large } episodes } } }"
+
+/** AC-91: a whole-year browse on `seasonYear` alone. */
+private val TRENDING_YEAR_QUERY =
+  "query (\$page: Int, \$perPage: Int, \$seasonYear: Int) { " +
+    "Page(page: \$page, perPage: \$perPage) { " +
+    "media(type: ANIME, seasonYear: \$seasonYear, isAdult: false) { " +
+    "id title { romaji english native } coverImage { extraLarge large } episodes } } }"
 
 /** `MediaList`: the viewer's own entry for one media; AniList never infers the account. */
 private val ENTRY_QUERY =

@@ -610,11 +610,20 @@ class HomePresenterTest {
         override suspend fun trending(limit: Int, offset: Int) =
           TrackerResult.Ok(emptyList<Candidate>())
 
-        override suspend fun trendingAniList(page: Int, perPage: Int) =
-          TrackerResult.Ok(emptyList<Candidate>())
+        override suspend fun trendingAniList(
+          page: Int,
+          perPage: Int,
+          season: String?,
+          seasonYear: Int?,
+        ) = TrackerResult.Ok(emptyList<Candidate>())
 
-        override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-          TrackerResult.Ok(emptyList<Candidate>())
+        override suspend fun tagged(
+          tag: String?,
+          limit: Int,
+          offset: Int,
+          airDateFrom: String?,
+          airDateTo: String?,
+        ) = TrackerResult.Ok(emptyList<Candidate>())
 
         override suspend fun calendar() = TrackerResult.Ok(emptyMap<Int, List<Candidate>>())
       }

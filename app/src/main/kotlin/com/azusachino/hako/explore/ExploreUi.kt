@@ -176,14 +176,20 @@ private val ANIME_TAGS =
 private fun SectionHeader(state: ExploreScreen.State) {
   // The scroll's own 16dp content padding covers the edges; only rhythm stays here.
   Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
       Text(
         text = state.sectionTitle,
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.weight(1f).testTag("explore.sectionHeader"),
       )
-      // AniList's trending has no tags: the menu is Bangumi's own control (design.md §5.3).
+      // AC-91: the period menu works on both sources; the tag menu is Bangumi's own (design §5.3).
+      PeriodMenu(state.period, state.years) {
+        state.eventSink(ExploreScreen.Event.SelectPeriod(it))
+      }
       if (state.source == ExploreScreen.Source.BANGUMI) {
         TagMenu(state.selectedTag) { state.eventSink(ExploreScreen.Event.SelectTag(it)) }
       }
@@ -231,6 +237,102 @@ private fun SourceSwitch(
       modifier = Modifier.testTag("explore.sourceAniList"),
     ) {
       Text("AniList")
+    }
+  }
+}
+
+/**
+ * AC-91's period menu beside the tag menu: one button reading *Any time*, `2026` or `Fall 2026`
+ * that opens a stock [DropdownMenu] of *Any time* and the years newest first from next year back to
+ * 1990; choosing a year shows that year's *All year* and four seasons, and picking one closes the
+ * menu with that period. A change restarts the presenter's paging and retitles the section.
+ */
+@Composable
+private fun PeriodMenu(
+  period: ExploreScreen.Period?,
+  years: List<Int>,
+  onSelect: (ExploreScreen.Period?) -> Unit,
+) {
+  var expanded by remember { mutableStateOf(false) }
+  var chosenYear by remember { mutableStateOf<Int?>(null) }
+  Box {
+    FilledTonalButton(
+      onClick = {
+        chosenYear = null
+        expanded = true
+      },
+      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+      modifier = Modifier.testTag("explore.periodMenu"),
+    ) {
+      Text(
+        text = period?.label ?: "Any time",
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    DropdownMenu(
+      expanded = expanded,
+      onDismissRequest = {
+        expanded = false
+        chosenYear = null
+      },
+    ) {
+      val year = chosenYear
+      if (year == null) {
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = "Any time",
+              color = selectedColor(period == null),
+            )
+          },
+          onClick = {
+            expanded = false
+            onSelect(null)
+          },
+          modifier = Modifier.testTag("explore.period.anyTime"),
+        )
+        years.forEach { option ->
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = option.toString(),
+                color = selectedColor(period?.year == option),
+              )
+            },
+            onClick = { chosenYear = option },
+            modifier = Modifier.testTag("explore.period.year.$option"),
+          )
+        }
+      } else {
+        DropdownMenuItem(
+          text = { Text("All year", color = selectedColor(period == ExploreScreen.Period(year))) },
+          onClick = {
+            expanded = false
+            chosenYear = null
+            onSelect(ExploreScreen.Period(year))
+          },
+          modifier = Modifier.testTag("explore.period.allYear"),
+        )
+        ExploreScreen.Season.entries.forEach { season ->
+          val option = ExploreScreen.Period(year, season)
+          DropdownMenuItem(
+            text = { Text(season.label, color = selectedColor(period == option)) },
+            onClick = {
+              expanded = false
+              chosenYear = null
+              onSelect(option)
+            },
+            modifier = Modifier.testTag("explore.period.season.${season.name}"),
+          )
+        }
+        DropdownMenuItem(
+          text = { Text("Years") },
+          onClick = { chosenYear = null },
+          modifier = Modifier.testTag("explore.period.years"),
+        )
+      }
     }
   }
 }

@@ -365,6 +365,19 @@ defaulting to today. Each day is a 12dp-gap grid of timeline-card rows
 display model; hako shows only the current week (Kazumi's season sheet is
 *not* adopted for v0.4 — the owner's calendar interest is "what airs today",
 and the season archive is a documented non-goal until asked for).
+*(AC-91, #98: the owner asked for year and season narrowing, so the Explore
+period menu now picks a year or one of its seasons on both sources. It is a
+48dp-period button beside the tag menu reading *Any time*, `2026` or
+`Fall 2026`, opening a `DropdownMenu` of years newest first from next year back
+to 1990 and, for a chosen year, *All year* plus *Winter*, *Spring*, *Summer* and
+*Fall* — not Kazumi's 20-year sheet. Bangumi narrows `/v0/search/subjects`
+with the documented `filter.air_date` comparison strings (`>=`, `<`), with the
+`tag` filter only when a tag is chosen; AniList narrows with
+`media(type: ANIME, season:, seasonYear:)` or `seasonYear` alone. Both sources
+use Winter January–March, Spring April–June, Summer July–September and Fall
+October–December — AniList's `MediaSeason` documentation lists the same
+starting months, not a December Winter — and the section title names the
+chosen period.)*
 *(Slice 3 as landed: the section sits above the trending grid — the grid loads
 more forever, so anything beneath it is unreachable — and the selected day
 renders as one horizontal row of the same 0.65 poster cards at a fixed ~120dp

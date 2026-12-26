@@ -119,11 +119,20 @@ object DataProviders {
     object : TrendingSource {
       override suspend fun trending(limit: Int, offset: Int) = bangumi.trending(limit, offset)
 
-      override suspend fun trendingAniList(page: Int, perPage: Int) =
-        aniList.trending(page = page, perPage = perPage)
+      override suspend fun trendingAniList(
+        page: Int,
+        perPage: Int,
+        season: String?,
+        seasonYear: Int?,
+      ) = aniList.trending(page = page, perPage = perPage, season = season, seasonYear = seasonYear)
 
-      override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-        bangumi.tagged(tag, limit, offset)
+      override suspend fun tagged(
+        tag: String?,
+        limit: Int,
+        offset: Int,
+        airDateFrom: String?,
+        airDateTo: String?,
+      ) = bangumi.tagged(tag, limit, offset, airDateFrom, airDateTo)
 
       override suspend fun calendar() = bangumi.calendar()
     }

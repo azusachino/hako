@@ -161,7 +161,13 @@ class BangumiTracker(
    * `Page<Subject>` search maps, so a tagged card carries both names, the widest cover and the
    * episode count, and opens the flow a search result opens.
    */
-  suspend fun tagged(tag: String, limit: Int, offset: Int): TrackerResult<List<Candidate>> =
+  suspend fun tagged(
+    tag: String?,
+    limit: Int,
+    offset: Int,
+    airDateFrom: String? = null,
+    airDateTo: String? = null,
+  ): TrackerResult<List<Candidate>> =
     call(
       "",
       HttpMethod.Post,
@@ -173,10 +179,20 @@ class BangumiTracker(
           "filter",
           buildJsonObject {
             put("type", buildJsonArray { add(JsonPrimitive(SUBJECT_ANIME)) })
-            put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
+            // AC-91: with no tag chosen the filter is sent without a `tag` key at all.
+            if (tag != null) put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
             // An unranked subject reads as rank 0, and sort:rank would lead with it; this
             // comparison keeps the grid on ranked subjects only.
             put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
+            if (airDateFrom != null || airDateTo != null) {
+              put(
+                "air_date",
+                buildJsonArray {
+                  airDateFrom?.let { add(JsonPrimitive(">=$it")) }
+                  airDateTo?.let { add(JsonPrimitive("<$it")) }
+                },
+              )
+            }
             put("nsfw", false)
           },
         )

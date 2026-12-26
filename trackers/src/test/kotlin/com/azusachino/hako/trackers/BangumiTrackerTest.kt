@@ -1153,6 +1153,64 @@ class BangumiTrackerTest {
     )
   }
 
+  /**
+   * AC-91: a chosen period sends the OpenAPI document's `filter.air_date` comparison strings and
+   * still combines the tag when one is chosen.
+   */
+  @Test
+  fun taggedWithAPeriodSendsAirDateRangeAndKeepsTheTag() {
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, fixture("tagged-anime.json")))
+    val result = runBlocking {
+      fake.tracker.tagged(
+        tag = "日常",
+        limit = 24,
+        offset = 0,
+        airDateFrom = "2026-10-01",
+        airDateTo = "2027-01-01",
+      )
+    }
+
+    assertTrue(result is TrackerResult.Ok)
+    assertEquals(
+      json(
+        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "tag": ["日常"], "rank": [">0"], "air_date": [">=2026-10-01", "<2027-01-01"], "nsfw": false}}""",
+      ),
+      json(fake.requests.single().body),
+    )
+  }
+
+  /**
+   * AC-91: with a period but no tag the filter carries `air_date` and no `tag` key at all, and an
+   * undated subject (`"date": null`) still maps without breaking the page.
+   */
+  @Test
+  fun taggedWithAPeriodAndNoTagOmitsTagAndKeepsUndatedWorks() {
+    val body =
+      """{"data": [{"id": 1001, "type": 2, "name": "Undated", "name_cn": "", "date": null}, {"id": 1002, "type": 2, "name": "Dated", "name_cn": "", "date": "2026-10-03"}], "total": 2}"""
+    val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
+    val result = runBlocking {
+      fake.tracker.tagged(
+        tag = null,
+        limit = 24,
+        offset = 0,
+        airDateFrom = "2026-10-01",
+        airDateTo = "2027-01-01",
+      )
+    }
+
+    val candidates = ok(result)
+    assertEquals(
+      listOf(null, 2026),
+      candidates.map { it.year },
+    )
+    assertEquals(
+      json(
+        """{"keyword": "", "sort": "rank", "filter": {"type": [2], "rank": [">0"], "air_date": [">=2026-10-01", "<2027-01-01"], "nsfw": false}}""",
+      ),
+      json(fake.requests.single().body),
+    )
+  }
+
   /** An offset past the end is an empty page, which is how paging stops; the ask is carried. */
   @Test
   fun taggedOfAnEmptyPageIsEmpty() {
