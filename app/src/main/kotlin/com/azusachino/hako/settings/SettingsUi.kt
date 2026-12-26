@@ -13,10 +13,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +61,9 @@ class SettingsUi : Ui<SettingsScreen.State> {
           group.rows.forEachIndexed { index, row ->
             if (index > 0) HorizontalDivider()
             ListItem(
+              // AC-92: the row lets the group's TonalCard show through, so every row sits on the
+              // card's color instead of painting a band of its own over it.
+              colors = ListItemDefaults.colors(containerColor = Color.Transparent),
               supportingContent = { Text(row.value) },
               leadingContent = {
                 // The title names the row, so the glyph stays decorative.

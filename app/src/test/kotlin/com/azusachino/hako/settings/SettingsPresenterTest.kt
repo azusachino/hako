@@ -1,8 +1,14 @@
 package com.azusachino.hako.settings
 
+import android.content.Context
 import com.azusachino.hako.BuildConfig
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.data.FakeScheduler
+import com.azusachino.hako.data.FakeTracker
+import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.data.newDatabase
+import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.settings.about.AboutScreen
 import com.azusachino.hako.settings.appearance.AppearanceScreen
 import com.azusachino.hako.settings.backup.BackupScreen
@@ -14,13 +20,16 @@ import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 /**
  * AC-46 and AC-92: the Settings index is three groups — Display (Appearance), Sync (Trackers, then
@@ -31,6 +40,20 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class SettingsPresenterTest {
   @get:Rule val folder = TemporaryFolder()
+
+  private lateinit var context: Context
+  private lateinit var database: HakoDatabase
+
+  @Before
+  fun setUp() {
+    context = RuntimeEnvironment.getApplication()
+    database = newDatabase(context)
+  }
+
+  @After
+  fun tearDown() {
+    database.close()
+  }
 
   private fun row(state: SettingsScreen.State, section: SettingsSection): SettingsScreen.Row =
     state.groups.flatMap { it.rows }.first { it.section == section }
@@ -118,7 +141,8 @@ class SettingsPresenterTest {
       val state = awaitState {
         row(it, SettingsSection.APPEARANCE).value == "Dark · Blue" &&
           row(it, SettingsSection.BACKUP).value == "Every day" &&
-          row(it, SettingsSection.SYNC).value == "Every 6 hours · Wi-Fi only"
+          row(it, SettingsSection.SYNC).value == "Every 6 hours · Wi-Fi only" &&
+          row(it, SettingsSection.TRACKERS).value == "2 of 3 signed in"
       }
 
       assertEquals("Dark · Blue", row(state, SettingsSection.APPEARANCE).value)
@@ -130,6 +154,40 @@ class SettingsPresenterTest {
       assertFalse(shown.any { (_, value) -> value.contains("private-account") })
       cancelAndIgnoreRemainingEvents()
     }
+  }
+
+  /**
+   * AC-92: the row re-reads the stored sign-ins on the same change signal as the shell, so signing
+   * in and out while the index is on screen moves the count without a recomposition-time decrypt.
+   */
+  @Test
+  fun signingInAndOutWhileTheIndexIsOnScreenChangesTheCount() = runTest {
+    val tokens = TokenStore(folder.newFolder("tokens"))
+    val tracker = FakeTracker(TrackerId.BANGUMI)
+    val account =
+      testAccountSignIn(
+        tokens,
+        trackers = mapOf(TrackerId.BANGUMI to tracker),
+        repository =
+          newRepository(database, FakeScheduler(), mapOf(TrackerId.BANGUMI to tracker), tokens),
+      )
+
+    settingsIndexPresenter(FakeNavigator(SettingsScreen), tokens = tokens, accountSignIn = account)
+      .test {
+        val none = awaitState { row(it, SettingsSection.TRACKERS).value == "0 of 3 signed in" }
+        assertEquals("0 of 3 signed in", row(none, SettingsSection.TRACKERS).value)
+
+        account.signIn(TrackerId.BANGUMI, "test-token")
+
+        val one = awaitState { row(it, SettingsSection.TRACKERS).value == "1 of 3 signed in" }
+        assertEquals("1 of 3 signed in", row(one, SettingsSection.TRACKERS).value)
+
+        account.signOut(TrackerId.BANGUMI)
+
+        val out = awaitState { row(it, SettingsSection.TRACKERS).value == "0 of 3 signed in" }
+        assertEquals("0 of 3 signed in", row(out, SettingsSection.TRACKERS).value)
+        cancelAndIgnoreRemainingEvents()
+      }
   }
 
   /** AC-92: Dynamic is named as the color, in the Appearance page's words. */

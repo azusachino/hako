@@ -26,6 +26,10 @@ import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.search.SearchUi
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.SettingsGroup
+import com.azusachino.hako.settings.SettingsScreen
+import com.azusachino.hako.settings.SettingsSection
+import com.azusachino.hako.settings.SettingsUi
 import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.settings.ThemeMode
 import com.azusachino.hako.shell.CollectionScreen
@@ -49,7 +53,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * AC-82: visual regression tests for hako's main screens in light and dark mode (16 images).
+ * AC-82: visual regression tests for hako's main screens in light and dark mode (18 images).
  *
  * Every test renders the screen's real `Ui` inside [HakoTheme] with the default preset, a
  * hand-written fixed state, invented titles, local cover placeholders (`coverUrl = null`, zero
@@ -164,6 +168,18 @@ class ScreenScreenshotsTest {
   fun statsDark() =
     capture("stats_dark", dark = true) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
 
+  @Test
+  fun settingsLight() =
+    capture("settings_light", dark = false) {
+      SettingsUi().Content(settingsState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun settingsDark() =
+    capture("settings_dark", dark = true) {
+      SettingsUi().Content(settingsState(), Modifier.fillMaxSize())
+    }
+
   private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
     compose.setContent {
       HakoTheme(
@@ -180,6 +196,33 @@ class ScreenScreenshotsTest {
     compose.onRoot().captureRoboImage("$name.png")
   }
 }
+
+private fun settingsState(): SettingsScreen.State =
+  SettingsScreen.State(
+    groups =
+      SettingsGroup.entries.map { group ->
+        SettingsScreen.Group(
+          group.title,
+          SettingsSection.entries
+            .filter { it.group == group }
+            .map { section ->
+              SettingsScreen.Row(
+                section,
+                section.title,
+                when (section) {
+                  SettingsSection.APPEARANCE -> "System · Dynamic"
+                  SettingsSection.TRACKERS -> "2 of 3 signed in"
+                  SettingsSection.SYNC -> "Every 24 hours · Wi-Fi only"
+                  SettingsSection.BACKUP ->
+                    "Every week · Last run failed: The backup folder's permission was lost. Choose the folder again."
+                  SettingsSection.ABOUT -> "1.2.3"
+                },
+              )
+            },
+        )
+      },
+    eventSink = {},
+  )
 
 private val FIXED_NOW: Instant = Instant.parse("2026-12-20T12:00:00Z")
 private val FIXED_TODAY: LocalDate = LocalDate.of(2026, 12, 20)
