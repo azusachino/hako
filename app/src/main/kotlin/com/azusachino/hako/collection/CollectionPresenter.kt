@@ -9,8 +9,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.PeriodFilter
+import com.azusachino.hako.core.model.ReleaseDate
+import com.azusachino.hako.core.model.Season
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
@@ -87,9 +91,37 @@ class CollectionPresenter(
     // AC-89: completed works are hidden in *All* until *Show completed* is tapped, and the choice
     // lasts for the visit only (never stored).
     var showCompleted by rememberSaveable { mutableStateOf(false) }
+    // AC-96: the release period chosen on the shelf, kept for the visit only and starting at *Any
+    // time*. Stored as saveable primitives so a rotation keeps the choice.
+    var periodYear by rememberSaveable { mutableStateOf<Int?>(null) }
+    var periodSeason by rememberSaveable { mutableStateOf<String?>(null) }
+    var periodNoDate by rememberSaveable { mutableStateOf(false) }
     val tab = chosenTab ?: settings.collectionTab
     val sort = settings.sortOrder
     val settled = library ?: Library()
+    val period: PeriodFilter? =
+      when {
+        periodNoDate -> PeriodFilter.NoDate
+        periodYear != null ->
+          PeriodFilter.Year(periodYear!!, periodSeason?.let { Season.valueOf(it) })
+        else -> null
+      }
+    // AC-96: each work's release date is derived once per library change, never per redraw, so a
+    // 2200-work shelf stays quick. A work with no dated link has no date.
+    val dates: Map<String, ReleaseDate?> =
+      remember(library) {
+        library?.items?.associate { it.id to ReleaseDate.of(it.links) }.orEmpty()
+      }
+    val years =
+      remember(dates, kind) {
+        settled.items
+          .filter { it.holds(kind) }
+          .mapNotNull { dates[it.id]?.year }
+          .distinct()
+          .sortedDescending()
+      }
+    val hasUndated =
+      remember(dates, kind) { settled.items.any { it.holds(kind) && dates[it.id] == null } }
 
     // AC-14: the pull runs in WorkManager, so the indicator stops after a beat rather than
     // spinning on a pull that changed nothing.
@@ -109,15 +141,33 @@ class CollectionPresenter(
       gridSize = settings.gridSize,
       progressBadges = settings.progressBadges,
       showCompleted = showCompleted,
+      period = period,
+      years = years,
+      hasUndated = hasUndated,
       hiddenCompletedMatches = settled.hiddenCompletedMatches(tab, kind, query, showCompleted),
-      counts = settled.counts(kind, showCompleted),
-      entries = settled.shelf(tab, kind, query, sort, showCompleted),
+      emptyByPeriod =
+        period != null &&
+          settled.shelf(tab, kind, query, sort, showCompleted, period, dates).isEmpty() &&
+          settled.items.any {
+            tab.holds(it, showCompleted) && it.holds(kind) && it.matches(settled, query)
+          },
+      counts = settled.counts(kind, showCompleted, period, dates),
+      entries = settled.shelf(tab, kind, query, sort, showCompleted, period, dates),
       refreshing = refreshing,
       loaded = library != null,
       eventSink = { event ->
         when (event) {
           is CollectionScreen.Event.SelectTab -> chosenTab = event.tab
-          is CollectionScreen.Event.SelectKind -> kind = event.kind
+          is CollectionScreen.Event.SelectKind -> {
+            // AC-96: leaving *Anime* with a season chosen keeps its year, in one atomic snapshot
+            // so no frame draws the season under the new kind.
+            Snapshot.withMutableSnapshot {
+              kind = event.kind
+              if (event.kind != Kind.ANIME && periodYear != null && periodSeason != null) {
+                periodSeason = null
+              }
+            }
+          }
           is CollectionScreen.Event.Query -> query = event.text
           is CollectionScreen.Event.SelectSort ->
             // AC-92: the sort is the owner's, not this visit's — it is written where the settings
@@ -133,6 +183,26 @@ class CollectionPresenter(
           is CollectionScreen.Event.SetProgressBadges ->
             scope.launch { store.update { it.copy(progressBadges = event.enabled) } }
           is CollectionScreen.Event.SetShowCompleted -> showCompleted = event.show
+          is CollectionScreen.Event.SelectPeriod ->
+            Snapshot.withMutableSnapshot {
+              when (val chosen = event.period) {
+                null -> {
+                  periodYear = null
+                  periodSeason = null
+                  periodNoDate = false
+                }
+                PeriodFilter.NoDate -> {
+                  periodNoDate = true
+                  periodYear = null
+                  periodSeason = null
+                }
+                is PeriodFilter.Year -> {
+                  periodNoDate = false
+                  periodYear = chosen.year
+                  periodSeason = chosen.season?.name
+                }
+              }
+            }
           is CollectionScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
           is CollectionScreen.Event.SetStatus ->
             scope.launch { repository.log(event.itemId, status = event.status) }
@@ -155,9 +225,14 @@ class CollectionPresenter(
  * the counts narrow live with the kind filter and *All* counts only what it shows — completed works
  * included only while [showCompleted] is on. The search text does not change the counts.
  */
-private fun Library.counts(kind: Kind?, showCompleted: Boolean): Map<CollectionTab, Int> =
+private fun Library.counts(
+  kind: Kind?,
+  showCompleted: Boolean,
+  period: PeriodFilter?,
+  dates: Map<String, ReleaseDate?>,
+): Map<CollectionTab, Int> =
   CollectionTab.entries.associateWith { tab ->
-    items.count { tab.holds(it, showCompleted) && it.holds(kind) }
+    items.count { tab.holds(it, showCompleted) && it.holds(kind) && it.holds(period, dates) }
   }
 
 /**
@@ -186,9 +261,16 @@ private fun Library.shelf(
   query: String,
   order: SortOrder,
   showCompleted: Boolean,
+  period: PeriodFilter?,
+  dates: Map<String, ReleaseDate?>,
 ): List<CollectionScreen.Entry> =
   items
-    .filter { tab.holds(it, showCompleted) && it.holds(kind) && it.matches(this, query) }
+    .filter {
+      tab.holds(it, showCompleted) &&
+        it.holds(kind) &&
+        it.matches(this, query) &&
+        it.holds(period, dates)
+    }
     .sortedWith(order.order(this))
     .map { item ->
       CollectionScreen.Entry(
@@ -218,6 +300,13 @@ private fun CollectionTab.holds(item: Item, showCompleted: Boolean): Boolean =
 
 /** AC-65: a null filter is *All*; anything else narrows the tab to that kind. */
 private fun Item.holds(kind: Kind?): Boolean = kind == null || this.kind == kind
+
+/**
+ * AC-96: *Any time* holds everything; a year holds any date in it, a season only a date with a
+ * month in it, and *No date* only a work with none.
+ */
+private fun Item.holds(period: PeriodFilter?, dates: Map<String, ReleaseDate?>): Boolean =
+  period == null || period.matches(dates[id])
 
 /**
  * AC-65's inline search: the display title, the stored title, and every `Titles` language —

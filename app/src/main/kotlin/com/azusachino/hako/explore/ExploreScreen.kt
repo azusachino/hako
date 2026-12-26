@@ -44,12 +44,10 @@ data object ExploreScreen : Screen {
 
   /**
    * One chosen period: a whole [year], or one [season] of it; its label reads `2026` or `Fall 2026`
-   * on the menu button and in the section title.
+   * on the menu button and in the section title. AC-96 moves the type to `:core` so Collection and
+   * Explore share it.
    */
-  data class Period(val year: Int, val season: Season? = null) {
-    val label: String
-      get() = season?.let { "${it.label} $year" } ?: year.toString()
-  }
+  typealias Period = com.azusachino.hako.core.model.PeriodFilter.Year
 
   data class State(
     /** The loaded cards, in the tracker's ranked order, one page after another. */
