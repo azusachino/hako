@@ -9,16 +9,25 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,7 +35,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slack.circuit.foundation.animation.AnimatedNavDecorator
 import com.slack.circuit.foundation.animation.AnimatedNavEvent
@@ -98,11 +110,84 @@ import kotlin.math.abs
 internal class HakoNavDecoratorFactory(
   private val sharedTransitionScope: SharedTransitionScope,
   private val flightTracker: CoverFlightTracker,
+  private val topBarMotion: TopBarMotion,
   private val animationsEnabled: Boolean,
 ) : AnimatedNavDecorator.Factory {
   override fun <T : NavArgument> create(): AnimatedNavDecorator<T, *> =
-    HakoNavDecorator(sharedTransitionScope, flightTracker, animationsEnabled)
+    HakoNavDecorator(sharedTransitionScope, flightTracker, topBarMotion, animationsEnabled)
 }
+
+/**
+ * The shell's top bar while screens change (#86). The bar belongs to a tab's root page, so it
+ * slides and fades with that page instead of leaving the layout at once; between two tabs it stays
+ * still. The decorator derives it from the transition that moves the pages, so a held back gesture
+ * drives both.
+ */
+@Stable
+internal class TopBarMotion {
+  /** Whether a root page is on screen, moving or not. */
+  var shown by mutableStateOf(true)
+    private set
+
+  private var alpha by mutableStateOf<State<Float>?>(null)
+  private var offsetPx by mutableStateOf<State<Float>?>(null)
+
+  /** The bar's modifier; it reads the motion while drawing, so a frame recomposes nothing. */
+  val modifier: Modifier = Modifier.graphicsLayer {
+    alpha = this@TopBarMotion.alpha?.value ?: 1f
+    translationX = offsetPx?.value ?: 0f
+  }
+
+  @Composable
+  fun Follow(transition: Transition<out AnimatedNavState>, axisOffsetPx: Int) {
+    shown = transition.currentState.navStack.isAtRoot || transition.targetState.navStack.isAtRoot
+    alpha =
+      transition.animateFloat(
+        transitionSpec = {
+          val arriving = targetState.navStack.isAtRoot
+          when {
+            sameTab() && arriving -> tween(IN_MILLIS, OUT_MILLIS, LinearEasing)
+            sameTab() -> tween(OUT_MILLIS, easing = LinearEasing)
+            arriving -> tween(FADE_IN_MILLIS, FADE_OUT_MILLIS, LinearEasing)
+            else -> tween(FADE_OUT_MILLIS, easing = LinearEasing)
+          }
+        },
+        label = "TopBarAlpha",
+      ) {
+        if (it.navStack.isAtRoot) 1f else 0f
+      }
+    offsetPx =
+      transition.animateFloat(
+        transitionSpec = {
+          val arriving = targetState.navStack.isAtRoot
+          when {
+            sameTab() -> tween(AXIS_MILLIS, easing = if (arriving) Arriving else Leaving)
+            // A tab change slides nothing: the bar moves aside only once it has faded out.
+            else -> snap(if (arriving) 0 else FADE_OUT_MILLIS)
+          }
+        },
+        label = "TopBarOffset",
+      ) {
+        if (it.navStack.isAtRoot) 0f else -axisOffsetPx.toFloat()
+      }
+  }
+
+  private fun Transition.Segment<out AnimatedNavState>.sameTab(): Boolean =
+    initialState.navStack.rootItem == targetState.navStack.rootItem
+}
+
+/** The space a tab's root page leaves for the shell's top bar, which is drawn over it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun topBarHeight(): Dp =
+  TopAppBarDefaults.TopAppBarExpandedHeight +
+    TopAppBarDefaults.windowInsets.asPaddingValues().calculateTopPadding()
+
+private val NavStackList<out NavArgument>.isAtRoot: Boolean
+  get() = !backwardItems.iterator().hasNext()
+
+private val NavStackList<out NavArgument>.rootItem: NavArgument
+  get() = backwardItems.lastOrNull() ?: active
 
 /**
  * The M3 motion tokens this decorator implements: the shared-axis distance and durations, and
@@ -117,6 +202,8 @@ private const val FADE_IN_START_SCALE = 0.92f
 
 /** M3's fade-through threshold: the outgoing alpha reaches 0 at 35% of the transition. */
 private const val FADE_THRESHOLD = 0.35f
+private const val OUT_MILLIS = (AXIS_MILLIS * FADE_THRESHOLD).toInt()
+private const val IN_MILLIS = AXIS_MILLIS - OUT_MILLIS
 
 /**
  * Material 3's emphasized easing pair for directional motion: the screen arriving decelerates into
@@ -133,6 +220,7 @@ private data class HakoNavState<T : NavArgument>(override val navStack: NavStack
 private class HakoNavDecorator<T : NavArgument>(
   private val sharedTransitionScope: SharedTransitionScope,
   private val flightTracker: CoverFlightTracker,
+  private val topBarMotion: TopBarMotion,
   private val animationsEnabled: Boolean,
 ) : AnimatedNavDecorator<T, HakoNavState<T>> {
   private var navigator: Navigator = Navigator.NoOp
@@ -202,6 +290,7 @@ private class HakoNavDecorator<T : NavArgument>(
       onBackCompleted = { navigator.pop() },
     )
     val transition = rememberTransition(seekable, label = "HakoNav")
+    topBarMotion.Follow(transition, axisOffsetPx)
     activeFlightKey =
       flightTracker.activeKeyFor(
         current = transition.currentState.navStack,
@@ -248,8 +337,6 @@ private class HakoNavDecorator<T : NavArgument>(
   private fun AnimatedContentTransitionScope<AnimatedNavState>.sharedAxis(
     push: Boolean,
   ): ContentTransform {
-    val outMillis = (AXIS_MILLIS * FADE_THRESHOLD).toInt()
-    val inMillis = AXIS_MILLIS - outMillis
     val offset = axisOffsetPx
     val (slideEnter, slideExit) =
       if (push) {
@@ -261,8 +348,8 @@ private class HakoNavDecorator<T : NavArgument>(
       }
     val depth = targetState.navStack.count().toFloat()
     return ContentTransform(
-      slideEnter + fadeIn(tween(inMillis, delayMillis = outMillis, easing = LinearEasing)),
-      slideExit + fadeOut(tween(outMillis, easing = LinearEasing)),
+      slideEnter + fadeIn(tween(IN_MILLIS, delayMillis = OUT_MILLIS, easing = LinearEasing)),
+      slideExit + fadeOut(tween(OUT_MILLIS, easing = LinearEasing)),
       depth,
       null,
     )
@@ -310,7 +397,12 @@ private class HakoNavDecorator<T : NavArgument>(
         )
       }
     CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
-      innerContent(targetState.navStack.active)
+      Box(
+        if (targetState.navStack.isAtRoot) Modifier.padding(top = topBarHeight()) else Modifier,
+        propagateMinConstraints = true,
+      ) {
+        innerContent(targetState.navStack.active)
+      }
     }
   }
 }
