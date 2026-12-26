@@ -10,6 +10,8 @@
   <string name="sync_sheet_pending">pending</string>
   <string name="sync_sheet_rate_limited">rate-limited, retrying in %1$d s</string>
   <string name="sync_sheet_unreachable">unreachable, retrying</string>
+  <string name="sync_sheet_server_error">server error (%1$d), retrying</string>
+  <string name="sync_sheet_unreadable">unreadable answer (%1$d), retrying</string>
   <string name="sync_sheet_rejected">write rejected</string>
   <string name="sync_sheet_sign_in_expired">sign-in expired</string>
 

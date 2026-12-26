@@ -524,7 +524,7 @@ class AniListTrackerTest {
     val fake = FakeAniList(Reply.Http(HttpStatusCode.OK, fixtureAniList("save-missing.json")))
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(200)),
       runBlocking { fake.tracker.write(TOKEN, "21", Kind.ANIME, Status.CURRENT, 3) },
     )
     assertRequest(

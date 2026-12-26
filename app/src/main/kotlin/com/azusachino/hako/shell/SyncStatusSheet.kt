@@ -41,6 +41,9 @@ sealed interface TrackerSyncStatus {
   /** The tracker could not be reached; rule 10's backoff schedules the next attempt. */
   data object Unreachable : TrackerSyncStatus
 
+  /** The tracker answered HTTP [status] with nothing usable; the same backoff retries it. */
+  data class BadAnswer(val status: Int) : TrackerSyncStatus
+
   /** The tracker refused the write; it needs the owner, and nothing retries it. */
   data object Rejected : TrackerSyncStatus
 
@@ -57,17 +60,20 @@ fun trackerSyncStatuses(
 
 /**
  * One tracker's state, the most severe thing its owed writes say: sign-in expired over rejected, a
- * rate limit (the shortest wait wins) over unreachable, any owed write pending, else synced.
+ * rate limit (the shortest wait wins) over a bad answer over unreachable, any owed write pending,
+ * else synced.
  */
 private fun Library.syncStatus(tracker: TrackerId): TrackerSyncStatus {
   val owed = items.mapNotNull { it.link(tracker)?.owed }
   val shortestRateLimit =
     owed.mapNotNull { it.failure as? TrackerFailure.RateLimited }.minByOrNull { it.retryAfter }
+  val badAnswer = owed.firstNotNullOfOrNull { it.failure as? TrackerFailure.BadAnswer }
   return when {
     tracker in signedOut || owed.any { it.failure == TrackerFailure.Unauthorized } ->
       TrackerSyncStatus.SignInExpired
     owed.any { it.failure is TrackerFailure.Rejected } -> TrackerSyncStatus.Rejected
     shortestRateLimit != null -> TrackerSyncStatus.RateLimited(shortestRateLimit.retryAfter)
+    badAnswer != null -> TrackerSyncStatus.BadAnswer(badAnswer.status)
     owed.any { it.failure == TrackerFailure.Transient } -> TrackerSyncStatus.Unreachable
     owed.isNotEmpty() -> TrackerSyncStatus.Pending
     else -> TrackerSyncStatus.Synced
@@ -112,6 +118,12 @@ private fun statusText(status: TrackerSyncStatus): String =
     is TrackerSyncStatus.RateLimited ->
       stringResource(R.string.sync_sheet_rate_limited, status.retryIn.inWholeSeconds)
     TrackerSyncStatus.Unreachable -> stringResource(R.string.sync_sheet_unreachable)
+    is TrackerSyncStatus.BadAnswer ->
+      stringResource(
+        if (status.status >= 500) R.string.sync_sheet_server_error
+        else R.string.sync_sheet_unreadable,
+        status.status,
+      )
     TrackerSyncStatus.Rejected -> stringResource(R.string.sync_sheet_rejected)
     TrackerSyncStatus.SignInExpired -> stringResource(R.string.sync_sheet_sign_in_expired)
   }

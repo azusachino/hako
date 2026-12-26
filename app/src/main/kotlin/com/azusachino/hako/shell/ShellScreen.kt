@@ -69,7 +69,9 @@ enum class SyncPill(val label: String) {
             write.failure is TrackerFailure.Rejected
         } -> FAILED
         owed.any { (_, write) ->
-          write.failure == TrackerFailure.Transient || write.failure is TrackerFailure.RateLimited
+          write.failure == TrackerFailure.Transient ||
+            write.failure is TrackerFailure.BadAnswer ||
+            write.failure is TrackerFailure.RateLimited
         } -> RETRYING
         owed.isNotEmpty() -> PENDING
         else -> SYNCED

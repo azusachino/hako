@@ -482,15 +482,16 @@ class HardcoverTracker(
       )
     }
     val data =
-      envelope?.data as? JsonObject ?: return TrackerResult.Failed(TrackerFailure.Transient)
+      envelope?.data as? JsonObject
+        ?: return TrackerResult.Failed(TrackerFailure.BadAnswer(status.value))
     return try {
       TrackerResult.Ok(decode(data))
     } catch (e: RejectedBody) {
       TrackerResult.Failed(TrackerFailure.Rejected(e.reason))
     } catch (e: SerializationException) {
-      TrackerResult.Failed(TrackerFailure.Transient)
+      TrackerResult.Failed(TrackerFailure.BadAnswer(status.value))
     } catch (e: MalformedBody) {
-      TrackerResult.Failed(TrackerFailure.Transient)
+      TrackerResult.Failed(TrackerFailure.BadAnswer(status.value))
     }
   }
 

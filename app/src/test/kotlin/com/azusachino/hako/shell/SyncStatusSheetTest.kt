@@ -139,6 +139,21 @@ class SyncStatusSheetTest {
     assertEquals(listOf(TrackerId.ANILIST to TrackerSyncStatus.Pending), pending)
   }
 
+  /** A tracker that answered badly says so with its status, instead of reading unreachable. */
+  @Test
+  fun aBadAnswerReadsItsStatus() {
+    val statuses =
+      trackerSyncStatuses(
+        library(
+          TrackerId.ANILIST,
+          OwedWrite(progress = 1, failure = TrackerFailure.BadAnswer(500)),
+        ),
+        signedIn = setOf(TrackerId.ANILIST),
+      )
+
+    assertEquals(listOf(TrackerId.ANILIST to TrackerSyncStatus.BadAnswer(500)), statuses)
+  }
+
   /** Nothing owed reads synced; a signed-out tracker gets no line at all. */
   @Test
   fun nothingOwedReadsSyncedAndOnlySignedInTrackersGetALine() {

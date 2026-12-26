@@ -475,7 +475,7 @@ class BangumiSignInTest {
     val result = RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
 
     // Rule 10 signs a tracker out on Unauthorized only.
-    assertEquals(TrackerResult.Failed(TrackerFailure.Transient), result)
+    assertEquals(TrackerResult.Failed(TrackerFailure.BadAnswer(503)), result)
     assertEquals(listOf(ACCESS_TOKEN), viewer.tokens)
     assertEquals(ACCESS_TOKEN, tokens.token(TrackerId.BANGUMI))
     assertEquals(originalGrant, tokens.grant(TrackerId.BANGUMI))

@@ -58,8 +58,8 @@ internal val anilistFailures: List<Pair<Reply, TrackerFailure>> =
     Reply.Http(HttpStatusCode.TooManyRequests, headers = headersOf(HttpHeaders.RetryAfter, "30")) to
       TrackerFailure.RateLimited(30.seconds),
     Reply.Http(HttpStatusCode.TooManyRequests) to TrackerFailure.RateLimited(60.seconds),
-    Reply.Http(HttpStatusCode.InternalServerError) to TrackerFailure.Transient,
-    Reply.Http(HttpStatusCode.BadGateway) to TrackerFailure.Transient,
+    Reply.Http(HttpStatusCode.InternalServerError) to TrackerFailure.BadAnswer(500),
+    Reply.Http(HttpStatusCode.BadGateway) to TrackerFailure.BadAnswer(502),
     Reply.NetworkDown() to TrackerFailure.Transient,
     Reply.Http(HttpStatusCode.BadRequest, fixtureAniList("error-validation.json")) to
       TrackerFailure.Rejected("Validation failed"),

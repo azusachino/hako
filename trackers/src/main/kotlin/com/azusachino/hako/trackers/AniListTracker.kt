@@ -346,13 +346,14 @@ class AniListTracker(
     val errors = envelope?.errors ?: emptyList()
     if (!status.isSuccess() || errors.isNotEmpty()) return TrackerResult.Failed(failure(errors))
     val data =
-      envelope?.data as? JsonObject ?: return TrackerResult.Failed(TrackerFailure.Transient)
+      envelope?.data as? JsonObject
+        ?: return TrackerResult.Failed(TrackerFailure.BadAnswer(status.value))
     return try {
       TrackerResult.Ok(decode(data))
     } catch (e: SerializationException) {
-      TrackerResult.Failed(TrackerFailure.Transient)
+      TrackerResult.Failed(TrackerFailure.BadAnswer(status.value))
     } catch (e: MalformedBody) {
-      TrackerResult.Failed(TrackerFailure.Transient)
+      TrackerResult.Failed(TrackerFailure.BadAnswer(status.value))
     }
   }
 

@@ -5,6 +5,7 @@ import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.accounts.HARDCOVER_TOKEN_PAGE
 import com.azusachino.hako.accounts.HardcoverSession
 import com.azusachino.hako.accounts.browserSignInBlocked
+import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
@@ -28,6 +29,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondOk
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -143,6 +145,76 @@ class TrackersPresenterTest {
     }
   }
 
+  /** AC-49: a tracker that has not answered yet holds back neither the page nor another row. */
+  @Test
+  fun theRowsDrawFromTheSavedAccountsWhileATrackerIsSlow() = runTest {
+    val slow = FakeTracker(TrackerId.BANGUMI).apply { viewerGate = CompletableDeferred() }
+    val quick = FakeTracker(TrackerId.ANILIST, viewerResult = TrackerResult.Ok(Viewer("new-name")))
+    val tokens = tokenStore()
+    tokens.save(TrackerId.BANGUMI, "test-token")
+    tokens.saveAccountName(TrackerId.BANGUMI, "saved-name")
+    tokens.save(TrackerId.ANILIST, "test-token")
+
+    presenter(listOf(slow, quick), tokens).test {
+      val state = awaitState { state -> state.rows.any { it.name == "new-name" } }
+
+      assertTrue(state.loaded)
+      assertEquals(listOf("saved-name", "new-name", "Sign in"), state.rows.map { it.supporting })
+      assertEquals("new-name", tokens.accountName(TrackerId.ANILIST))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-49: a tracker that is down says nothing about the token, so its row stays signed in. */
+  @Test
+  fun aTrackerThatIsDownKeepsItsRowSignedIn() = runTest {
+    val down =
+      FakeTracker(
+        TrackerId.BANGUMI,
+        viewerResult = TrackerResult.Failed(TrackerFailure.BadAnswer(502)),
+      )
+    val answered = FakeTracker(TrackerId.ANILIST, viewerResult = TrackerResult.Ok(Viewer("name")))
+    // AniList answers only after Bangumi has failed, so the state read is the one after both.
+    val gate = CompletableDeferred<Unit>().also { answered.viewerGate = it }
+    val tokens = tokenStore()
+    tokens.save(TrackerId.BANGUMI, "test-token")
+    tokens.save(TrackerId.ANILIST, "test-token")
+
+    presenter(listOf(down, answered), tokens).test {
+      awaitState { it.loaded }
+      gate.complete(Unit)
+      val state = awaitState { state -> state.rows.any { it.name == "name" } }
+
+      val row = state.rows.first { it.tracker == TrackerId.BANGUMI }
+      assertTrue(row.signedIn)
+      assertEquals("Signed in", row.supporting)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-49: a token the tracker refuses offers the sign-in again, whatever name was saved. */
+  @Test
+  fun aRefusedTokenTurnsTheRowToSignIn() = runTest {
+    val tracker =
+      FakeTracker(
+        TrackerId.ANILIST,
+        viewerResult = TrackerResult.Failed(TrackerFailure.Unauthorized),
+      )
+    val gate = CompletableDeferred<Unit>().also { tracker.viewerGate = it }
+    val tokens = tokenStore()
+    tokens.save(TrackerId.ANILIST, "test-token")
+    tokens.saveAccountName(TrackerId.ANILIST, "saved-name")
+
+    presenter(listOf(tracker), tokens).test {
+      awaitState { state -> state.rows.any { it.name == "saved-name" } }
+      gate.complete(Unit)
+      val state = awaitState { state -> state.rows.none { it.signedIn } }
+
+      assertTrue(state.rows.all { it.supporting == "Sign in" })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** AC-49: a signed-in row carries the account name, and its sheet is where Sign out lives. */
   @Test
   fun aSignedInRowOpensItsSheetAndSignsOut() = runTest {
@@ -153,7 +225,7 @@ class TrackersPresenterTest {
 
     presenter(listOf(tracker), tokens).test {
       val signedIn = awaitState { state ->
-        state.rows.any { it.tracker == TrackerId.ANILIST && it.signedIn }
+        state.rows.any { it.tracker == TrackerId.ANILIST && it.name != null }
       }
       assertEquals(
         "test-owner",
@@ -273,7 +345,8 @@ class TrackersPresenterTest {
       pasted.eventSink(TrackersScreen.Event.SignInWithToken(TrackerId.HARDCOVER))
 
       val signedIn = awaitState { state ->
-        state.sheet == null && state.rows.any { it.tracker == TrackerId.HARDCOVER && it.signedIn }
+        state.sheet == null &&
+          state.rows.any { it.tracker == TrackerId.HARDCOVER && it.name != null }
       }
       assertEquals(
         "hardcover-owner",
@@ -326,7 +399,7 @@ class TrackersPresenterTest {
 
     presenter(listOf(bangumi), tokens, navigator = navigator).test {
       val signedIn = awaitState { state ->
-        state.rows.any { it.tracker == TrackerId.BANGUMI && it.signedIn }
+        state.rows.any { it.tracker == TrackerId.BANGUMI && it.name != null }
       }
 
       signedIn.eventSink(TrackersScreen.Event.Tap(TrackerId.BANGUMI))
@@ -358,7 +431,7 @@ class TrackersPresenterTest {
 
     presenter(listOf(aniList), tokens, navigator = navigator).test {
       val signedIn = awaitState { state ->
-        state.rows.any { it.tracker == TrackerId.ANILIST && it.signedIn }
+        state.rows.any { it.tracker == TrackerId.ANILIST && it.name != null }
       }
 
       signedIn.eventSink(TrackersScreen.Event.Tap(TrackerId.ANILIST))
@@ -386,7 +459,7 @@ class TrackersPresenterTest {
 
     presenter(listOf(hardcover), tokens).test {
       val signedIn = awaitState { state ->
-        state.rows.any { it.tracker == TrackerId.HARDCOVER && it.signedIn }
+        state.rows.any { it.tracker == TrackerId.HARDCOVER && it.name != null }
       }
 
       signedIn.eventSink(TrackersScreen.Event.Tap(TrackerId.HARDCOVER))

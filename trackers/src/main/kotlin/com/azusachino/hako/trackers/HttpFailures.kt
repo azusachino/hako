@@ -29,7 +29,7 @@ internal object HttpFailures {
       status == HttpStatusCode.Unauthorized -> TrackerFailure.Unauthorized
       signedOut -> TrackerFailure.Unauthorized
       status == HttpStatusCode.TooManyRequests -> TrackerFailure.RateLimited(retryAfter(retryAfter))
-      status.value >= 500 -> TrackerFailure.Transient
+      status.value >= 500 -> TrackerFailure.BadAnswer(status.value)
       else -> TrackerFailure.Rejected(reason())
     }
 

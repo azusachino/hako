@@ -13,6 +13,7 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.data.problem
 import com.azusachino.hako.trackers.BangumiKinds
 import com.azusachino.hako.trackers.Collected
 import java.time.Instant
@@ -434,6 +435,7 @@ class ImportJob(
 private fun TrackerFailure.describe(tracker: String): String =
   when (this) {
     TrackerFailure.Transient -> "$tracker could not be reached."
+    is TrackerFailure.BadAnswer -> "$tracker ${problem()}."
     is TrackerFailure.RateLimited -> "$tracker asked to wait; try the import again shortly."
     TrackerFailure.Unauthorized -> "$tracker rejected the stored token; sign in again."
     is TrackerFailure.Rejected -> "$tracker refused the read: $reason"

@@ -23,6 +23,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HeadersBuilder
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -148,7 +149,7 @@ class ExplorePresenterTest {
   fun aFailedFirstPageShowsTheRetryStateAndRetryLoadsIt() = runTest {
     val fake =
       FakeTrending(
-        HttpStatusCode.InternalServerError to "",
+        networkDown(),
         OK to page(SUBJECT_ONE),
       )
     presenter(source = fake.source).test(timeout = 60.seconds) {
@@ -738,16 +739,17 @@ class ExplorePresenterTest {
   }
 
   /**
-   * §12's wording map: a dead network says the owner is offline; a request the tracker refused —
-   * neither offline nor rate-limited — says the section could not load. Neither schedules an
-   * automatic retry; Retry is the way forward for both.
+   * §12's wording map: a dead network says the owner is offline; a request the tracker refused or a
+   * server error — neither offline nor rate-limited — says the section could not load. Neither
+   * schedules an automatic retry; Retry is the way forward for both.
    */
   @Test
   fun anUnreachableNetworkSaysOfflineAndAnythingElseSaysItCouldNotLoad() = runTest {
     val fake =
       FakeTrending(
-        HttpStatusCode.InternalServerError to "",
+        networkDown(),
         HttpStatusCode.Forbidden to "",
+        HttpStatusCode.InternalServerError to "",
         OK to page(SUBJECT_ONE),
       )
     presenter(source = fake.source).test(timeout = 60.seconds) {
@@ -758,9 +760,13 @@ class ExplorePresenterTest {
       offline.eventSink(ExploreScreen.Event.Retry)
       val rejected = awaitState { it.failed && it.error?.message == "Couldn't load trending" }
       rejected.eventSink(ExploreScreen.Event.Retry)
+      awaitState { it.loading }
+      val serverError = awaitState { it.failed && !it.loading }
+      assertEquals("Couldn't load trending", serverError.error?.message)
+      serverError.eventSink(ExploreScreen.Event.Retry)
       val loaded = awaitState { !it.failed && it.cards.size == 1 }
       assertEquals("1001", loaded.cards[0].remoteId)
-      assertEquals(3, fake.requests.size)
+      assertEquals(4, fake.requests.size)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -975,6 +981,7 @@ private class FakeTrending(
           Host.ANILIST -> aniListQueue
         })
         .removeFirstOrNull() ?: error("unexpected explore ask $url")
+    if (reply.networkDown) throw IOException("no network")
     val headers =
       HeadersBuilder().apply {
         append(HttpHeaders.ContentType, "application/json")
@@ -1012,7 +1019,15 @@ private class FakeTrending(
 /**
  * One queued answer: the status, the body, and the `Retry-After` header when the tracker sent one.
  */
-private class Reply(val status: HttpStatusCode, val body: String, val retryAfter: String? = null)
+private class Reply(
+  val status: HttpStatusCode,
+  val body: String,
+  val retryAfter: String? = null,
+  val networkDown: Boolean = false,
+)
+
+/** No answer at all, as a phone without a connection sees it. */
+private fun networkDown(): Reply = Reply(HttpStatusCode.OK, "", networkDown = true)
 
 /** The `(status to body)` every existing answer is written as; `Reply(...)` adds the header. */
 private infix fun HttpStatusCode.to(body: String): Reply = Reply(this, body)

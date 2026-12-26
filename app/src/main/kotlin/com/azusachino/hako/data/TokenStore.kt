@@ -38,6 +38,16 @@ class TokenStore(private val directory: File) {
   fun delete(tracker: TrackerId) {
     file(tracker).delete()
     grantFile(tracker).delete()
+    nameFile(tracker).delete()
+  }
+
+  /** AC-49: the account name the tracker last answered, shown before it is asked again. */
+  fun accountName(tracker: TrackerId): String? =
+    nameFile(tracker).takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+
+  /** AC-49: kept only beside a stored token, so a late answer cannot outlive a sign-out. */
+  fun saveAccountName(tracker: TrackerId, name: String) {
+    if (token(tracker) != null) nameFile(tracker).writeText(name)
   }
 
   /**
@@ -88,6 +98,8 @@ class TokenStore(private val directory: File) {
   private fun file(tracker: TrackerId) = File(directory, tracker.name.lowercase())
 
   private fun grantFile(tracker: TrackerId) = File(directory, "${tracker.name.lowercase()}.grant")
+
+  private fun nameFile(tracker: TrackerId) = File(directory, "${tracker.name.lowercase()}.name")
 
   companion object {
     /** The directory under `getFilesDir()`; the backup rules name this exact path. */

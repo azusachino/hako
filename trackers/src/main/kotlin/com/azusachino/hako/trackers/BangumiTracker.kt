@@ -231,7 +231,7 @@ class BangumiTracker(
       is TrackerResult.Ok ->
         when {
           exchange.value.status == HttpStatusCode.NotFound -> TrackerResult.Ok(null)
-          exchange.value.status.isSuccess() -> readable(exchange.value.body) { entry(it) }
+          exchange.value.status.isSuccess() -> readable(exchange.value) { entry(it) }
           else -> TrackerResult.Failed(exchange.value.failure)
         }
     }
@@ -556,18 +556,18 @@ class BangumiTracker(
     when (val exchange = exchange(token, method, path, body, base)) {
       is TrackerResult.Failed -> exchange
       is TrackerResult.Ok ->
-        if (exchange.value.status.isSuccess()) readable(exchange.value.body, decode)
+        if (exchange.value.status.isSuccess()) readable(exchange.value, decode)
         else TrackerResult.Failed(exchange.value.failure)
     }
 
   /** A body this client cannot read is never a reason to crash: it is retried like a timeout. */
-  private fun <T> readable(body: String, decode: (String) -> T): TrackerResult<T> =
+  private fun <T> readable(answer: Exchange, decode: (String) -> T): TrackerResult<T> =
     try {
-      TrackerResult.Ok(decode(body))
+      TrackerResult.Ok(decode(answer.body))
     } catch (e: SerializationException) {
-      TrackerResult.Failed(TrackerFailure.Transient)
+      TrackerResult.Failed(TrackerFailure.BadAnswer(answer.status.value))
     } catch (e: MalformedBody) {
-      TrackerResult.Failed(TrackerFailure.Transient)
+      TrackerResult.Failed(TrackerFailure.BadAnswer(answer.status.value))
     }
 
   private class Exchange(

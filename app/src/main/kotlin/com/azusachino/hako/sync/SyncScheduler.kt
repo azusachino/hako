@@ -116,6 +116,7 @@ interface SyncScheduler {
         // drain at delay zero, forever (MissingEntryDrainLoopTest).
         null -> false
         is TrackerFailure.Transient,
+        is TrackerFailure.BadAnswer,
         is TrackerFailure.RateLimited -> dueAt != null
         TrackerFailure.Unauthorized,
         is TrackerFailure.Rejected -> false

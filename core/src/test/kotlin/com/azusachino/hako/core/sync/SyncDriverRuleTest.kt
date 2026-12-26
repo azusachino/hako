@@ -156,6 +156,19 @@ class SyncDriverRuleTest {
   }
 
   @Test
+  fun rule10_aBadAnswerBacksOffLikeAnUnreachableTracker() = runTest {
+    val bangumi = bangumiWith(progress = 2)
+    bangumi.writeResults += TrackerResult.Failed(TrackerFailure.BadAnswer(500))
+    val before = pending(state(item(links = listOf(link(TrackerId.BANGUMI)))), progress = 4)
+
+    val owed = owedOf(driver(bangumi).drain(before, tokens, T1))!!
+
+    assertEquals(TrackerFailure.BadAnswer(500), owed.failure)
+    assertEquals(1, owed.attempts)
+    assertEquals(T1.plusSeconds(30), owed.dueAt)
+  }
+
+  @Test
   fun rule10_rateLimitedWaitsForItsRetryAfter() = runTest {
     val bangumi = bangumiWith(progress = 2)
     bangumi.writeResults += TrackerResult.Failed(TrackerFailure.RateLimited(90.seconds))

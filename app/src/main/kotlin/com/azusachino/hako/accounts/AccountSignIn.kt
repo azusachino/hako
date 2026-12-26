@@ -95,6 +95,37 @@ class AccountSignIn(
       AccountsScreen.Account(tracker = tracker, name = name(tracker))
     }
 
+  /** AC-49: every tracker's sign-in as this device last knew it; asks no tracker. */
+  fun savedAccounts(): List<SavedAccount> = TrackerId.entries.map(::savedAccount)
+
+  /**
+   * AC-49: asks [tracker] who the stored token belongs to. A refused token reads signed out, so its
+   * row offers the sign-in; a tracker that is slow or down says nothing about the token, so the
+   * saved account stands.
+   */
+  suspend fun checkAccount(tracker: TrackerId): SavedAccount {
+    val token = tokenStore.token(tracker)
+    val client = trackers[tracker]
+    if (token == null || client == null) return SavedAccount(tracker, signedIn = false)
+    return when (val viewer = client.viewer(token)) {
+      is TrackerResult.Ok -> {
+        tokenStore.saveAccountName(tracker, viewer.value.name)
+        SavedAccount(tracker, signedIn = true, name = viewer.value.name)
+      }
+      is TrackerResult.Failed ->
+        if (viewer.failure.signInResult() == SignInResult.Rejected) {
+          SavedAccount(tracker, signedIn = false)
+        } else {
+          savedAccount(tracker)
+        }
+    }
+  }
+
+  private fun savedAccount(tracker: TrackerId): SavedAccount {
+    val signedIn = tokenStore.token(tracker) != null
+    return SavedAccount(tracker, signedIn, tokenStore.accountName(tracker).takeIf { signedIn })
+  }
+
   /**
    * AC-2: the token is stored only after `viewer` accepts it. An unauthorized or rejected answer
    * leaves [TokenStore] untouched and reports rejection; a transient failure leaves it untouched
@@ -123,6 +154,7 @@ class AccountSignIn(
           tokenStore.deleteGrant(tracker)
           tokenStore.save(tracker, pasted)
         }
+        tokenStore.saveAccountName(tracker, viewer.value.name)
         // AC-4: a tracker a 401 marked signed out now gets its owed writes retried.
         repository.signIn(tracker)
         _changes.value += 1
@@ -143,6 +175,7 @@ class AccountSignIn(
       TrackerFailure.Unauthorized,
       is TrackerFailure.Rejected -> SignInResult.Rejected
       TrackerFailure.Transient,
+      is TrackerFailure.BadAnswer,
       is TrackerFailure.RateLimited -> SignInResult.Unchecked
     }
 
@@ -370,3 +403,6 @@ sealed interface SignInResult {
   /** AC-84: no browser activity was available to launch the Auth Tab. */
   data object NoBrowser : SignInResult
 }
+
+/** AC-49: one tracker's sign-in; [name] is `null` until the tracker has answered it once. */
+data class SavedAccount(val tracker: TrackerId, val signedIn: Boolean, val name: String? = null)
