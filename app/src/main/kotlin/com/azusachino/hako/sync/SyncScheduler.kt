@@ -8,6 +8,7 @@ import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.azusachino.hako.core.model.OwedWrite
 import com.azusachino.hako.core.model.SyncState
@@ -18,6 +19,18 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+
+/**
+ * AC-48: the one-shot pull as *Sync now* shows it; [WAITING] is queued until there is a network.
+ */
+enum class PullNow {
+  IDLE,
+  WAITING,
+  RUNNING,
+}
 
 /**
  * Every WorkManager entry point hako has: the owed-write drain, the periodic pull, and the one-shot
@@ -41,6 +54,10 @@ interface SyncScheduler {
 
   /** AC-14: a pull now, for app start and pull-to-refresh. */
   fun enqueuePullNow()
+
+  /** AC-48: what the one-shot pull is doing, whoever asked for it. */
+  val pullNow: Flow<PullNow>
+    get() = flowOf(PullNow.IDLE)
 
   /**
    * AC-14: register the periodic pull once, at the six-hourly default, when nothing is enqueued
@@ -135,6 +152,16 @@ class WorkManagerSyncScheduler(workManager: Lazy<WorkManager>) : SyncScheduler {
   constructor(workManager: WorkManager) : this(lazyOf(workManager))
 
   private val workManager by workManager
+
+  override val pullNow: Flow<PullNow>
+    get() =
+      workManager.getWorkInfosForUniqueWorkFlow(SyncScheduler.PULL_NOW_WORK).map { infos ->
+        when {
+          infos.any { it.state == WorkInfo.State.RUNNING } -> PullNow.RUNNING
+          infos.any { !it.state.isFinished } -> PullNow.WAITING
+          else -> PullNow.IDLE
+        }
+      }
 
   override fun enqueueDrain() = scheduleDrain(null)
 

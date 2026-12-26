@@ -1,8 +1,10 @@
 package com.azusachino.hako.settings
 
+import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.settings.sync.SyncSettingsPresenter
 import com.azusachino.hako.settings.sync.SyncSettingsScreen
 import com.azusachino.hako.sync.PeriodicPullScheduling
+import com.azusachino.hako.sync.PullNow
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
@@ -56,7 +58,8 @@ class SyncSettingsPresenterTest {
   private fun presenter(
     store: SettingsStore = FakeStore(),
     scheduling: PeriodicPullScheduling = FakeScheduling(),
-  ) = SyncSettingsPresenter(FakeNavigator(SyncSettingsScreen), store, scheduling)
+    scheduler: FakeScheduler = FakeScheduler(),
+  ) = SyncSettingsPresenter(FakeNavigator(SyncSettingsScreen), store, scheduling, scheduler)
 
   /**
    * AC-48: the screen shows what the store holds, not a hardcoded default. The store's `Flow` is
@@ -74,6 +77,23 @@ class SyncSettingsPresenterTest {
       assertEquals(SyncInterval.TWELVE_HOURS, state.interval)
       assertTrue(state.wifiOnly)
       assertEquals(false, state.syncOnOpen)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-48: *Sync now* asks for one pull and shows what that pull is doing until it ends. */
+  @Test
+  fun syncNowAsksForOnePullAndShowsItRunning() = runTest {
+    val scheduler = FakeScheduler()
+
+    presenter(scheduler = scheduler).test {
+      awaitItem().eventSink(SyncSettingsScreen.Event.SyncNow)
+      assertEquals(1, scheduler.pullsNow)
+
+      scheduler.pullNow.value = PullNow.RUNNING
+      awaitState { it.pullNow == PullNow.RUNNING }
+      scheduler.pullNow.value = PullNow.IDLE
+      awaitState { it.pullNow == PullNow.IDLE }
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -167,7 +187,7 @@ class SyncSettingsPresenterTest {
   fun backPopsTheSection() = runTest {
     val navigator = FakeNavigator(SyncSettingsScreen)
 
-    SyncSettingsPresenter(navigator, FakeStore(), FakeScheduling()).test {
+    SyncSettingsPresenter(navigator, FakeStore(), FakeScheduling(), FakeScheduler()).test {
       awaitItem().eventSink(SyncSettingsScreen.Event.Back)
 
       navigator.awaitPop()

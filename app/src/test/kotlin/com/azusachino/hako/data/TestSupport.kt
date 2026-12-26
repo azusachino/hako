@@ -17,6 +17,7 @@ import com.azusachino.hako.core.sync.SyncDriver
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.sync.PullNow
 import com.azusachino.hako.sync.SyncScheduler
 import java.io.File
 import java.time.Instant
@@ -130,6 +131,8 @@ class FakeScheduler : SyncScheduler {
   override fun enqueueDrain(delay: Duration) {
     drains += delay
   }
+
+  override val pullNow = MutableStateFlow(PullNow.IDLE)
 
   override fun enqueuePullNow() {
     pullsNow++

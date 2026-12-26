@@ -182,7 +182,7 @@ Settings are device preferences rather than domain state: they live outside Room
 
 ### Sync schedule
 
-- **AC-48** Settings → Sync holds the periodic pull interval (off, 1h, 6h, 12h, 24h; default 6h), *Wi-Fi only* (default off) and *sync on app open* (default on), and rule 12 maps them onto the WorkManager request: the interval is the periodic work's repeat interval or its cancellation, and *Wi-Fi only* narrows the network constraint to unmetered.
+- **AC-48** Settings → Sync opens with *Sync now* — one pull and drain, handed to WorkManager so it goes on when the page is left, reading *Syncing…* or *Waiting for a network* and not tappable until it ends — and holds the periodic pull interval (off, 1h, 6h, 12h, 24h; default 6h), *Wi-Fi only* (default off) and *sync on app open* (default on), and rule 12 maps them onto the WorkManager request: the interval is the periodic work's repeat interval or its cancellation, and *Wi-Fi only* narrows the network constraint to unmetered.
 
 ### Trackers and import
 

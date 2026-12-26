@@ -10,6 +10,8 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SyncInterval
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -60,6 +62,21 @@ class PeriodicPullSchedulingTest {
       assertEquals("interval $interval", hours(count), info.periodicityInfo!!.repeatIntervalMillis)
       assertEquals("interval $interval", WorkInfo.State.ENQUEUED, info.state)
     }
+  }
+
+  /** AC-48: *Sync now*'s state is the one-shot pull's own: queued without a network, then over. */
+  @Test
+  fun thePullNowStateFollowsItsWork() = runBlocking {
+    val scheduler = WorkManagerSyncScheduler(workManager)
+    assertEquals(PullNow.IDLE, scheduler.pullNow.first())
+
+    scheduler.enqueuePullNow()
+    assertEquals(PullNow.WAITING, scheduler.pullNow.first())
+
+    val work = workManager.getWorkInfosForUniqueWork(SyncScheduler.PULL_NOW_WORK).get().single()
+    WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(work.id)
+    // This class has no worker factory, so the worker ends at once, which is all this needs.
+    assertEquals(PullNow.IDLE, scheduler.pullNow.first { it == PullNow.IDLE })
   }
 
   /** AC-48 and rule 12: the default interval is six hours, on a network. */

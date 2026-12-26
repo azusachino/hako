@@ -3,10 +3,13 @@ package com.azusachino.hako.settings.sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
 import com.azusachino.hako.sync.PeriodicPullScheduling
+import com.azusachino.hako.sync.PullNow
+import com.azusachino.hako.sync.SyncScheduler
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -33,6 +36,7 @@ class SyncSettingsPresenter(
   @Assisted private val navigator: Navigator,
   private val store: SettingsStore,
   private val scheduling: PeriodicPullScheduling,
+  private val scheduler: SyncScheduler,
 ) : Presenter<SyncSettingsScreen.State> {
   @CircuitInject(SyncSettingsScreen::class, AppScope::class)
   @AssistedFactory
@@ -43,12 +47,14 @@ class SyncSettingsPresenter(
   @Composable
   override fun present(): SyncSettingsScreen.State {
     val settings by store.settings.collectAsState(Settings())
+    val pullNow by remember { scheduler.pullNow }.collectAsState(PullNow.IDLE)
     val scope = rememberCoroutineScope()
 
     return SyncSettingsScreen.State(
       interval = settings.syncInterval,
       wifiOnly = settings.wifiOnly,
       syncOnOpen = settings.syncOnOpen,
+      pullNow = pullNow,
       eventSink = { event ->
         when (event) {
           is SyncSettingsScreen.Event.SetInterval ->
@@ -63,6 +69,7 @@ class SyncSettingsPresenter(
             }
           is SyncSettingsScreen.Event.SetSyncOnOpen ->
             scope.launch { store.update { it.copy(syncOnOpen = event.syncOnOpen) } }
+          SyncSettingsScreen.Event.SyncNow -> scheduler.enqueuePullNow()
           SyncSettingsScreen.Event.Back -> navigator.pop()
         }
       },

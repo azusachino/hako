@@ -1,6 +1,7 @@
 package com.azusachino.hako.settings.sync
 
 import com.azusachino.hako.settings.SyncInterval
+import com.azusachino.hako.sync.PullNow
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.screen.Screen
@@ -24,6 +25,8 @@ data object SyncSettingsScreen : Screen {
     val wifiOnly: Boolean,
     /** AC-48: one pull when the app opens, which is on by default. */
     val syncOnOpen: Boolean,
+    /** AC-48: what *Sync now* shows; the row is disabled until the pull ends. */
+    val pullNow: PullNow = PullNow.IDLE,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -36,6 +39,9 @@ data object SyncSettingsScreen : Screen {
 
     /** AC-48: whether the app-open pull runs. */
     data class SetSyncOnOpen(val syncOnOpen: Boolean) : Event
+
+    /** AC-48: one pull and drain now, which goes on when the page is left. */
+    data object SyncNow : Event
 
     data object Back : Event
   }
