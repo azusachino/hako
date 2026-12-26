@@ -781,7 +781,7 @@ spec text in the same commit per the project rule.
    section with source chips. Done when: both sections render and a tap
    routes to the right tracker flow.
 5. **Shared-element covers.** *(Done — AC-86.)* `SharedTransitionLayout` in the
-   shell (`CompactShell` and `WideShell`), `LocalCoverTransition` and
+   shell (one for both widths), `LocalCoverTransition` and
    `Modifier.sharedCover` over Collection/Home/Search/Explore cards ↔ detail
    poster, one flight at a time keyed to the tapped card slot, Coil memory cache
    continuity, and "Remove animations" respected.

@@ -1,12 +1,13 @@
 package com.azusachino.hako.shell
 
 import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.azusachino.hako.add.ItemSetup
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
@@ -35,10 +36,10 @@ import com.slack.circuit.foundation.navstack.rememberSaveableNavStack
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.navigation.NavStack
 import com.slack.circuit.runtime.presenter.Presenter
-import com.slack.circuit.runtime.screen.CircuitSaver
-import com.slack.circuit.runtime.screen.LocalCircuitSaver
 import com.slack.circuit.runtime.screen.Screen
 import com.slack.circuit.runtime.ui.Ui
+import com.slack.circuit.serialization.CircuitSerializerRegistration
+import com.slack.circuit.serialization.SerializableCircuitSaver
 import java.time.Clock
 import java.time.ZoneOffset
 import org.junit.After
@@ -51,16 +52,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 /**
- * Back from a work's page returns to the screen the owner left. The presenters are the real ones
- * over the shell's own `NavigableCircuitContent`, because what survives under a pushed screen is
- * decided there: a presenter tested alone never leaves the composition. Source:
- * <https://slackhq.github.io/circuit/docs/presenter/>.
+ * Back from a work's page returns to the screen the owner left, and so does a rotation. The
+ * presenters are the real ones over the shell's own `NavigableCircuitContent`, because what
+ * survives under a pushed screen is decided there: a presenter tested alone never leaves the
+ * composition. Source: <https://slackhq.github.io/circuit/docs/presenter/>.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = PORTRAIT)
 class BackKeepsStateTest {
-  @get:Rule val compose = createComposeRule()
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private lateinit var database: HakoDatabase
   private lateinit var navStack: NavStack<out NavStack.Record>
@@ -72,6 +75,9 @@ class BackKeepsStateTest {
   private var search: SearchScreen.State? = null
   private var explore: ExploreScreen.State? = null
   private var workDrawn = false
+
+  /** What [show] draws, kept so [recreate] can draw it again in the new activity. */
+  private lateinit var content: @Composable () -> Unit
 
   private object WorkState : CircuitUiState
 
@@ -133,6 +139,107 @@ class BackKeepsStateTest {
     assertEquals(OTHER_DAY, back.calendar.selectedDay)
     assertEquals(ANILIST, back.cards.map { it.remoteId })
     assertEquals("the session's pages answer a return", asked, trending.asks)
+  }
+
+  /** The control for the rotations below: the activity is recreated and the width stays. */
+  @Test
+  fun recreationAtTheSameWidthKeepsTheSearch() {
+    val asked = showAnsweredSearch()
+
+    recreate(PORTRAIT)
+
+    assertSearchKept(asked)
+  }
+
+  /** AC-57: a rotation swaps the bar for the rail, and the search under them stays (#85). */
+  @Test
+  fun rotationKeepsTheSearchBothWays() {
+    val asked = showAnsweredSearch()
+
+    recreate(LANDSCAPE)
+    assertSearchKept(asked)
+
+    recreate(PORTRAIT)
+    assertSearchKept(asked)
+  }
+
+  /** #85: the search is not on screen when the rotation comes, and Back still finds it. */
+  @Test
+  fun rotationOnAPushedPageKeepsTheSearchUnderIt() {
+    val asked = showAnsweredSearch()
+    val answered = checkNotNull(search)
+    act { answered.eventSink(SearchScreen.Event.Open(TrackerId.BANGUMI, "1001")) }
+    compose.waitUntil(TIMEOUT) { workDrawn }
+    compose.waitForIdle()
+
+    recreate(LANDSCAPE)
+    compose.waitUntil(TIMEOUT) { workDrawn }
+    search = null
+    act { navStack.pop() }
+
+    assertSearchKept(asked)
+  }
+
+  @Test
+  fun rotationKeepsExploresSourceTagAndDay() {
+    show(ExploreScreen)
+    val first = awaitExplore { it.cards.isNotEmpty() }
+    act {
+      first.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      first.eventSink(ExploreScreen.Event.SelectDay(OTHER_DAY))
+      first.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+    }
+    awaitExplore {
+      it.source == ExploreScreen.Source.ANILIST && it.cards.map { card -> card.remoteId } == ANILIST
+    }
+
+    recreate(LANDSCAPE)
+
+    val rotated = awaitExplore { it.cards.isNotEmpty() }
+    assertEquals(ExploreScreen.Source.ANILIST, rotated.source)
+    assertEquals("日常", rotated.selectedTag)
+    assertEquals(OTHER_DAY, rotated.calendar.selectedDay)
+  }
+
+  /** Opens Search on an answered manga query; returns how many searches the trackers saw. */
+  private fun showAnsweredSearch(): Int {
+    bangumi.searchResults = mapOf(QUERY to listOf(Candidate("1001", "作品一")))
+    show(SearchScreen)
+    val first = awaitSearch { true }
+    act {
+      first.eventSink(SearchScreen.Event.ChooseKind(Kind.MANGA))
+      first.eventSink(SearchScreen.Event.ChangeQuery(QUERY))
+    }
+    awaitSearch { it.kind == Kind.MANGA && it.searched && it.results.isNotEmpty() }
+    return bangumi.searches.size + aniList.searches.size
+  }
+
+  private fun assertSearchKept(asked: Int) {
+    val kept = awaitSearch { true }
+    assertEquals(QUERY, kept.query)
+    assertEquals(Kind.MANGA, kept.kind)
+    assertEquals(listOf("1001"), kept.results.map { it.remoteId })
+    // Past the debounce, the answered query is still not asked again.
+    compose.mainClock.advanceTimeBy(2_000)
+    compose.waitForIdle()
+    assertEquals(asked, bangumi.searches.size + aniList.searches.size)
+  }
+
+  /** Recreates the activity at [qualifiers]' size and forgets what the old one drew. */
+  private fun recreate(qualifiers: String) {
+    compose.waitForIdle()
+    RuntimeEnvironment.setQualifiers(qualifiers)
+    compose.activityRule.scenario.recreate()
+    search = null
+    explore = null
+    workDrawn = false
+    draw()
+  }
+
+  /** Draws [content] the way `MainActivity` does; the wait runs the looper that attaches it. */
+  private fun draw() {
+    compose.activityRule.scenario.onActivity { it.setContent { content() } }
+    compose.waitForIdle()
   }
 
   /**
@@ -211,26 +318,38 @@ class BackKeepsStateTest {
             }
           }
         }
+        // The app's own kind of saver: with a no-op one a recreated activity starts a new stack,
+        // whose new records own none of the state the old ones kept.
+        .setCircuitSaver(
+          SerializableCircuitSaver(
+            listOf(
+              CircuitSerializerRegistration {
+                it.subclass(SearchScreen::class, SearchScreen.serializer())
+                it.subclass(ExploreScreen::class, ExploreScreen.serializer())
+                it.subclass(WorkScreen::class, WorkScreen.serializer())
+              },
+            ),
+          ),
+        )
         .build()
-    compose.setContent {
+    content = {
       CircuitCompositionLocals(circuit) {
-        CompositionLocalProvider(LocalCircuitSaver provides CircuitSaver.NoOp) {
-          val stack = rememberSaveableNavStack(root = root)
-          navStack = stack
-          ShellUi()
-            .Content(
-              ShellScreen.State(
-                selected = Destination.EXPLORE,
-                sync = SyncPill.SYNCED,
-                signedIn = emptySet(),
-                navStack = stack,
-                eventSink = {},
-              ),
-              Modifier,
-            )
-        }
+        val stack = rememberSaveableNavStack(root = root)
+        navStack = stack
+        ShellUi()
+          .Content(
+            ShellScreen.State(
+              selected = Destination.EXPLORE,
+              sync = SyncPill.SYNCED,
+              signedIn = emptySet(),
+              navStack = stack,
+              eventSink = {},
+            ),
+            Modifier,
+          )
       }
     }
+    draw()
   }
 
   /** Answers every Explore read from memory and counts them. */
@@ -262,3 +381,6 @@ class BackKeepsStateTest {
     val ANILIST = listOf("21")
   }
 }
+
+private const val PORTRAIT = "w412dp-h915dp-port"
+private const val LANDSCAPE = "w915dp-h412dp-land"
