@@ -354,11 +354,12 @@ class PredictiveBackCoverTest {
   }
 
   private fun seed(items: List<Item>) {
+    val covered = items.map { it.copy(coverUrl = it.coverUrl ?: "file:///hako-fixture/cover.jpg") }
     runBlocking {
       database
         .hakoDao()
         .insertItems(
-          items.map { item ->
+          covered.map { item ->
             ItemEntity(
               id = item.id,
               title = item.titles.original ?: item.id,
@@ -367,11 +368,12 @@ class PredictiveBackCoverTest {
               progress = item.progress,
               total = item.total,
               statusChangedAt = item.statusChangedAt,
+              coverUrl = item.coverUrl,
               updatedAt = item.updatedAt,
             )
           },
         )
-      repository.update { SyncState(items = items) }
+      repository.update { SyncState(items = covered) }
     }
   }
 

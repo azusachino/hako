@@ -62,8 +62,9 @@ import org.robolectric.annotation.GraphicsMode
  * AC-82: visual regression tests for hako's main screens in light and dark mode (18 images).
  *
  * Every test renders the screen's real `Ui` inside [HakoTheme] with the default preset, a
- * hand-written fixed state, invented titles, local cover placeholders (`coverUrl = null`, zero
- * network), and a fixed viewport, density, locale (`en-US`), time zone (`UTC`) and clock.
+ * hand-written fixed state, invented titles, local `file://` cover fixtures (zero network) with one
+ * uncovered work per screen so both AC-94 forms show, and a fixed viewport, density, locale
+ * (`en-US`), time zone (`UTC`) and clock.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -251,6 +252,7 @@ private fun settingsState(): SettingsScreen.State =
 
 private val FIXED_NOW: Instant = Instant.parse("2026-12-20T12:00:00Z")
 private val FIXED_TODAY: LocalDate = LocalDate.of(2026, 12, 20)
+private const val FIXTURE_COVER = "file:///hako-fixture/cover.jpg"
 
 private fun homeState(): HomeScreen.State =
   HomeScreen.State(
@@ -259,7 +261,7 @@ private fun homeState(): HomeScreen.State =
         HomeScreen.Card(
           id = "item-1",
           title = "Clockwork Harbor",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.ANIME,
           progress = 8,
           total = 12,
@@ -280,7 +282,7 @@ private fun homeState(): HomeScreen.State =
         HomeScreen.Card(
           id = "item-3",
           title = "Quiet Meridian",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.BOOK,
           progress = 142,
           total = 320,
@@ -300,9 +302,9 @@ private fun finishedState(): FinishedScreen.State =
   FinishedScreen.State(
     rows =
       listOf(
-        FinishedScreen.Row("item-1", "Clockwork Harbor", null, "12 / 12"),
+        FinishedScreen.Row("item-1", "Clockwork Harbor", FIXTURE_COVER, "12 / 12"),
         FinishedScreen.Row("item-2", "Paper Lantern Alley", null, "60 / 60", ticked = false),
-        FinishedScreen.Row("item-3", "Quiet Meridian", null, "320 / 320"),
+        FinishedScreen.Row("item-3", "Quiet Meridian", FIXTURE_COVER, "320 / 320"),
       ),
     eventSink = {},
   )
@@ -328,7 +330,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-1",
           title = "Clockwork Harbor",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.ANIME,
           status = Status.CURRENT,
           progress = 8,
@@ -346,7 +348,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-3",
           title = "Quiet Meridian",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.BOOK,
           status = Status.CURRENT,
           progress = 142,
@@ -355,7 +357,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-4",
           title = "Glass Orchard",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.ANIME,
           status = Status.COMPLETED,
           progress = 24,
@@ -364,7 +366,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-5",
           title = "Northbound Express",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.MANGA,
           status = Status.PLANNING,
           progress = 0,
@@ -373,7 +375,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-6",
           title = "Cedar and Ink",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.BOOK,
           status = Status.PAUSED,
           progress = 76,

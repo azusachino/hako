@@ -61,6 +61,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -419,6 +420,7 @@ private fun PosterCard(
   onSetStatus: (Status) -> Unit,
 ) {
   val coverShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+  val hasCover = !entry.coverUrl.isNullOrBlank()
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
       Box(
@@ -429,20 +431,47 @@ private fun PosterCard(
             .clip(coverShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .testTag("collection.cover"),
+        contentAlignment = Alignment.Center,
       ) {
-        Cover(entry)
+        if (hasCover) {
+          Cover(entry)
+        } else {
+          // AC-94: a tile with no cover names the work in its art area instead of drawing the
+          // placeholder icon; the footer gives the title's space to keep the row one height.
+          Text(
+            entry.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+          )
+        }
       }
       Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
-        Text(
-          entry.title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          // The fixed two-line footer keeps every card in a row one height, the way Explore's
-          // poster card does; a one-line title no longer shortens its card.
-          minLines = 2,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
+        if (hasCover) {
+          Text(
+            entry.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            // The fixed two-line footer keeps every card in a row one height, the way Explore's
+            // poster card does; a one-line title no longer shortens its card.
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        } else {
+          // The empty two-line slot keeps the no-cover tile the same height as its covered
+          // row-mate without repeating the title below the art.
+          Text(
+            text = "",
+            style = MaterialTheme.typography.titleSmall,
+            minLines = 2,
+            maxLines = 2,
+          )
+        }
         // One meta row at a fixed height over the reserved title lines: nothing in the footer is
         // content-driven, so a long progress label can wrap (and a tall meta line can stretch its
         // card) no more — every card in a grid row measures the same.
@@ -480,17 +509,19 @@ private fun ListTile(
   val coverShape = RoundedCornerShape(8.dp)
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.listTile")) {
     Row(Modifier.clickable(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.Top) {
-      Box(
-        modifier =
-          Modifier.size(width = 80.dp, height = 120.dp)
-            .sharedCover(coverKey, coverShape)
-            .clip(coverShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .testTag("collection.cover"),
-      ) {
-        Cover(entry)
+      if (!entry.coverUrl.isNullOrBlank()) {
+        Box(
+          modifier =
+            Modifier.size(width = 80.dp, height = 120.dp)
+              .sharedCover(coverKey, coverShape)
+              .clip(coverShape)
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+              .testTag("collection.cover"),
+        ) {
+          Cover(entry)
+        }
+        Spacer(Modifier.width(12.dp))
       }
-      Spacer(Modifier.width(12.dp))
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           entry.title,

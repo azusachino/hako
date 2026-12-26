@@ -259,12 +259,14 @@ private fun DeskCard(
       modifier = Modifier.padding(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      CoverImage(
-        card.coverUrl,
-        card.title,
-        modifier = Modifier.size(80.dp, 120.dp),
-        sharedCoverKey = coverKey,
-      )
+      if (!card.coverUrl.isNullOrBlank()) {
+        CoverImage(
+          card.coverUrl,
+          card.title,
+          modifier = Modifier.size(80.dp, 120.dp),
+          sharedCoverKey = coverKey,
+        )
+      }
       Column(modifier = Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text(

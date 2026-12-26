@@ -83,12 +83,15 @@ private fun DuplicateRow(row: DuplicatesScreen.Row, sink: (DuplicatesScreen.Even
         .toggleable(row.ticked, role = Role.Checkbox) {
           sink(DuplicatesScreen.Event.Toggle(work.found.dropId))
         }
-        .padding(horizontal = 16.dp, vertical = 8.dp),
+        .padding(horizontal = 16.dp, vertical = 8.dp)
+        .testTag("duplicates.row"),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Checkbox(checked = row.ticked, onCheckedChange = null)
-    CoverImage(work.coverUrl, work.title, modifier = Modifier.width(48.dp))
+    if (!work.coverUrl.isNullOrBlank()) {
+      CoverImage(work.coverUrl, work.title, modifier = Modifier.width(48.dp))
+    }
     Column(Modifier.weight(1f)) {
       Name(work.keep.links.first().tracker.label(), work.title)
       Name(work.drop.links.first().tracker.label(), work.otherTitle)
