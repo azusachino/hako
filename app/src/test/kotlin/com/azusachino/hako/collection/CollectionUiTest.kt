@@ -1,5 +1,6 @@
 package com.azusachino.hako.collection
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -8,11 +9,13 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -20,6 +23,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.shell.CollectionScreen
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
@@ -84,6 +88,10 @@ class CollectionUiTest {
       when (event) {
         is CollectionScreen.Event.SelectView -> current.value.copy(viewMode = event.mode)
         is CollectionScreen.Event.SelectTab -> current.value.copy(tab = event.tab)
+        is CollectionScreen.Event.SelectGridSize -> current.value.copy(gridSize = event.gridSize)
+        is CollectionScreen.Event.SetProgressBadges ->
+          current.value.copy(progressBadges = event.enabled)
+        is CollectionScreen.Event.SetShowCompleted -> current.value.copy(showCompleted = event.show)
         else -> current.value
       }
   }
@@ -91,6 +99,11 @@ class CollectionUiTest {
   private fun state(
     viewMode: CollectionViewMode = CollectionViewMode.GRID,
     tab: CollectionTab = CollectionTab.ALL,
+    gridSize: GridSize = GridSize.COMFORTABLE,
+    progressBadges: Boolean = true,
+    showCompleted: Boolean = false,
+    entries: List<CollectionScreen.Entry> = listOf(covered, uncovered),
+    hiddenCompletedMatches: Int = 0,
   ): CollectionScreen.State =
     CollectionScreen.State(
       tab = tab,
@@ -98,6 +111,10 @@ class CollectionUiTest {
       query = "",
       sort = SortOrder.LAST_UPDATED,
       viewMode = viewMode,
+      gridSize = gridSize,
+      progressBadges = progressBadges,
+      showCompleted = showCompleted,
+      hiddenCompletedMatches = hiddenCompletedMatches,
       counts =
         mapOf(
           CollectionTab.ALL to 2,
@@ -107,7 +124,7 @@ class CollectionUiTest {
           CollectionTab.PAUSED to 1,
           CollectionTab.DROPPED to 0,
         ),
-      entries = listOf(covered, uncovered),
+      entries = entries,
       refreshing = false,
       eventSink = ::sink,
     )
@@ -260,6 +277,142 @@ class CollectionUiTest {
         .map { it.boundsInRoot.height }
     assertEquals(2, heights.size)
     assertTrue("both cards in the row measure one height: $heights", heights.toSet().size == 1)
+  }
+
+  /**
+   * AC-47 and AC-89: the grid really changes column count with the grid size — Compact 4 columns,
+   * Comfortable 3, Large 2 on a 412dp-wide phone.
+   */
+  @Test
+  fun theGridSizeChangesTheColumnCount() {
+    val many =
+      (1..6).map { index ->
+        covered.copy(id = "e$index", title = "Title $index", coverUrl = null)
+      }
+    show(state(gridSize = GridSize.COMFORTABLE, entries = many))
+
+    fun firstRowCount(): Int {
+      val tops =
+        compose
+          .onAllNodesWithTag("collection.posterCard", useUnmergedTree = true)
+          .fetchSemanticsNodes()
+          .map { it.boundsInRoot.top }
+      val first = tops.minOrNull() ?: return 0
+      return tops.count { kotlin.math.abs(it - first) < 1f }
+    }
+
+    assertEquals(3, firstRowCount())
+
+    compose.onNodeWithContentDescription("Display options").performClick()
+    compose.onNodeWithText("Compact").performClick()
+    assertEquals(GridSize.COMPACT, current.value.gridSize)
+    assertEquals(4, firstRowCount())
+
+    compose.onNodeWithContentDescription("Display options").performClick()
+    compose.onNodeWithText("Large").performClick()
+    assertEquals(GridSize.LARGE, current.value.gridSize)
+    assertEquals(2, firstRowCount())
+  }
+
+  /** AC-47 and AC-89: badges off removes progress from grid cards; the list keeps its text. */
+  @Test
+  fun progressBadgesOffHidesTheGridProgressButNotTheListText() {
+    show(state(viewMode = CollectionViewMode.GRID, progressBadges = true))
+    compose.onNodeWithText("4 / 12", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+    compose.onNodeWithContentDescription("Display options").performClick()
+    compose.onNodeWithText("Progress badges").performClick()
+
+    assertEquals(false, current.value.progressBadges)
+    compose.onNodeWithText("4 / 12", substring = true, useUnmergedTree = true).assertDoesNotExist()
+
+    compose.onNodeWithContentDescription("List").performClick()
+    compose.onNodeWithText("4 / 12", substring = true, useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  /** AC-89: the display menu's sizes are disabled in list view, where there is no grid. */
+  @Test
+  fun gridSizesAreDisabledInListView() {
+    show(state(viewMode = CollectionViewMode.LIST))
+
+    compose.onNodeWithContentDescription("Display options").performClick()
+    compose.onNodeWithText("Compact").assertIsNotEnabled()
+    compose.onNodeWithText("Comfortable").assertIsNotEnabled()
+    compose.onNodeWithText("Large").assertIsNotEnabled()
+  }
+
+  /** AC-89: one filter chip brings completed works back in *All*. */
+  @Test
+  fun theShowCompletedChipTogglesIt() {
+    show(state(showCompleted = false))
+
+    compose.onNodeWithTag("collection.showCompleted").performClick()
+    assertEquals(
+      listOf(CollectionScreen.Event.SetShowCompleted(true)),
+      events.filterIsInstance<CollectionScreen.Event.SetShowCompleted>(),
+    )
+  }
+
+  /**
+   * AC-89: an empty search that only matches hidden completed works says so and offers to show
+   * them.
+   */
+  @Test
+  fun anEmptySearchMatchingOnlyCompletedWorksOffersToShowThem() {
+    show(
+      state(
+        showCompleted = false,
+        entries = emptyList(),
+        hiddenCompletedMatches = 2,
+      ),
+    )
+    compose.onNodeWithText("Only completed works match this search").assertIsDisplayed()
+    compose.onNodeWithText("Show completed works").performClick()
+    assertEquals(
+      listOf(CollectionScreen.Event.SetShowCompleted(true)),
+      events.filterIsInstance<CollectionScreen.Event.SetShowCompleted>(),
+    )
+  }
+
+  /**
+   * AC-47 and AC-89: the display menu's button meets the 48dp touch target, and the whole filter
+   * row fits a 412dp-wide screen at 200% font scale without clipping.
+   */
+  @Test
+  fun theDisplayOptionsButtonIs48dpAndTheRowFitsAt200PercentFontScale() {
+    current.value = state()
+    compose.setContent {
+      density = LocalDensity.current
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        CollectionUi().Content(current.value, Modifier)
+      }
+    }
+
+    val options =
+      compose.onNodeWithContentDescription("Display options").fetchSemanticsNode().boundsInRoot
+    val target = with(density) { 48.dp.toPx() }
+    assertTrue("touch target width ${options.width} >= $target", options.width >= target)
+    assertTrue("touch target height ${options.height} >= $target", options.height >= target)
+
+    val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+    val nodes =
+      listOf(
+          compose.onNodeWithTag("collection.search").fetchSemanticsNode(),
+          compose.onNodeWithTag("collection.options").fetchSemanticsNode(),
+          compose.onNodeWithTag("collection.sort").fetchSemanticsNode(),
+          compose.onNodeWithContentDescription("Grid").fetchSemanticsNode(),
+          compose.onNodeWithContentDescription("List").fetchSemanticsNode(),
+        )
+        .map { it.boundsInRoot }
+    for (bounds in nodes) {
+      assertTrue("node starts inside the screen: $bounds", bounds.left >= -0.5f)
+      assertTrue(
+        "node ends inside $rootWidth: $bounds",
+        bounds.right <= rootWidth + 0.5f,
+      )
+      assertTrue("node has visible width: $bounds", bounds.width > 0f)
+    }
   }
 
   /** Every node that draws text — the titles, the metadata lines, the chips and pills. */

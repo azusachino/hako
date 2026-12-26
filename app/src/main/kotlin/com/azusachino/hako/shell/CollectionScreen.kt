@@ -4,6 +4,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.settings.SortOrder
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -32,6 +33,17 @@ data object CollectionScreen : Screen {
     val sort: SortOrder,
     /** AC-66: the clean-cover poster grid or the tonal list tiles, persisted in DataStore. */
     val viewMode: CollectionViewMode,
+    /** AC-47 and AC-89: the grid's density, read from the settings store. */
+    val gridSize: GridSize = GridSize.COMFORTABLE,
+    /** AC-47 and AC-89: whether grid cards draw their progress, read from the settings store. */
+    val progressBadges: Boolean = true,
+    /** AC-89: whether the *All* tab lets completed works back in for this visit. */
+    val showCompleted: Boolean = false,
+    /**
+     * AC-89: completed works that match the current *All* search while they are hidden, so an empty
+     * result can say they exist and offer to show them.
+     */
+    val hiddenCompletedMatches: Int = 0,
     /**
      * AC-65: how many items each pill tab holds under the current [kind], so a count is never a
      * promise the tab does not keep once tapped.
@@ -84,6 +96,15 @@ data object CollectionScreen : Screen {
 
     /** AC-66: a side of the Grid/List toggle was tapped; the choice is stored. */
     data class SelectView(val mode: CollectionViewMode) : Event
+
+    /** AC-47 and AC-89: a grid size was picked from the shelf's display menu; stored. */
+    data class SelectGridSize(val gridSize: GridSize) : Event
+
+    /** AC-47 and AC-89: progress badges were toggled from the shelf's display menu; stored. */
+    data class SetProgressBadges(val enabled: Boolean) : Event
+
+    /** AC-89: *Show completed* was toggled on the shelf for this visit. */
+    data class SetShowCompleted(val show: Boolean) : Event
 
     /** AC-57 and AC-63: an entry opens the item's own screen. */
     data class OpenItem(val itemId: String) : Event
