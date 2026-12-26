@@ -393,6 +393,28 @@ class AniListTrackerTest {
     assertRequest(fake.requests[1], ENTRY_QUERY, """{"userId": 1234, "mediaId": 21}""")
   }
 
+  /**
+   * AniList answers only the fields a query names, and [AniListMedia] cannot be read without its
+   * `id`. The fixtures carry one either way, so the queries are what this checks.
+   */
+  @Test
+  fun everyEntryQueryAsksForTheMediaIdItsAnswerIsReadWith() {
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("entry-repeating.json")),
+        Reply.Http(HttpStatusCode.OK, """{"data":{"MediaListCollection":{"lists":[]}}}"""),
+      )
+    runBlocking {
+      fake.tracker.read(TOKEN, "22")
+      fake.tracker.collection(TOKEN, Kind.ANIME)
+    }
+
+    val queries = fake.requests.drop(1).map { it.body.replace("\\n", " ").normalized() }
+    assertEquals(2, queries.size)
+    queries.forEach { assertTrue(it, it.contains("media { id ")) }
+  }
+
   /** `docs/spec.md`: AniList's `REPEATING` reads as `current`, through the core mapping. */
   @Test
   fun readReadsRepeatingAsCurrent() {
@@ -710,7 +732,7 @@ private val TRENDING_QUERY =
 private val ENTRY_QUERY =
   "query (\$userId: Int!, \$mediaId: Int!) { " +
     "MediaList(userId: \$userId, mediaId: \$mediaId) { mediaId status progress updatedAt " +
-    "media { title { romaji english native } coverImage { extraLarge large } " +
+    "media { id title { romaji english native } coverImage { extraLarge large } " +
     "episodes chapters volumes } } }"
 
 /** `SaveMediaListEntry`: the write, sending only the fields the engine owed (rule 6). */
@@ -723,7 +745,7 @@ private val COLLECTION_QUERY =
   "query (\$userId: Int!, \$type: MediaType!) { " +
     "MediaListCollection(userId: \$userId, type: \$type) { " +
     "lists { entries { mediaId status progress updatedAt " +
-    "media { title { romaji english native } coverImage { extraLarge large } " +
+    "media { id title { romaji english native } coverImage { extraLarge large } " +
     "episodes chapters volumes } } } } }"
 
 /** The covers the fixtures send; the tests compare URLs, never fetch them. */

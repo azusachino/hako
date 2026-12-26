@@ -458,6 +458,7 @@ class AniListTracker(
           progress
           updatedAt
           media {
+            id
             title {
               romaji
               english
@@ -497,6 +498,7 @@ class AniListTracker(
               progress
               updatedAt
               media {
+                id
                 title {
                   romaji
                   english
