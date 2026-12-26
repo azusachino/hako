@@ -71,8 +71,8 @@ internal data class BangumiSubject(
   val images: BangumiImages? = null,
   /** `Subject.summary`: the wiki's description, the detail page's description section. */
   val summary: String = "",
-  /** `Subject.date`: the air date, `YYYY-MM-DD`, or an empty string when the wiki has none. */
-  val date: String = "",
+  /** `Subject.date`: the air date, `YYYY-MM-DD`; empty or `null` when the wiki has none. */
+  val date: String? = null,
   /** `Subject.tags`, most-used first; the detail page draws the first ones as chips. */
   val tags: List<BangumiTag> = emptyList(),
   /** `Subject.rating`, nullable here so an unrated subject still parses. */
