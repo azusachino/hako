@@ -3,10 +3,14 @@ package com.azusachino.hako.shell
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -15,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailDefaults
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -39,7 +44,6 @@ import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.foundation.NavigableCircuitContent
 import com.slack.circuit.foundation.rememberCircuitNavigator
 import com.slack.circuit.runtime.Navigator
-import com.slack.circuit.runtime.navigation.isAtRoot
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -91,14 +95,14 @@ private fun Shell(
     modifier = Modifier.fillMaxSize(),
     // The bottom bar pads for the navigation bar and the top bar on screen — the shell's at a tab's
     // root, the pushed screen's own above it — pads for the status bar, so the scaffold adds
-    // neither a second time (AC-35).
+    // neither a second time (AC-35). The shell's top bar is not the scaffold's: a bar that joins
+    // and leaves the layout moves the pages under it (#86).
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    topBar = { ShellTopBarAtRoot(state, navigator) },
     bottomBar = { if (!wide) ShellNavigationBar(state) },
   ) { innerPadding ->
     Row(Modifier.fillMaxSize().padding(innerPadding)) {
       if (wide) ShellNavigationRail(state)
-      SharedTransitionLayout(
+      Box(
         modifier =
           Modifier.weight(1f)
             .fillMaxSize()
@@ -107,34 +111,35 @@ private fun Shell(
                 // AC-57: the tab content beside the rail is a 16dp left-rounded surface.
                 Modifier.clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
                   .background(MaterialTheme.colorScheme.surface)
+                  // The rail already stands clear of a camera cutout on its side.
+                  .consumeWindowInsets(
+                    NavigationRailDefaults.windowInsets.only(WindowInsetsSides.Start),
+                  )
               } else {
                 Modifier.clipToBounds()
               },
             ),
       ) {
-        val decoratorFactory =
-          remember(this, flightTracker, animationsEnabled) {
-            HakoNavDecoratorFactory(this, flightTracker, animationsEnabled)
-          }
-        NavigableCircuitContent(
-          navigator = navigator,
-          navStack = state.navStack,
-          modifier = Modifier.fillMaxSize(),
-          decoratorFactory = decoratorFactory,
-        )
+        val topBarMotion = remember { TopBarMotion() }
+        SharedTransitionLayout(Modifier.fillMaxSize()) {
+          val decoratorFactory =
+            remember(this, flightTracker, topBarMotion, animationsEnabled) {
+              HakoNavDecoratorFactory(this, flightTracker, topBarMotion, animationsEnabled)
+            }
+          NavigableCircuitContent(
+            navigator = navigator,
+            navStack = state.navStack,
+            modifier = Modifier.fillMaxSize(),
+            decoratorFactory = decoratorFactory,
+          )
+        }
+        // A pushed screen brings its own bar through [HakoScreenScaffold] (or its own back arrow,
+        // as the Detail page does), so the shell's shows only with a tab's root page: a second one
+        // would stack a tab's title over that screen's — the defect the owner saw.
+        if (topBarMotion.shown) ShellTopBar(state, navigator, topBarMotion.modifier)
       }
     }
   }
-}
-
-/**
- * The shell's top bar, drawn only while the tab shows its root. A pushed screen brings its own bar
- * through [HakoScreenScaffold] (or its own back arrow, as the Detail page does), so a second one
- * here would stack a tab's title over that screen's — the defect the owner saw.
- */
-@Composable
-private fun ShellTopBarAtRoot(state: ShellScreen.State, navigator: Navigator) {
-  if (state.navStack.isAtRoot) ShellTopBar(state, navigator)
 }
 
 /**
@@ -145,8 +150,12 @@ private fun ShellTopBarAtRoot(state: ShellScreen.State, navigator: Navigator) {
  * before signing in anywhere).
  */
 @Composable
-private fun ShellTopBar(state: ShellScreen.State, navigator: Navigator) {
-  SysAppBar(title = state.selected.label, modifier = Modifier.testTag("shell.topBar")) {
+private fun ShellTopBar(
+  state: ShellScreen.State,
+  navigator: Navigator,
+  modifier: Modifier = Modifier,
+) {
+  SysAppBar(title = state.selected.label, modifier = modifier.testTag("shell.topBar")) {
     // design.md §5: Explore keeps search reachable from the tab's top-bar glyph. It pushes the
     // existing Global Search onto the Explore tab's own stack — nothing above another tab — so the
     // bar steps aside (this screen is no longer at the root) and the system back returns here.
