@@ -254,8 +254,8 @@ class HardcoverTrackerTest {
   }
 
   /**
-   * AC-90: one bad tag drops that tag alone, and a tag's own fields sent in another type read as
-   * absent — an absent `spoiler_ratio` counts as zero, as a `null` one does.
+   * AC-90: one bad tag drops that tag alone — a tag with no readable name, an entry that is not a
+   * tag, a spoiler too widely marked and a content warning all sit between good tags.
    */
   @Test
   fun subjectDropsABadTagBetweenGoodOnes() {
@@ -263,9 +263,10 @@ class HardcoverTrackerTest {
       """{"data":{"books":[{"description":{"text":7},"taggable_counts":[
         { "spoiler_ratio": 0.0, "tag": { "tag": "Fantasy", "tag_category": { "category": "Genre" } } },
         { "spoiler_ratio": 0.0, "tag": { "tag": 9, "tag_category": { "category": "Genre" } } },
-        { "spoiler_ratio": "0.9", "tag": { "tag": "Kept", "tag_category": { "category": "Genre" } } },
         "not a tag",
-        { "spoiler_ratio": 0.0, "tag": { "tag": "reflective", "tag_category": 4 } }
+        { "spoiler_ratio": 0.9, "tag": { "tag": "Twist ending", "tag_category": { "category": "Tag" } } },
+        { "spoiler_ratio": 0.0, "tag": { "tag": "Violence", "tag_category": { "category": "ContentWarning" } } },
+        { "spoiler_ratio": 0.0, "tag": { "tag": "reflective" } }
       ]}]}}"""
     val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, body))
 
@@ -273,7 +274,68 @@ class HardcoverTrackerTest {
       TrackerResult.Ok(
         SubjectDetail(
           summary = "",
-          tags = listOf("Fantasy", "Kept", "reflective"),
+          tags = listOf("Fantasy", "reflective"),
+          date = null,
+          platform = null,
+          score = null,
+          totalEpisodes = null,
+        ),
+      ),
+      runBlocking { fake.tracker.subject(TOKEN, "101") },
+    )
+  }
+
+  /**
+   * AC-90: a number sent as text reads as its number, for `rating` and for a tag's spoiler mark.
+   */
+  @Test
+  fun subjectReadsANumberSentAsTextAsItsNumber() {
+    val body =
+      """{"data":{"books":[{"description":"An invented book's summary.","release_date":"2001-02-03","rating":"4.0526","taggable_counts":[
+        { "spoiler_ratio": "0.0", "tag": { "tag": "Fantasy", "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": "0.9", "tag": { "tag": "Twist ending", "tag_category": { "category": "Tag" } } }
+      ]}]}}"""
+    val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Ok(
+        SubjectDetail(
+          summary = "An invented book's summary.",
+          tags = listOf("Fantasy"),
+          date = "2001-02-03",
+          platform = null,
+          score = 4.1,
+          totalEpisodes = null,
+        ),
+      ),
+      runBlocking { fake.tracker.subject(TOKEN, "101") },
+    )
+  }
+
+  /**
+   * AC-90: a tag whose spoiler or warning mark is present but unreadable is dropped, never shown; a
+   * missing or null mark still shows the tag.
+   */
+  @Test
+  fun subjectDropsATagWhoseSpoilerOrWarningMarkIsUnreadable() {
+    val body =
+      """{"data":{"books":[{"taggable_counts":[
+        { "spoiler_ratio": 0.0, "tag": { "tag": "Fantasy", "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": { "ratio": 0.0 }, "tag": { "tag": "BadSpoilerObject", "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": true, "tag": { "tag": "BadSpoilerBoolean", "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": null, "tag": { "tag": "NullSpoiler", "tag_category": { "category": "Genre" } } },
+        { "tag": { "tag": "NoSpoilerMark", "tag_category": { "category": "Genre" } } },
+        { "spoiler_ratio": 0.0, "tag": { "tag": "BadCategoryObject", "tag_category": 4 } },
+        { "spoiler_ratio": 0.0, "tag": { "tag": "BadCategoryName", "tag_category": { "category": 7 } } },
+        { "spoiler_ratio": 0.0, "tag": { "tag": "NullCategory" } }
+      ]}]}}"""
+    val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, body))
+
+    assertEquals(
+      TrackerResult.Ok(
+        SubjectDetail(
+          summary = "",
+          tags = listOf("Fantasy", "NullSpoiler", "NoSpoilerMark", "NullCategory"),
           date = null,
           platform = null,
           score = null,

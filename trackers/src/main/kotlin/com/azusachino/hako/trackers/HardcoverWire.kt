@@ -177,6 +177,6 @@ internal data class HardcoverInsertReadData(
 internal fun JsonObject.lenientString(key: String): String? =
   (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-/** A JSON number, or `null` when absent or sent as any other type. */
+/** A finite JSON number, quoted or not, or `null` when absent or sent as anything else. */
 internal fun JsonObject.lenientNumber(key: String): Double? =
-  (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toDoubleOrNull()
+  (this[key] as? JsonPrimitive)?.content?.toDoubleOrNull()?.takeIf { it.isFinite() }
