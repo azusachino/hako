@@ -36,10 +36,10 @@ import kotlinx.coroutines.launch
 /**
  * AC-65 and AC-66's shelf, read through [HakoRepository.library] — rule 1's list, so a change the
  * owner makes lands before any network call. The opening tab, sort and view come from the settings
- * store (`collectionTab`, `sortOrder`, `collectionViewMode`); a tab, kind, query or sort tapped on
- * the shelf is view state a rotation keeps ([rememberSaveable]) and nothing stores, while the view
- * mode's toggle writes back to the store (AC-66), so the choice survives a restart. Source:
- * <https://zacsweers.github.io/metro/latest/circuit/>.
+ * store (`collectionTab`, `sortOrder`, `collectionViewMode`); the tab, kind and query tapped on the
+ * shelf are view state a rotation keeps ([rememberSaveable]) and nothing stores, while the view,
+ * grid size, progress badges and sort write back to the store (AC-66, AC-89, AC-92), so the choice
+ * survives a restart. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
  */
 @AssistedInject
 class CollectionPresenter(
@@ -79,17 +79,16 @@ class CollectionPresenter(
       }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
-    // AC-65: the tab, kind, query and sort the owner chose, if any, so the stored defaults are
-    // what an untouched shelf opens on and a tap still wins for the rest of this visit.
+    // AC-65: the tab, kind and query the owner chose, if any, so the stored defaults are what an
+    // untouched shelf opens on and a tap still wins for the rest of this visit.
     var chosenTab by rememberSaveable { mutableStateOf<CollectionTab?>(null) }
     var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    var chosenSort by rememberSaveable { mutableStateOf<SortOrder?>(null) }
     // AC-89: completed works are hidden in *All* until *Show completed* is tapped, and the choice
     // lasts for the visit only (never stored).
     var showCompleted by rememberSaveable { mutableStateOf(false) }
     val tab = chosenTab ?: settings.collectionTab
-    val sort = chosenSort ?: settings.sortOrder
+    val sort = settings.sortOrder
     val settled = library ?: Library()
 
     // AC-14: the pull runs in WorkManager, so the indicator stops after a beat rather than
@@ -120,7 +119,10 @@ class CollectionPresenter(
           is CollectionScreen.Event.SelectTab -> chosenTab = event.tab
           is CollectionScreen.Event.SelectKind -> kind = event.kind
           is CollectionScreen.Event.Query -> query = event.text
-          is CollectionScreen.Event.SelectSort -> chosenSort = event.sort
+          is CollectionScreen.Event.SelectSort ->
+            // AC-92: the sort is the owner's, not this visit's — it is written where the settings
+            // store lives, as the view toggle does, so a cold start opens on what was chosen.
+            scope.launch { store.update { it.copy(sortOrder = event.sort) } }
           is CollectionScreen.Event.SelectView ->
             // AC-66: the view mode is the owner's, not this visit's — it is written where the
             // settings sections write, so a cold start opens on what was chosen.

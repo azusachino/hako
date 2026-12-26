@@ -395,6 +395,30 @@ class CollectionPresenterTest {
     }
   }
 
+  /**
+   * AC-92: the sort chosen from the shelf's menu writes the settings store, like the view toggle,
+   * so a new store over the same file opens on it.
+   */
+  @Test
+  fun choosingASortOnTheShelfStoresItForTheNextStart() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    seedItem(id = "b1", title = "Beta", status = Status.CURRENT)
+    val store = FakeStore(Settings(sortOrder = SortOrder.LAST_UPDATED))
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, store).test {
+      val initial = awaitState { it.entries.size == 2 }
+
+      initial.eventSink(CollectionScreen.Event.SelectSort(SortOrder.TITLE))
+
+      val sorted = awaitState { it.sort == SortOrder.TITLE }
+      assertEquals(SortOrder.TITLE, sorted.sort)
+      assertEquals(listOf("Alpha", "Beta"), sorted.entries.map { it.title })
+      assertEquals(SortOrder.TITLE, store.state.value.sortOrder)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** AC-47 and AC-89: the grid size and badge setting are read from the store and written back. */
   @Test
   fun theGridSizeAndProgressBadgesAreReadAndWrittenThroughTheStore() = runTest {

@@ -270,13 +270,13 @@ class ShellPresenterTest {
   }
 
   /**
-   * AC-46 as amended by AC-57 and AC-73: Settings keeps its six sections — the titles its index
-   * names — as the Settings tab's root. Slice 11 renames "Library" to "Collection".
+   * AC-46 as amended by AC-57, AC-73 and AC-92: Settings keeps its five sections — the titles its
+   * index draws, grouped Display, Sync and App — as the Settings tab's root.
    */
   @Test
-  fun settingsNamesItsSixSections() {
+  fun settingsNamesItsFiveSections() {
     assertEquals(
-      listOf("Appearance", "Collection", "Sync", "Trackers", "Backup", "About"),
+      listOf("Appearance", "Trackers", "Sync", "Backup", "About"),
       SettingsSection.entries.map { it.title },
     )
   }

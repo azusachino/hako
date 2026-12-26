@@ -341,7 +341,7 @@ class BackupPresenterTest {
   @Test
   fun theBackupRowOpensTheBackupScreen() = runTest {
     val navigator = FakeNavigator(SettingsScreen)
-    SettingsPresenter(navigator).test {
+    settingsIndexPresenter(navigator).test {
       awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.BACKUP))
 
       assertEquals(BackupScreen, navigator.awaitNextScreen())

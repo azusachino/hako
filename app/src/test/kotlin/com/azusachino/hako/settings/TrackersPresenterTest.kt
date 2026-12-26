@@ -481,7 +481,7 @@ class TrackersPresenterTest {
   @Test
   fun theSettingsIndexOpensThisListForTrackers() = runTest {
     val navigator = FakeNavigator(SettingsScreen)
-    SettingsPresenter(navigator).test {
+    settingsIndexPresenter(navigator).test {
       awaitItem().eventSink(SettingsScreen.Event.Open(SettingsSection.TRACKERS))
 
       assertEquals(TrackersScreen, navigator.awaitNextScreen())
