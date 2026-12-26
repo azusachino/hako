@@ -37,7 +37,6 @@ import dev.zacsweers.metro.AssistedInject
 import java.time.Clock
 import java.time.LocalDate
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -46,9 +45,8 @@ import kotlinx.coroutines.launch
  * `CURRENT` items only, newest edit first by [Item.updatedAt]; a completion moves off the desk. The
  * snackbar's `Undo` goes through [HakoRepository.undoLastLog], which restores the item, its owed
  * writes and deletes the action's transient `activity_log` row (rule 13). AC-69's triage banner and
- * the [TriageSheetPresenter] behind its `Review` ride on the same state. AC-14 and AC-48: one pull
- * on app open, unless *sync on app open* is off — the answer read from the store, not from the
- * composition's copy. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
+ * the [TriageSheetPresenter] behind its `Review` ride on the same state. AC-14: pull-to-refresh
+ * pulls now. Source: <https://zacsweers.github.io/metro/latest/circuit/>.
  */
 @AssistedInject
 class HomePresenter(
@@ -131,16 +129,6 @@ class HomePresenter(
       } else {
         emptySet()
       }
-
-    // AC-14 and AC-48: the pull before the owner asks for anything — unless the owner turned
-    // *sync on app open* off. Retained per screen record so starting and cancelling a predictive
-    // back gesture never triggers a second app-open pull (AC-86).
-    var appOpenPulled by rememberRetained { mutableStateOf(false) }
-    LaunchedEffect(isActive) {
-      if (!isActive || appOpenPulled) return@LaunchedEffect
-      appOpenPulled = true
-      if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
-    }
 
     // AC-14: the pull runs in WorkManager, so the indicator is not tied to the worker; it stops
     // after a beat rather than spinning on a pull that changed nothing.

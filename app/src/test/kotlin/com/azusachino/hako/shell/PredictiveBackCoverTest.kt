@@ -20,6 +20,7 @@ import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import com.azusachino.hako.accounts.AccountSignIn
 import com.azusachino.hako.collection.CollectionPresenter
 import com.azusachino.hako.collection.CollectionUi
 import com.azusachino.hako.core.model.Candidate
@@ -38,6 +39,7 @@ import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.ItemEntity
 import com.azusachino.hako.data.NOW
+import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.data.newTokenStore
@@ -93,6 +95,7 @@ class PredictiveBackCoverTest {
   private lateinit var database: HakoDatabase
   private lateinit var repository: HakoRepository
   private lateinit var scheduler: FakeScheduler
+  private lateinit var tokens: TokenStore
   private lateinit var settingsStore: FakeSettingsStore
   private lateinit var trending: CountingTrending
   private lateinit var session: ExploreSessionCache
@@ -111,7 +114,7 @@ class PredictiveBackCoverTest {
     database = newDatabase(context)
     scheduler = FakeScheduler()
     settingsStore = FakeSettingsStore()
-    val tokens = newTokenStore(context)
+    tokens = newTokenStore(context)
     val trackers =
       mapOf(
         TrackerId.BANGUMI to FakeTracker(TrackerId.BANGUMI),
@@ -207,6 +210,7 @@ class PredictiveBackCoverTest {
     compose.onNodeWithTag("item.poster").assertIsDisplayed()
 
     val pullsBefore = scheduler.pullsNow
+    assertEquals("the shell's app-open pull is counted", 1, pullsBefore)
     val calendarAsksBefore = trending.calendarAsks
 
     holdBackGesture()
@@ -216,6 +220,8 @@ class PredictiveBackCoverTest {
     assertEquals(setOf("home:item-1"), flying.map { it.config[SharedCoverKey] }.toSet())
 
     compose.runOnIdle { backInput.backCancelled() }
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(2_000)
     compose.waitForIdle()
 
     assertEquals("cancelled gesture did not pop", 2, navStack.size)
@@ -422,6 +428,15 @@ class PredictiveBackCoverTest {
         }
         .build()
 
+    val shell =
+      ShellPresenter(
+        repository,
+        tokens,
+        AccountSignIn(emptyMap(), tokens, repository, aniListClientId = null),
+        scheduler,
+        settingsStore,
+      )
+
     val input = DirectNavigationEventInput()
     backInput = input
     val navOwner =
@@ -435,24 +450,23 @@ class PredictiveBackCoverTest {
           LocalCircuitSaver provides CircuitSaver.NoOp,
           LocalNavigationEventDispatcherOwner provides navOwner,
         ) {
-          val stack = rememberSaveableNavStack(root = root)
-          navStack = stack
-          ShellUi()
-            .Content(
+          // Home is the shell's own first tab, so it runs under the real presenter, which holds
+          // the app-open pull; the other tabs are drawn from a state rooted at them.
+          val state =
+            if (root == HomeScreen) {
+              shell.present()
+            } else {
               ShellScreen.State(
                 selected =
-                  when (root) {
-                    CollectionScreen -> Destination.COLLECTION
-                    ExploreScreen -> Destination.EXPLORE
-                    else -> Destination.HOME
-                  },
+                  if (root == CollectionScreen) Destination.COLLECTION else Destination.EXPLORE,
                 sync = SyncPill.SYNCED,
                 signedIn = emptySet(),
-                navStack = stack,
+                navStack = rememberSaveableNavStack(root = root),
                 eventSink = {},
-              ),
-              Modifier.fillMaxSize(),
-            )
+              )
+            }
+          navStack = state.navStack
+          ShellUi().Content(state, Modifier.fillMaxSize())
         }
       }
     }
