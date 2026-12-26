@@ -1,0 +1,19 @@
+{
+  "data": {
+    "books": [
+      {
+        "description": "An invented book's summary.\n",
+        "release_date": "2001-02-03",
+        "rating": 4.0526315789,
+        "taggable_counts": [
+          { "spoiler_ratio": 0.0, "tag": { "tag": "Fantasy", "tag_category": { "category": "Genre" } } },
+          { "spoiler_ratio": 0.9, "tag": { "tag": "Twist ending", "tag_category": { "category": "Tag" } } },
+          { "spoiler_ratio": 0.0, "tag": { "tag": "Violence", "tag_category": { "category": "ContentWarning" } } },
+          { "spoiler_ratio": null, "tag": { "tag": "reflective", "tag_category": null } },
+          { "spoiler_ratio": 0.0, "tag": { "tag": "Fantasy", "tag_category": { "category": "Tag" } } },
+          { "spoiler_ratio": 0.0, "tag": null }
+        ]
+      }
+    ]
+  }
+}

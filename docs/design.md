@@ -533,7 +533,8 @@ page: their state lives in the `TrackingSheet` behind the Tracking button. The
 subject facts come from a read-only `BangumiTracker.subject`
 (docs/spec.md), asked once per visit through the item's Bangumi link and kept
 in a session cache; a failed read or no Bangumi link hides the description
-whole. The toolbar fades its title in once the header scrolled away (Mihon's
+whole. *(Since AC-90 an item without a Bangumi link reads its Hardcover link's
+book instead, and the rating row names that source.)* The toolbar fades its title in once the header scrolled away (Mihon's
 `MangaToolbar`). No loading flashes: a section renders nothing until its first
 data, never placeholder text, and Settings → Trackers renders nothing before
 its first load for the same reason. The same page also draws a work the

@@ -83,9 +83,9 @@ data class ItemScreen(val itemId: String) : Screen {
   ) : CircuitUiState
 
   /**
-   * docs/spec.md's subject display data, as the page draws it: the Bangumi summary and its
+   * docs/spec.md's subject display data, as the page draws it: the [source]'s summary and its
    * most-used tags for the description section, the air date, platform and rating for the header's
-   * info rows. Everything optional — the wiki decides what a subject has.
+   * info rows. Everything optional — the tracker decides what a subject has.
    */
   data class Subject(
     val summary: String,
@@ -98,6 +98,8 @@ data class ItemScreen(val itemId: String) : Screen {
      * whose item total is still null takes it from here (the owner's round-2 review).
      */
     val totalEpisodes: Int? = null,
+    /** The tracker these facts came from; the rating line names it, on that site's own scale. */
+    val source: TrackerId = TrackerId.BANGUMI,
   ) {
     /** Whether the description section draws at all: a summary or a tag to show. */
     val describable: Boolean

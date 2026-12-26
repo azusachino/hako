@@ -76,16 +76,16 @@ class WorkPresenter(
     var subjectRead by remember { mutableStateOf<ItemScreen.Subject?>(null) }
     LaunchedEffect(bangumiId) {
       val remoteId = bangumiId ?: return@LaunchedEffect
-      val cached = subjectCache.subject(remoteId)
+      val cached = subjectCache.subject(TrackerId.BANGUMI, remoteId)
       if (cached != null) {
         subjectRead = cached
         return@LaunchedEffect
       }
-      when (val read = subjectSource.subject(remoteId)) {
+      when (val read = subjectSource.subject(TrackerId.BANGUMI, remoteId)) {
         is TrackerResult.Failed -> Unit
         is TrackerResult.Ok -> {
-          val drawn = read.value.drawn()
-          subjectCache.put(remoteId, drawn)
+          val drawn = read.value.drawn(TrackerId.BANGUMI)
+          subjectCache.put(TrackerId.BANGUMI, remoteId, drawn)
           subjectRead = drawn
         }
       }
