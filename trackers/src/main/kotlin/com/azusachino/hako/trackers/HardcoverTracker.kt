@@ -31,6 +31,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -155,6 +156,42 @@ class HardcoverTracker(
             .firstOrNull(),
       )
     }
+  }
+
+  /**
+   * One book's display facts for the detail page: `books.description`, `release_date`, `rating`
+   * (the average, 0 to 5, rounded here to one decimal) and the tags of `taggable_counts`, most used
+   * first. Tags mostly marked as spoilers and content warnings are left out. All read 2026-12-26
+   * from <https://docs.hardcover.app/api/graphql/schemas/books/> and
+   * <https://docs.hardcover.app/api/graphql/schemas/tags/>; the `taggable_counts` fields and the
+   * `ContentWarning` category name are from `schema.graphql` in
+   * <https://github.com/hardcoverapp/hardcover-docs>. `cached_tags` is untyped `jsonb`, so it is
+   * not read.
+   */
+  suspend fun subject(token: String, remoteId: String): TrackerResult<SubjectDetail> {
+    val bookId = bookIdOf(remoteId) ?: return notAnId(remoteId)
+    val variables = buildJsonObject { put("id", bookId) }
+    return call(token, QUERY_SUBJECT, variables) { data ->
+      val book =
+        json.decodeFromJsonElement<HardcoverSubjectData>(data).books?.firstOrNull()
+          ?: malformed("Hardcover returned no book $bookId")
+      SubjectDetail(
+        summary = book.description?.trim().orEmpty(),
+        tags = book.tagCounts.orEmpty().mapNotNull { it.shown() }.distinct().take(TAG_LIMIT),
+        date = book.releaseDate?.takeIf { it.isNotBlank() },
+        platform = null,
+        score = book.rating?.takeIf { it > 0 }?.let { (it * 10).roundToInt() / 10.0 },
+        totalEpisodes = null,
+      )
+    }
+  }
+
+  private fun HardcoverTagCount.shown(): String? {
+    if ((spoilerRatio ?: 0.0) > SPOILER_LIMIT) return null
+    if (tag?.category?.category?.replace(" ", "").equals(CONTENT_WARNING, ignoreCase = true)) {
+      return null
+    }
+    return tag?.tag?.trim()?.takeIf { it.isNotEmpty() }
   }
 
   /** The ids a query names: editions' works for an ISBN, `search`'s ids for anything else. */
@@ -605,6 +642,15 @@ class HardcoverTracker(
     /** `user_books` has no cap; a page this large keeps a pull to a couple of requests. */
     private const val COLLECTION_PAGE = 100
 
+    /** The chips the description draws, and the rows asked for so filtering still leaves them. */
+    private const val TAG_LIMIT = 10
+    private const val TAG_ROWS = 30
+
+    /** A tag more than half of its uses mark as a spoiler stays off the page. */
+    private const val SPOILER_LIMIT = 0.5
+
+    private const val CONTENT_WARNING = "ContentWarning"
+
     /** The reason text stops here, so a rejection never carries a whole page. */
     private const val REASON_LIMIT = 200
 
@@ -713,6 +759,27 @@ class HardcoverTracker(
         editions(where: {book_id: {_eq: ${'$'}id}}, order_by: {id: asc}, limit: 5) {
           isbn_13
           isbn_10
+        }
+      }
+      """
+        .trimIndent()
+
+    private val QUERY_SUBJECT =
+      """
+      query Subject(${'$'}id: Int!) {
+        books(where: {id: {_eq: ${'$'}id}}) {
+          description
+          release_date
+          rating
+          taggable_counts(order_by: {count: desc}, limit: $TAG_ROWS) {
+            spoiler_ratio
+            tag {
+              tag
+              tag_category {
+                category
+              }
+            }
+          }
         }
       }
       """

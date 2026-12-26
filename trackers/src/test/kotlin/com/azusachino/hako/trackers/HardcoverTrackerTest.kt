@@ -173,6 +173,48 @@ class HardcoverTrackerTest {
     assertRequest(fake.requests.single(), FACTS_QUERY, """{"id": 101}""")
   }
 
+  /** AC-90: the detail page's read, spoilers and content warnings left out of the tags. */
+  @Test
+  fun subjectReadsABooksDisplayFacts() {
+    val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, fixtureHardcover("subject.json")))
+    val result = runBlocking { fake.tracker.subject(TOKEN, "101") }
+
+    assertEquals(
+      TrackerResult.Ok(
+        SubjectDetail(
+          summary = "An invented book's summary.",
+          tags = listOf("Fantasy", "reflective"),
+          date = "2001-02-03",
+          platform = null,
+          score = 4.1,
+          totalEpisodes = null,
+        ),
+      ),
+      result,
+    )
+    assertRequest(fake.requests.single(), SUBJECT_QUERY, """{"id": 101}""")
+  }
+
+  @Test
+  fun subjectReadsABookWithNothingSetAsAbsentFacts() {
+    val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, fixtureHardcover("subject-bare.json")))
+
+    assertEquals(
+      TrackerResult.Ok(SubjectDetail("", emptyList(), null, null, null, null)),
+      runBlocking { fake.tracker.subject(TOKEN, "101") },
+    )
+  }
+
+  @Test
+  fun subjectAnswersEveryFailureAsItsOwn() {
+    hardcoverFailures.forEach { (reply, failure) ->
+      val fake = FakeHardcover(reply)
+
+      assertEquals(failure, runBlocking { fake.tracker.subject(TOKEN, "101") }.failureOrNull())
+      assertEquals(1, fake.requests.size)
+    }
+  }
+
   @Test
   fun searchWithNoResultsAsksForNoBooks() {
     val fake = FakeHardcover(Reply.Http(HttpStatusCode.OK, fixtureHardcover("search-empty.json")))
@@ -671,6 +713,26 @@ class HardcoverTrackerTest {
   private fun TrackerResult<*>.failureOrNull(): TrackerFailure? =
     (this as? TrackerResult.Failed)?.failure
 }
+
+private val SUBJECT_QUERY =
+  """
+  query Subject(${'$'}id: Int!) {
+    books(where: {id: {_eq: ${'$'}id}}) {
+      description
+      release_date
+      rating
+      taggable_counts(order_by: {count: desc}, limit: 30) {
+        spoiler_ratio
+        tag {
+          tag
+          tag_category {
+            category
+          }
+        }
+      }
+    }
+  }
+  """
 
 private val WHITESPACE = Regex("\\s+")
 

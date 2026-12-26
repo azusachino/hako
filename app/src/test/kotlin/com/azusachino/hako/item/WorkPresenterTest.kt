@@ -315,7 +315,10 @@ class WorkPresenterTest {
   ) : SubjectSource {
     val calls = mutableListOf<String>()
 
-    override suspend fun subject(remoteId: String): TrackerResult<SubjectDetail> {
+    override suspend fun subject(
+      tracker: TrackerId,
+      remoteId: String,
+    ): TrackerResult<SubjectDetail> {
       calls += remoteId
       return answer
     }

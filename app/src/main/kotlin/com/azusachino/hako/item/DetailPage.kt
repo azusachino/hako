@@ -94,6 +94,7 @@ import com.azusachino.hako.add.label
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.tracking.TrackingSheet
@@ -363,7 +364,7 @@ private fun Header(model: DetailPageModel) {
               icon = {
                 Icon(painterResource(R.drawable.ic_info_rating), null, Modifier.size(16.dp))
               },
-              text = "Bangumi ${subject.score}",
+              text = "${subject.sourceName()} ${subject.score}",
             )
           }
         }
@@ -371,6 +372,13 @@ private fun Header(model: DetailPageModel) {
     }
   }
 }
+
+private fun ItemScreen.Subject.sourceName(): String =
+  when (source) {
+    TrackerId.BANGUMI -> "Bangumi"
+    TrackerId.ANILIST -> "AniList"
+    TrackerId.HARDCOVER -> "Hardcover"
+  }
 
 /** One 16dp-icon info row — Mihon's `MangaContentInfo` rows, hako's own facts. */
 @Composable

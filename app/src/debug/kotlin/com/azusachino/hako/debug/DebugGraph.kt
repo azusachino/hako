@@ -55,7 +55,7 @@ class FakeTrackerBindings(private val trackers: Map<TrackerId, Tracker>) {
   @Provides
   fun provideSubjectSource(): SubjectSource =
     object : SubjectSource {
-      override suspend fun subject(remoteId: String) =
+      override suspend fun subject(tracker: TrackerId, remoteId: String) =
         TrackerResult.Ok(
           SubjectDetail(
             summary = "A fake subject for the journey.",

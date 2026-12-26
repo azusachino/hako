@@ -166,3 +166,30 @@ internal data class HardcoverUpdateReadData(
 internal data class HardcoverInsertReadData(
   @SerialName("insert_user_book_read") val inserted: HardcoverReadIdType? = null,
 )
+
+/** `books`, as the detail page's one read asks for it; every display field is nullable. */
+@Serializable
+internal data class HardcoverSubjectData(val books: List<HardcoverSubjectBook>? = null)
+
+@Serializable
+internal data class HardcoverSubjectBook(
+  val description: String? = null,
+  @SerialName("release_date") val releaseDate: String? = null,
+  val rating: Double? = null,
+  @SerialName("taggable_counts") val tagCounts: List<HardcoverTagCount>? = null,
+)
+
+/** `taggable_counts`: one tag on the book, with the share of its uses marked as a spoiler. */
+@Serializable
+internal data class HardcoverTagCount(
+  @SerialName("spoiler_ratio") val spoilerRatio: Double? = null,
+  val tag: HardcoverTag? = null,
+)
+
+@Serializable
+internal data class HardcoverTag(
+  val tag: String? = null,
+  @SerialName("tag_category") val category: HardcoverTagCategory? = null,
+)
+
+@Serializable internal data class HardcoverTagCategory(val category: String? = null)

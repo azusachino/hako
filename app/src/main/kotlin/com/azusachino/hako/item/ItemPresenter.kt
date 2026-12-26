@@ -43,11 +43,11 @@ import kotlinx.coroutines.launch
  * on the same state behind the `Tracking` button. *Remove* is rule 11: the engine's
  * [SyncEngine.removeItem] through the repository, and no tracker hears about it.
  *
- * docs/spec.md's subject display data: one unauthenticated read of the item's Bangumi subject
- * (through [SubjectSource], asked once per screen and kept in [SubjectSessionCache] for the
- * session) feeds the description section and the header's info rows; a failed read, a 0-Bangumi
- * item or a still-loading one leaves [ItemScreen.State.subject] `null`, and the sections render
- * nothing until their first data.
+ * docs/spec.md's subject display data: one read of the item's Bangumi subject, or else of its
+ * Hardcover book (through [SubjectSource], asked once per screen and kept in [SubjectSessionCache]
+ * for the session) feeds the description section and the header's info rows; a failed read, a
+ * 0-Bangumi item or a still-loading one leaves [ItemScreen.State.subject] `null`, and the sections
+ * render nothing until their first data.
  */
 @AssistedInject
 class ItemPresenter(
@@ -109,23 +109,27 @@ class ItemPresenter(
       relatedRead = RelatedRead(linked.id, relatedWorks.of(linked))
     }
 
-    // docs/spec.md's subject display data: one read per screen for the Bangumi link's subject, the
-    // session's answer drawn first when it has one. A failed read keeps `null` — no description
-    // section, no flash — and the next visit asks again.
+    // docs/spec.md's subject display data: one read per screen for one link's subject — Bangumi's,
+    // or without one Hardcover's — the session's answer drawn first when it has one. A failed read
+    // keeps `null` — no description section, no flash — and the next visit asks again.
     val bangumiId = item?.links?.firstOrNull { it.tracker == TrackerId.BANGUMI }?.remoteId
-    var subjectRead by remember { mutableStateOf<ItemScreen.Subject?>(null) }
-    LaunchedEffect(bangumiId) {
-      val remoteId = bangumiId ?: return@LaunchedEffect
-      val cached = subjectCache.subject(remoteId)
+    val subjectLink =
+      item?.links?.firstOrNull { it.tracker == TrackerId.BANGUMI }
+        ?: item?.links?.firstOrNull { it.tracker == TrackerId.HARDCOVER }
+    val subjectKey = subjectLink?.let { it.tracker to it.remoteId }
+    var subjectRead by remember(subjectKey) { mutableStateOf<ItemScreen.Subject?>(null) }
+    LaunchedEffect(subjectKey) {
+      val (tracker, remoteId) = subjectKey ?: return@LaunchedEffect
+      val cached = subjectCache.subject(tracker, remoteId)
       if (cached != null) {
         subjectRead = cached
         return@LaunchedEffect
       }
-      when (val read = subjectSource.subject(remoteId)) {
+      when (val read = subjectSource.subject(tracker, remoteId)) {
         is TrackerResult.Failed -> Unit
         is TrackerResult.Ok -> {
-          val drawn = read.value.drawn()
-          subjectCache.put(remoteId, drawn)
+          val drawn = read.value.drawn(tracker)
+          subjectCache.put(tracker, remoteId, drawn)
           subjectRead = drawn
         }
       }
