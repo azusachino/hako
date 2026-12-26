@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
@@ -143,7 +144,8 @@ private fun FilterRow(
   onSearching: (Boolean) -> Unit,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    modifier =
+      Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 0.dp, bottom = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
@@ -335,8 +337,11 @@ private fun KindChips(state: CollectionScreen.State) {
       FilterChip(
         selected = state.showCompleted,
         onClick = { state.eventSink(Event.SetShowCompleted(!state.showCompleted)) },
-        label = { Text("Show completed") },
-        modifier = Modifier.testTag("collection.showCompleted"),
+        label = { Text("Completed") },
+        modifier =
+          Modifier.testTag("collection.showCompleted").semantics {
+            contentDescription = "Show completed"
+          },
       )
     }
   }
@@ -427,7 +432,7 @@ private fun PosterCard(
       ) {
         Cover(entry)
       }
-      Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+      Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
         Text(
           entry.title,
           style = MaterialTheme.typography.titleSmall,
@@ -446,12 +451,12 @@ private fun PosterCard(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            if (progressBadges) "${entry.kind.label()} · ${entry.progressLabel}"
-            else entry.kind.label(),
+            if (progressBadges) entry.progressLabel else entry.kind.label(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            // AC-89: a long progress label at Compact wraps to two lines; it is never ellipsized.
+            maxLines = 2,
+            overflow = TextOverflow.Clip,
             modifier = Modifier.weight(1f),
           )
           StatusMenu(entry, onSetStatus)
@@ -583,7 +588,7 @@ private fun StatusMenu(entry: CollectionScreen.Entry, onSetStatus: (Status) -> U
  * AC-47 and AC-89: the grid's minimum cell width per density. On a 412dp-wide phone the shelf's
  * 12dp padding and 8dp gutters leave room for 4 columns Compact, 3 Comfortable and 2 Large.
  */
-private fun gridCellSize(size: GridSize): androidx.compose.ui.unit.Dp =
+private fun gridCellSize(size: GridSize): Dp =
   when (size) {
     GridSize.COMPACT -> 80.dp
     GridSize.COMFORTABLE -> 108.dp

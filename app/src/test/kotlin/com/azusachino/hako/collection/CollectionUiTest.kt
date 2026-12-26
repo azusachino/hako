@@ -4,19 +4,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
@@ -45,7 +49,7 @@ import org.robolectric.annotation.Config
  * <https://developer.android.com/develop/ui/compose/testing>.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w411dp-h1200dp")
+@Config(qualifiers = "w412dp-h1200dp")
 class CollectionUiTest {
   @get:Rule val compose = createComposeRule()
 
@@ -375,6 +379,76 @@ class CollectionUiTest {
   }
 
   /**
+   * AC-89: the *Completed* chip fits whole inside a 412dp screen and keeps its show-completed name.
+   */
+  @Test
+  fun theCompletedChipFitsWholeAt412dp() {
+    show(state(showCompleted = false))
+
+    val chipRight =
+      compose.onNodeWithTag("collection.showCompleted").getUnclippedBoundsInRoot().right
+    assertTrue("Completed chip right edge $chipRight stays inside 412dp", chipRight <= 396.dp)
+    compose.onNodeWithContentDescription("Show completed").assertIsDisplayed()
+  }
+
+  /** AC-89: grid cards show the progress alone with badges on, the kind with badges off. */
+  @Test
+  fun gridCardsShowProgressAloneAndKindWithoutBadges() {
+    val entries =
+      listOf(
+        covered.copy(id = "a1", title = "Alpha", progressLabel = "8 / 12"),
+        covered.copy(id = "b1", title = "Beta", progressLabel = "142 / 320"),
+        covered.copy(id = "c1", title = "Gamma", progressLabel = "0"),
+      )
+    show(state(progressBadges = true, entries = entries))
+
+    compose.onNodeWithText("8 / 12", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("142 / 320", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("0", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("Anime · 8 / 12", useUnmergedTree = true).assertDoesNotExist()
+
+    compose.onNodeWithContentDescription("Display options").performClick()
+    compose.onNodeWithText("Progress badges").performClick()
+
+    assertEquals(false, current.value.progressBadges)
+    compose.onNodeWithText("8 / 12", useUnmergedTree = true).assertDoesNotExist()
+    compose.onNodeWithText("142 / 320", useUnmergedTree = true).assertDoesNotExist()
+    compose.onNodeWithText("0", useUnmergedTree = true).assertDoesNotExist()
+    // Three cards draw "Anime" plus the Anime kind chip: four nodes in total.
+    compose.onAllNodesWithText("Anime", useUnmergedTree = true).assertCountEquals(4)
+  }
+
+  /** AC-89: the grid progress label never overflows visually or ellipsizes at any grid size. */
+  @Test
+  fun theGridProgressLabelHasNoVisualOverflowAtEverySize() {
+    val entries =
+      listOf(
+        covered.copy(id = "a1", title = "Alpha", progressLabel = "8 / 12"),
+        covered.copy(id = "b1", title = "Beta", progressLabel = "142 / 320"),
+        covered.copy(id = "c1", title = "Gamma", progressLabel = "0"),
+      )
+    show(state(gridSize = GridSize.COMFORTABLE, entries = entries))
+
+    for (size in GridSize.entries) {
+      current.value = state(gridSize = size, entries = entries)
+      compose.waitForIdle()
+      for (label in listOf("8 / 12", "142 / 320", "0")) {
+        val node = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertTrue("$label has a layout at $size", results.isNotEmpty())
+        val result = results.first()
+        assertTrue("$label has no visual overflow at $size", !result.hasVisualOverflow)
+        assertTrue(
+          "$label is never ellipsized at $size",
+          (0 until result.lineCount).none { result.isLineEllipsized(it) },
+        )
+        assertTrue("$label stays within two lines at $size", result.lineCount <= 2)
+      }
+    }
+  }
+
+  /**
    * AC-47 and AC-89: the display menu's button meets the 48dp touch target, and the whole filter
    * row fits a 412dp-wide screen at 200% font scale without clipping.
    */
@@ -395,6 +469,9 @@ class CollectionUiTest {
     assertTrue("touch target width ${options.width} >= $target", options.width >= target)
     assertTrue("touch target height ${options.height} >= $target", options.height >= target)
 
+    val countLeft =
+      compose.onNodeWithText("2 titles", useUnmergedTree = true).getUnclippedBoundsInRoot().left
+    assertTrue("count starts at the 16dp gutter: $countLeft", countLeft >= 16.dp)
     val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
     val nodes =
       listOf(

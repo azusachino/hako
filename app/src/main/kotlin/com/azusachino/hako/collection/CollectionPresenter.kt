@@ -111,7 +111,7 @@ class CollectionPresenter(
       progressBadges = settings.progressBadges,
       showCompleted = showCompleted,
       hiddenCompletedMatches = settled.hiddenCompletedMatches(tab, kind, query, showCompleted),
-      counts = settled.counts(kind, query, showCompleted),
+      counts = settled.counts(kind, showCompleted),
       entries = settled.shelf(tab, kind, query, sort, showCompleted),
       refreshing = refreshing,
       loaded = library != null,
@@ -149,17 +149,13 @@ class CollectionPresenter(
 }
 
 /**
- * AC-65 and AC-89: the tab counts, each the number of items that tab would show under [kind] and
- * [query], so the counts narrow live with the filters and *All* counts only what it shows —
- * completed works included only while [showCompleted] is on.
+ * AC-65 and AC-89: the tab counts, each the number of items that tab would show under [kind], so
+ * the counts narrow live with the kind filter and *All* counts only what it shows — completed works
+ * included only while [showCompleted] is on. The search text does not change the counts.
  */
-private fun Library.counts(
-  kind: Kind?,
-  query: String,
-  showCompleted: Boolean,
-): Map<CollectionTab, Int> =
+private fun Library.counts(kind: Kind?, showCompleted: Boolean): Map<CollectionTab, Int> =
   CollectionTab.entries.associateWith { tab ->
-    items.count { tab.holds(it, showCompleted) && it.holds(kind) && it.matches(this, query) }
+    items.count { tab.holds(it, showCompleted) && it.holds(kind) }
   }
 
 /**

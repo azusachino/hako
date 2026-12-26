@@ -476,6 +476,30 @@ class CollectionPresenterTest {
     }
   }
 
+  /**
+   * AC-65: the search text leaves the tab counts alone; only the kind filter and *All*'s completed
+   * rule narrow them.
+   */
+  @Test
+  fun aSearchDoesNotChangeTheTabCounts() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    seedItem(id = "b1", title = "Beta", status = Status.PLANNING)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState { it.loaded && it.entries.size == 2 }
+      val before = initial.counts
+      assertEquals(2, before[CollectionTab.ALL])
+
+      initial.eventSink(CollectionScreen.Event.Query("Alpha"))
+      val searched = awaitState { it.query == "Alpha" && it.entries.size == 1 }
+
+      assertEquals(listOf("a1"), searched.entries.map { it.id })
+      assertEquals(before, searched.counts)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** One item row with everything app-owned under the test's control, straight into Room. */
   private suspend fun seedItem(
     id: String,
