@@ -27,6 +27,8 @@ import com.azusachino.hako.explore.TrendingSource
 import com.azusachino.hako.home.HomePresenter
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.home.HomeUi
+import com.azusachino.hako.settings.Settings
+import com.azusachino.hako.settings.SettingsStore
 import com.slack.circuit.foundation.Circuit
 import com.slack.circuit.foundation.CircuitCompositionLocals
 import com.slack.circuit.foundation.CircuitContent
@@ -37,6 +39,9 @@ import com.slack.circuit.serialization.CircuitSerializerRegistration
 import com.slack.circuit.serialization.SerializableCircuitSaver
 import java.time.Clock
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -72,6 +77,8 @@ class AppStartPullTest {
 
   @After
   fun tearDown() {
+    // The rule finishes the activity after this method, so its flows would read a closed database.
+    compose.activityRule.scenario.close()
     database.close()
   }
 
@@ -98,6 +105,21 @@ class AppStartPullTest {
     assertPulls(1)
 
     recreate(LANDSCAPE)
+    assertPulls(1)
+  }
+
+  /**
+   * The settings read has not answered when the activity is recreated, so the start is not done.
+   */
+  @Test
+  fun aRotationDuringTheSettingsReadStillPullsOnce() {
+    val answer = CompletableDeferred<Unit>()
+    show(settings = HeldSettingsStore(answer))
+
+    recreate(LANDSCAPE)
+    assertPulls(0)
+
+    answer.complete(Unit)
     assertPulls(1)
   }
 
@@ -156,11 +178,10 @@ class AppStartPullTest {
     compose.waitForIdle()
   }
 
-  private fun show() {
+  private fun show(settings: SettingsStore = FakeSettingsStore()) {
     val context: Context = RuntimeEnvironment.getApplication()
     val tokens = newTokenStore(context)
     val repository = newRepository(database, scheduler)
-    val settings = FakeSettingsStore()
     val accountSignIn = AccountSignIn(emptyMap(), tokens, repository, aniListClientId = null)
     val calendar = ExploreCalendar(NoTrending, ExploreSessionCache())
     val circuit =
@@ -218,6 +239,19 @@ class AppStartPullTest {
       }
     }
     draw()
+  }
+
+  /**
+   * Answers its one settings read only once [answer] completes, as a disk read does when it is
+   * slow.
+   */
+  private class HeldSettingsStore(private val answer: CompletableDeferred<Unit>) : SettingsStore {
+    override val settings: Flow<Settings> = flow {
+      answer.await()
+      emit(Settings())
+    }
+
+    override suspend fun update(transform: (Settings) -> Settings) = error("unread")
   }
 
   /** No desk here holds an anime, so Home never reads the calendar. */
