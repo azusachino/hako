@@ -386,10 +386,20 @@ class CancelledLoadReturnTest {
   ) : TrendingSource {
     override suspend fun trending(limit: Int, offset: Int) = onTrending()
 
-    override suspend fun trendingAniList(page: Int, perPage: Int) =
-      TrackerResult.Ok(emptyList<Candidate>())
+    override suspend fun trendingAniList(
+      page: Int,
+      perPage: Int,
+      season: String?,
+      seasonYear: Int?,
+    ) = TrackerResult.Ok(emptyList<Candidate>())
 
-    override suspend fun tagged(tag: String, limit: Int, offset: Int) = onTagged()
+    override suspend fun tagged(
+      tag: String?,
+      limit: Int,
+      offset: Int,
+      airDateFrom: String?,
+      airDateTo: String?,
+    ) = onTagged()
 
     override suspend fun calendar() = onCalendar()
   }

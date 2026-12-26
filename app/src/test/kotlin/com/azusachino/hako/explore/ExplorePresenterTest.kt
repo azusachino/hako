@@ -27,6 +27,7 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -305,6 +306,204 @@ class ExplorePresenterTest {
         ),
         fake.requests,
       )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-91: choosing a period on Bangumi sends the documented `air_date` range — combined with a
+   * chosen tag and without a `tag` key when none is chosen — titles the section with it, restarts
+   * paging, and *Any time* restores the original trending snapshot without another ask.
+   */
+  @Test
+  fun selectingAPeriodOnBangumiSendsItsAirDateRangeAndAnyTimeClearsIt() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      assertEquals("Trending on Bangumi", loaded.sectionTitle)
+      assertTrue(loaded.years.contains(2026))
+      assertEquals(loaded.years.sortedDescending(), loaded.years)
+
+      loaded.eventSink(
+        ExploreScreen.Event.SelectPeriod(
+          ExploreScreen.Period(2026, ExploreScreen.Season.FALL),
+        ),
+      )
+      val fall = awaitState {
+        it.period == ExploreScreen.Period(2026, ExploreScreen.Season.FALL) &&
+          !it.loading &&
+          it.cards.size == 1
+      }
+      assertEquals("Fall 2026 on Bangumi", fall.sectionTitle)
+      val fallBody = fake.bodies.last()
+      assertTrue(fallBody, fallBody.contains("\"air_date\":[\">=2026-10-01\",\"<2027-01-01\"]"))
+      assertFalse(fallBody, fallBody.contains("\"tag\""))
+
+      fall.eventSink(ExploreScreen.Event.SelectPeriod(ExploreScreen.Period(2026)))
+      val year = awaitState {
+        it.period == ExploreScreen.Period(2026) && !it.loading && it.cards.size == 1
+      }
+      assertEquals("2026 on Bangumi", year.sectionTitle)
+      val yearBody = fake.bodies.last()
+      assertTrue(yearBody, yearBody.contains("\"air_date\":[\">=2026-01-01\",\"<2027-01-01\"]"))
+
+      year.eventSink(ExploreScreen.Event.SelectPeriod(null))
+      val anyTime = awaitState {
+        it.period == null && !it.loading && it.cards[0].remoteId == "1001"
+      }
+      assertEquals("Trending on Bangumi", anyTime.sectionTitle)
+      // The initial trending page came back from the session, not the wire.
+      assertEquals(
+        listOf(
+          "https://next.bgm.tv/p1/trending/subjects?type=2&limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+          "https://api.bgm.tv/v0/search/subjects?limit=24&offset=0",
+        ),
+        fake.requests,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-91: the Bangumi air-date bounds are ISO `YYYY-MM-DD` Latin digits under a device locale that
+   * uses native digits — never locale-formatted numerals the API cannot read.
+   */
+  @Test
+  fun periodBoundsUseIsoLatinDigitsUnderAnArabicLocale() = runTest {
+    val previous = Locale.getDefault()
+    Locale.setDefault(Locale.forLanguageTag("ar-EG-u-nu-arab"))
+    try {
+      val fake =
+        FakeTrending(
+          OK to page(SUBJECT_ONE),
+          OK to subjects(TAGGED_SUBJECT_ONE),
+        )
+      presenter(source = fake.source).test(timeout = 60.seconds) {
+        val loaded = awaitState { !it.loading && it.cards.size == 1 }
+        loaded.eventSink(
+          ExploreScreen.Event.SelectPeriod(
+            ExploreScreen.Period(2026, ExploreScreen.Season.FALL),
+          ),
+        )
+        awaitState {
+          it.period == ExploreScreen.Period(2026, ExploreScreen.Season.FALL) &&
+            !it.loading &&
+            it.cards.size == 1
+        }
+        val body = fake.bodies.last()
+        assertTrue(body, body.contains("\"air_date\":[\">=2026-10-01\",\"<2027-01-01\"]"))
+        cancelAndIgnoreRemainingEvents()
+      }
+    } finally {
+      Locale.setDefault(previous)
+    }
+  }
+
+  /** AC-91: a chosen tag and a period combine in one Bangumi filter and one title. */
+  @Test
+  fun aTagAndAPeriodCombineInTheFilterAndTheTitle() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+        OK to subjects(TAGGED_SUBJECT_ONE),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectTag("日常"))
+      awaitState { it.selectedTag == "日常" && !it.loading && it.cards.size == 1 }
+
+      loaded.eventSink(
+        ExploreScreen.Event.SelectPeriod(
+          ExploreScreen.Period(2026, ExploreScreen.Season.WINTER),
+        ),
+      )
+      val state = awaitState {
+        it.selectedTag == "日常" &&
+          it.period == ExploreScreen.Period(2026, ExploreScreen.Season.WINTER) &&
+          !it.loading &&
+          it.cards.size == 1
+      }
+      assertEquals("日常 · Winter 2026", state.sectionTitle)
+      val body = fake.bodies.last()
+      assertTrue(body, body.contains("\"tag\":[\"日常\"]"))
+      assertTrue(body, body.contains("\"air_date\":[\">=2026-01-01\",\"<2026-04-01\"]"))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-91: on AniList a season sends `season` and `seasonYear`, a whole year `seasonYear` alone,
+   * each period restarts paging, and each keeps its own session snapshot — never one period's cards
+   * under another.
+   */
+  @Test
+  fun selectingAPeriodOnAniListSendsSeasonAndYearAndCachesEachPeriod() = runTest {
+    val fake =
+      FakeTrending(
+        OK to page(SUBJECT_ONE),
+        aniListReplies =
+          listOf(
+            OK to anilistPage(ANILIST_MEDIA_ONE),
+            OK to anilistPage(ANILIST_MEDIA_TWO),
+            OK to anilistPage(ANILIST_MEDIA_ONE),
+          ),
+      )
+    presenter(source = fake.source).test(timeout = 60.seconds) {
+      val loaded = awaitState { !it.loading && it.cards.size == 1 }
+      loaded.eventSink(ExploreScreen.Event.SelectSource(ExploreScreen.Source.ANILIST))
+      awaitState {
+        it.source == ExploreScreen.Source.ANILIST && !it.loading && it.cards.size == 1
+      }
+      val trendingBody = fake.bodies.last()
+      assertFalse(trendingBody, trendingBody.contains("seasonYear"))
+
+      loaded.eventSink(
+        ExploreScreen.Event.SelectPeriod(
+          ExploreScreen.Period(2026, ExploreScreen.Season.SPRING),
+        ),
+      )
+      val spring = awaitState {
+        it.source == ExploreScreen.Source.ANILIST &&
+          it.period == ExploreScreen.Period(2026, ExploreScreen.Season.SPRING) &&
+          !it.loading &&
+          it.cards.size == 1 &&
+          it.cards[0].remoteId == "3002"
+      }
+      assertEquals("Spring 2026 on AniList", spring.sectionTitle)
+      val springBody = fake.bodies.last()
+      assertTrue(springBody, springBody.contains("\"season\":\"SPRING\""))
+      assertTrue(springBody, springBody.contains("\"seasonYear\":2026"))
+
+      spring.eventSink(ExploreScreen.Event.SelectPeriod(ExploreScreen.Period(2026)))
+      val year = awaitState {
+        it.period == ExploreScreen.Period(2026) &&
+          !it.loading &&
+          it.cards.size == 1 &&
+          it.cards[0].remoteId == "3001"
+      }
+      assertEquals("2026 on AniList", year.sectionTitle)
+      val yearBody = fake.bodies.last()
+      assertTrue(yearBody, yearBody.contains("\"seasonYear\":2026"))
+      assertFalse(yearBody, yearBody.contains("\"season\""))
+
+      year.eventSink(
+        ExploreScreen.Event.SelectPeriod(
+          ExploreScreen.Period(2026, ExploreScreen.Season.SPRING),
+        ),
+      )
+      awaitState {
+        it.period == ExploreScreen.Period(2026, ExploreScreen.Season.SPRING) &&
+          !it.loading &&
+          it.cards[0].remoteId == "3002"
+      }
+      assertEquals(3, fake.aniListRequests.size)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -953,6 +1152,7 @@ private class FakeTrending(
   val requests = mutableListOf<String>()
   val calendarRequests = mutableListOf<String>()
   val aniListRequests = mutableListOf<String>()
+  val bodies = mutableListOf<String>()
 
   private enum class Host {
     BANGUMI,
@@ -973,6 +1173,8 @@ private class FakeTrending(
       Host.CALENDAR -> calendarRequests += url
       Host.ANILIST -> aniListRequests += url
     }
+    val bodyText = (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
+    if (bodyText.isNotEmpty()) synchronized(bodies) { bodies += bodyText }
     gate?.await()
     val reply =
       (when (host) {
@@ -997,11 +1199,26 @@ private class FakeTrending(
     object : TrendingSource {
       override suspend fun trending(limit: Int, offset: Int) = bangumi.trending(limit, offset)
 
-      override suspend fun trendingAniList(page: Int, perPage: Int) =
-        aniList.trending(page = page, perPage = perPage)
+      override suspend fun trendingAniList(
+        page: Int,
+        perPage: Int,
+        season: String?,
+        seasonYear: Int?,
+      ) =
+        aniList.trending(
+          page = page,
+          perPage = perPage,
+          season = season,
+          seasonYear = seasonYear,
+        )
 
-      override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-        bangumi.tagged(tag, limit, offset)
+      override suspend fun tagged(
+        tag: String?,
+        limit: Int,
+        offset: Int,
+        airDateFrom: String?,
+        airDateTo: String?,
+      ) = bangumi.tagged(tag, limit, offset, airDateFrom, airDateTo)
 
       override suspend fun calendar() = bangumi.calendar()
     }

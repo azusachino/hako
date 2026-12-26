@@ -93,7 +93,12 @@ class ExplorePresenter(
     // (AC-86) without retaining failed/asked flags that would strand a cancelled read.
     var selectedSource by rememberRetained { mutableStateOf(ExploreScreen.Source.BANGUMI) }
     var selectedTag by rememberRetained { mutableStateOf<String?>(null) }
-    val initialGrid = remember { session.grid(selectedSource, selectedTag) }
+    var selectedPeriod by rememberRetained { mutableStateOf<ExploreScreen.Period?>(null) }
+    // AC-91: the current year comes from the presenter's clock, never a literal; the menu offers
+    // next year back to 1990, newest first.
+    val currentYear = LocalDate.now(clock).year
+    val years = remember(currentYear) { ((currentYear + 1) downTo FIRST_YEAR).toList() }
+    val initialGrid = remember { session.grid(selectedSource, selectedTag, selectedPeriod) }
     var cards by remember { mutableStateOf(initialGrid?.cards.orEmpty()) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -144,7 +149,15 @@ class ExplorePresenter(
       val askedPage = page
       job = scope.launch {
         when (
-          val result = trending.read(selectedSource, selectedTag, PAGE_SIZE, askedOffset, askedPage)
+          val result =
+            trending.read(
+              selectedSource,
+              selectedTag,
+              selectedPeriod,
+              PAGE_SIZE,
+              askedOffset,
+              askedPage,
+            )
         ) {
           is TrackerResult.Failed -> {
             // A failed append keeps the pages already on screen; a failed first page is §12's
@@ -214,6 +227,7 @@ class ExplorePresenter(
             session.putGrid(
               selectedSource,
               selectedTag,
+              selectedPeriod,
               ExploreSessionCache.Grid(cards, offset, page, endReached),
             )
           }
@@ -305,7 +319,7 @@ class ExplorePresenter(
       failed = false
       error = null
       if (!force) {
-        val snapshot = session.grid(selectedSource, selectedTag)
+        val snapshot = session.grid(selectedSource, selectedTag, selectedPeriod)
         if (snapshot != null) {
           cards = snapshot.cards
           offset = snapshot.offset
@@ -362,6 +376,13 @@ class ExplorePresenter(
           selectedTag = event.tag
           restart(force = false)
         }
+        is ExploreScreen.Event.SelectPeriod -> {
+          // AC-91: a period change restarts the grid on the new period's first page, restoring
+          // that period's own snapshot when the session holds one; re-picking leaves it alone.
+          if (event.period == selectedPeriod) return
+          selectedPeriod = event.period
+          restart(force = false)
+        }
         is ExploreScreen.Event.SelectSource -> {
           // §5.3's source switch: AniList replaces the grid's source — its trending pages, the
           // tag menu hidden — and switching back returns Bangumi's, the selected tag kept. A swap
@@ -413,11 +434,9 @@ class ExplorePresenter(
         },
       source = selectedSource,
       selectedTag = selectedTag,
-      sectionTitle =
-        when (selectedSource) {
-          ExploreScreen.Source.ANILIST -> ANILIST_TITLE
-          ExploreScreen.Source.BANGUMI -> selectedTag ?: TRENDING_TITLE
-        },
+      period = selectedPeriod,
+      years = years,
+      sectionTitle = sectionTitle(selectedSource, selectedTag, selectedPeriod),
       calendar =
         ExploreScreen.State.Calendar(
           days = calendarDays.mapValues { (_, rows) -> rows.map { it.badgedBy(tracked) } },
@@ -438,6 +457,9 @@ class ExplorePresenter(
   private companion object {
     /** Kazumi's popular page size (`bangumi_api.dart:171`: `limit = 24`), both sources paged at. */
     const val PAGE_SIZE = 24
+
+    /** AC-91's oldest year in the period menu, the years running newest first from next year. */
+    const val FIRST_YEAR = 1990
 
     /** Bangumi's calendar week: `1` is Monday and `7` Sunday, ISO's own order too. */
     const val DAYS_PER_WEEK = 7
@@ -474,17 +496,66 @@ private const val ANILIST_TITLE = "Trending on AniList"
 private fun SearchScreen.Row.badgedBy(tracked: List<Item>): SearchScreen.Row =
   tracked.ownedBy()[tracker to remoteId]?.let { copy(inCollection = true, itemId = it) } ?: this
 
-/** One page of the source on screen: a tag's ranked subjects, trending, or AniList's trending. */
+/** The section title names the source, the tag and the chosen period (AC-91). */
+private fun sectionTitle(
+  source: ExploreScreen.Source,
+  tag: String?,
+  period: ExploreScreen.Period?,
+): String =
+  when (source) {
+    ExploreScreen.Source.ANILIST ->
+      if (period == null) ANILIST_TITLE else "${period.label} on AniList"
+    ExploreScreen.Source.BANGUMI ->
+      when {
+        tag != null && period != null -> "$tag · ${period.label}"
+        tag != null -> tag
+        period != null -> "${period.label} on Bangumi"
+        else -> TRENDING_TITLE
+      }
+  }
+
+/**
+ * One page of the source on screen: a tag's or period's ranked subjects, trending, or AniList's.
+ */
 private suspend fun TrendingSource.read(
   source: ExploreScreen.Source,
   tag: String?,
+  period: ExploreScreen.Period?,
   perPage: Int,
   offset: Int,
   page: Int,
 ): TrackerResult<List<Candidate>> =
   when (source) {
-    ExploreScreen.Source.BANGUMI ->
-      if (tag == null) trending(perPage, offset) else tagged(tag, perPage, offset)
+    ExploreScreen.Source.BANGUMI -> {
+      // No period and no tag keeps today's unauthenticated trending call.
+      if (tag == null && period == null) {
+        trending(perPage, offset)
+      } else {
+        val range = period?.let(::airDateRange)
+        tagged(tag, perPage, offset, range?.first, range?.second)
+      }
+    }
     // AniList pages by page number, not an offset (design.md §5.3).
-    ExploreScreen.Source.ANILIST -> trendingAniList(page, perPage)
+    ExploreScreen.Source.ANILIST ->
+      trendingAniList(page, perPage, period?.season?.name, period?.year)
   }
+
+/**
+ * AC-91's Bangumi `filter.air_date` bounds for one period: the first of the month the season opens
+ * on as `>=`, and the first of the month after it closes as `<` (the OpenAPI document's comparison
+ * strings, `YYYY-MM-DD`). Winter is January–March, Spring April–June, Summer July–September, Fall
+ * October–December; a whole year runs January to the next January.
+ */
+private fun airDateRange(period: ExploreScreen.Period): Pair<String, String> {
+  val (startMonth, endMonth, endYear) =
+    when (period.season) {
+      null -> Triple(1, 1, period.year + 1)
+      ExploreScreen.Season.WINTER -> Triple(1, 4, period.year)
+      ExploreScreen.Season.SPRING -> Triple(4, 7, period.year)
+      ExploreScreen.Season.SUMMER -> Triple(7, 10, period.year)
+      ExploreScreen.Season.FALL -> Triple(10, 1, period.year + 1)
+    }
+  // LocalDate.toString() is ISO YYYY-MM-DD in Latin digits whatever the device's locale.
+  return LocalDate.of(period.year, startMonth, 1).toString() to
+    LocalDate.of(endYear, endMonth, 1).toString()
+}

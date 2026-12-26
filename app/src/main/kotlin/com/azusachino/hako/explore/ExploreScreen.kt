@@ -35,6 +35,26 @@ data object ExploreScreen : Screen {
     ANILIST,
   }
 
+  /**
+   * The season of a year, on both sources: Winter January–March, Spring April–June, Summer
+   * July–September, Fall October–December (`MediaSeason` on AniList uses the same months).
+   */
+  enum class Season(val label: String) {
+    WINTER("Winter"),
+    SPRING("Spring"),
+    SUMMER("Summer"),
+    FALL("Fall"),
+  }
+
+  /**
+   * One chosen period: a whole [year], or one [season] of it; its label reads `2026` or `Fall 2026`
+   * on the menu button and in the section title.
+   */
+  data class Period(val year: Int, val season: Season? = null) {
+    val label: String
+      get() = season?.let { "${it.label} $year" } ?: year.toString()
+  }
+
   data class State(
     /** The loaded cards, in the tracker's ranked order, one page after another. */
     val cards: List<SearchScreen.Row>,
@@ -42,6 +62,10 @@ data object ExploreScreen : Screen {
     val source: Source = Source.BANGUMI,
     /** The tag the grid reads, or `null` for trending; the header title reads it too. */
     val selectedTag: String? = null,
+    /** The period the grid is narrowed to, or `null` for *Any time*. */
+    val period: Period? = null,
+    /** The years the period menu offers, newest first from next year back to 1990. */
+    val years: List<Int> = emptyList(),
     /**
      * The trending section's title, which names the source: the chosen tag or trending on Bangumi,
      * or trending on AniList (design.md §5.3).
@@ -115,6 +139,12 @@ data object ExploreScreen : Screen {
      * tag swap does; re-picking the source already on screen leaves the grid alone.
      */
     data class SelectSource(val source: Source) : Event
+
+    /**
+     * The period menu chose a year (a whole year, `season = null`) or one of its seasons, or `null`
+     * for *Any time*. A change restarts the grid's paging on the new period's first page.
+     */
+    data class SelectPeriod(val period: Period?) : Event
 
     /** §5.2: the day selector chose a Bangumi day key (`1` Monday .. `7` Sunday). */
     data class SelectDay(val day: Int) : Event

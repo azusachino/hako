@@ -99,13 +99,26 @@ class AniListTracker(
    * where AniList keeps one, so a trending card opens the same flow a search result opens with the
    * same total a search result carries (design.md §5.3, §14 slice 4).
    */
-  suspend fun trending(page: Int, perPage: Int): TrackerResult<List<Candidate>> {
+  suspend fun trending(
+    page: Int,
+    perPage: Int,
+    season: String? = null,
+    seasonYear: Int? = null,
+  ): TrackerResult<List<Candidate>> {
     val variables = buildJsonObject {
       put("page", page)
       put("perPage", perPage)
+      season?.let { put("season", it) }
+      seasonYear?.let { put("seasonYear", it) }
     }
+    val query =
+      when {
+        seasonYear == null -> QUERY_TRENDING
+        season == null -> QUERY_TRENDING_YEAR
+        else -> QUERY_TRENDING_SEASON
+      }
     // The blank token: trending is public data, so the exchange sends no header.
-    return call("", QUERY_TRENDING, variables) { data ->
+    return call("", query, variables) { data ->
       val trendingPage =
         json.decodeFromJsonElement<AniListPageData>(data).page
           ?: malformed("AniList returned no trending page")
@@ -427,6 +440,56 @@ class AniListTracker(
       query (${'$'}page: Int, ${'$'}perPage: Int) {
         Page(page: ${'$'}page, perPage: ${'$'}perPage) {
           media(type: ANIME, sort: TRENDING_DESC, isAdult: false) {
+            id
+            title {
+              romaji
+              english
+              native
+            }
+            coverImage {
+              extraLarge
+              large
+            }
+            episodes
+          }
+        }
+      }
+      """
+        .trimIndent()
+
+    /**
+     * AC-91's seasonal browse: `media(type: ANIME, season:, seasonYear:)` — AniList's own
+     * `MediaSeason` (`WINTER`, `SPRING`, `SUMMER`, `FALL`) and the year
+     * (<https://docs.anilist.co/reference/enum/mediaseason>).
+     */
+    private val QUERY_TRENDING_SEASON =
+      """
+      query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}season: MediaSeason, ${'$'}seasonYear: Int) {
+        Page(page: ${'$'}page, perPage: ${'$'}perPage) {
+          media(type: ANIME, season: ${'$'}season, seasonYear: ${'$'}seasonYear, sort: POPULARITY_DESC, isAdult: false) {
+            id
+            title {
+              romaji
+              english
+              native
+            }
+            coverImage {
+              extraLarge
+              large
+            }
+            episodes
+          }
+        }
+      }
+      """
+        .trimIndent()
+
+    /** AC-91's whole-year browse: `media(type: ANIME, seasonYear:)`, with no `season` argument. */
+    private val QUERY_TRENDING_YEAR =
+      """
+      query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}seasonYear: Int) {
+        Page(page: ${'$'}page, perPage: ${'$'}perPage) {
+          media(type: ANIME, seasonYear: ${'$'}seasonYear, sort: POPULARITY_DESC, isAdult: false) {
             id
             title {
               romaji
