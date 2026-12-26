@@ -3,12 +3,15 @@ package com.azusachino.hako.data
 import android.content.Context
 import androidx.room3.withWriteTransaction
 import com.azusachino.hako.core.activity.ActivitySource
+import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.SyncState
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -1042,7 +1045,7 @@ class Rule14PullTest {
                 RemoteEntry(
                   "b-ahead",
                   Status.CURRENT,
-                  progress = 2,
+                  progress = 1,
                   updatedAt = NOW.plusSeconds(3600),
                 ),
             ),
@@ -1098,6 +1101,145 @@ class Rule14PullTest {
     repository.pull(NOW)
 
     assertEquals(NOW, repository.state().item("unread")!!.updatedAt)
+  }
+
+  /**
+   * AC-58, the owner's library of 2026-12-26: hako's own redundant write moved Hardcover's time on
+   * about 150 books, and the next pull moved those works to that day. A time that moves alone moves
+   * nothing, however many pulls see it.
+   */
+  @Test
+  fun aTrackerTimeThatMovesAloneNeverMovesTheItem() = runTest {
+    val hardcover = FakeTracker(TrackerId.HARDCOVER)
+    val repository = datedRepository(hardcover)
+    val right = NOW.minusSeconds(3600)
+    val confirmed = RemoteEntry("h1", Status.CURRENT, progress = null, updatedAt = right)
+    seedDated(repository, Kind.BOOK, 0, right, Link(TrackerId.HARDCOVER, "h1", 0, confirmed))
+
+    for (pull in 1L..3L) {
+      val at = NOW.plusSeconds(pull * 600)
+      // None and zero are the same progress, so neither spelling is a change.
+      hardcover.entry =
+        confirmed.copy(progress = if (pull % 2 == 1L) 0 else null, updatedAt = at.minusSeconds(60))
+      repository.pull(at)
+      assertEquals("pull $pull", right, repository.state().item("dated")!!.updatedAt)
+    }
+    assertEquals(0, hardcover.writes.size)
+  }
+
+  /** AC-58: the change's own time counts, not the time another tracker moved without a change. */
+  @Test
+  fun aRealChangeTakesItsOwnTimeAndNotAnotherTrackersMovedOne() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val anilist = FakeTracker(TrackerId.ANILIST)
+    val repository = datedRepository(bangumi, anilist)
+    val old = NOW.minusSeconds(3600)
+    val ahead = RemoteEntry("b1", Status.CURRENT, progress = 5, updatedAt = old)
+    val behind = RemoteEntry("a1", Status.CURRENT, progress = 2, updatedAt = old)
+    seedDated(
+      repository,
+      Kind.ANIME,
+      5,
+      old,
+      Link(TrackerId.BANGUMI, "b1", 0, ahead),
+      Link(TrackerId.ANILIST, "a1", 0, behind),
+    )
+    bangumi.entry = ahead.copy(updatedAt = NOW.minusSeconds(60))
+    anilist.entry = behind.copy(progress = 5, updatedAt = NOW.minusSeconds(600))
+
+    repository.pull(NOW)
+
+    assertEquals(NOW.minusSeconds(600), repository.state().item("dated")!!.updatedAt)
+  }
+
+  /**
+   * AC-58: a changed offset moves the item's progress, a real change even with a repeated entry.
+   */
+  @Test
+  fun progressThatMovesOnARepeatedEntryStillStampsTheItem() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val repository = datedRepository(bangumi)
+    val old = NOW.minusSeconds(3600)
+    val entry = RemoteEntry("b1", Status.CURRENT, progress = 5, updatedAt = NOW.minusSeconds(60))
+    seedDated(repository, Kind.ANIME, 2, old, Link(TrackerId.BANGUMI, "b1", 0, entry))
+    bangumi.entry = entry
+
+    repository.pull(NOW)
+
+    val item = repository.state().item("dated")!!
+    assertEquals(5, item.progress)
+    assertEquals(NOW.minusSeconds(60), item.updatedAt)
+  }
+
+  /**
+   * AC-58: a real change never moves the work's date backwards to a tracker's behind clock — the
+   * item dated NOW-600 at progress 5 whose entry advances to 6 at NOW-700 stays at NOW-600.
+   */
+  @Test
+  fun aRealChangeNeverMovesTheItemsDateBackwards() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val repository = datedRepository(bangumi)
+    val before = NOW.minusSeconds(600)
+    val confirmed = RemoteEntry("b1", Status.CURRENT, progress = 5, updatedAt = before)
+    seedDated(repository, Kind.ANIME, 5, before, Link(TrackerId.BANGUMI, "b1", 0, confirmed))
+    bangumi.entry = confirmed.copy(progress = 6, updatedAt = NOW.minusSeconds(700))
+
+    repository.pull(NOW)
+
+    val item = repository.state().item("dated")!!
+    assertEquals(6, item.progress)
+    assertEquals(before, item.updatedAt)
+  }
+
+  /**
+   * AC-58: a changed entry's own later time is still used, never replaced by the pull's instant.
+   */
+  @Test
+  fun aRealChangeTakesAChangedEntrysLaterTime() = runTest {
+    val bangumi = FakeTracker(TrackerId.BANGUMI)
+    val repository = datedRepository(bangumi)
+    val before = NOW.minusSeconds(600)
+    val confirmed = RemoteEntry("b1", Status.CURRENT, progress = 5, updatedAt = before)
+    seedDated(repository, Kind.ANIME, 5, before, Link(TrackerId.BANGUMI, "b1", 0, confirmed))
+    bangumi.entry = confirmed.copy(progress = 6, updatedAt = NOW.minusSeconds(60))
+
+    repository.pull(NOW)
+
+    val item = repository.state().item("dated")!!
+    assertEquals(6, item.progress)
+    assertEquals(NOW.minusSeconds(60), item.updatedAt)
+  }
+
+  private fun datedRepository(vararg trackers: FakeTracker): HakoRepository {
+    val tokens = newTokenStore(context)
+    for (tracker in trackers) tokens.save(tracker.id, "token")
+    return newRepository(database, scheduler, trackers.associateBy { it.id }, tokens)
+  }
+
+  /** One item nobody edited, at [updatedAt], with [links] as an earlier pull confirmed them. */
+  private suspend fun seedDated(
+    repository: HakoRepository,
+    kind: Kind,
+    progress: Int,
+    updatedAt: Instant,
+    vararg links: Link,
+  ) {
+    repository.save(
+      SyncState(
+        items =
+          listOf(
+            Item(
+              id = "dated",
+              kind = kind,
+              status = Status.CURRENT,
+              progress = progress,
+              statusChangedAt = updatedAt,
+              updatedAt = updatedAt,
+              links = links.toList(),
+            ),
+          ),
+      ),
+    )
   }
 
   /** One owner-edit row for the backfill's guard, as rule 13 stores it. */

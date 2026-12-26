@@ -6,7 +6,7 @@ Canonical UX contract for v0.3. Each story states its trigger, flow, sync rules,
 
 | Surface | Entry | Role |
 | --- | --- | --- |
-| **Home** (tab 1) | Bottom nav / `NavigationRail` | Active `CURRENT` items ordered by `updatedAt` desc, plus conditional Triage banner when unmatched remote count > 0 |
+| **Home** (tab 1) | Bottom nav / `NavigationRail` | `CURRENT` items started and not finished, today's airing anime first, then `updatedAt` desc, plus conditional banners for triage, duplicates and works that look finished |
 | **Collection** (tab 2) | Bottom nav / `NavigationRail` | Full shelf: `All` + 5 status pill tabs, `Kind` filter chips, sort, inline search, Grid/List toggle |
 | **Stats** (tab 3) | Bottom nav / `NavigationRail` | Hero totals, 14-day bar / 12-week heatmap, in-progress breakdown, reverse-chronological activity feed |
 | **Global Search** | Top-bar Search icon (`<600dp`) or `NavigationRail` Search FAB (`>=600dp`) | Pinned search across enabled pinned `TrackerPlugin`s + *Create local item* |
@@ -44,7 +44,7 @@ Elevation is `0dp` throughout; hierarchy comes from M3 tonal surfaces rather tha
 
 - **Trigger**: App launch (opens **Home**).
 - **Flow**:
-  1. Home lists `CURRENT` items ordered by `updatedAt` descending.
+  1. Home lists `CURRENT` items with progress above 0 and below a known total: today's airing anime first, then `updatedAt` descending (AC-62, AC-88).
   2. Tapping `+1` (anime/manga) increments progress by 1; tapping `Page n / total` (books and any kind) opens a compact numeric keypad sheet; tapping `Finish` sets `status = COMPLETED` and `progress = total ?: progress`.
   3. Room updates immediately offline, queues an `OwedWrite` per bound plugin (zero writes for 0-plugin items), updates `updatedAt`, and appends one `LOCAL` `activity_log` row.
   4. A snackbar reads `"Logged <Unit> <n> · Undo"`. Tapping **Undo** reverts the item's status/progress/`updatedAt`, restores prior owed writes, and deletes the transient `activity_log` row.
@@ -53,7 +53,7 @@ Elevation is `0dp` throughout; hierarchy comes from M3 tonal surfaces rather tha
   7. Empty state offers `Search to Add` and `Browse Collection`, with no import button.
 - **Sync rules**: Rules 1, 2, 5, 12, 13.
 - **Layout & surface cues**: Flat `SysAppBar` with bold `Home` title, Search icon, tonal Sync pill, and Settings icon. Horizontal `TonalCard` rows (`surfaceContainerLow`, `16dp` radius, `80×120dp` left cover, 2-line `titleMedium` w700, `bodySmall` `onSurfaceVariant` unit/plugin/sync-dot subtitle, thin linear progress bar, `40dp` tonal action pills).
-- **Proving ACs**: AC-9, AC-10, AC-11, AC-37, AC-38, AC-51, AC-57, AC-58, AC-62, AC-67.
+- **Proving ACs**: AC-9, AC-10, AC-11, AC-37, AC-38, AC-51, AC-57, AC-58, AC-62, AC-67, AC-88.
 
 ### US-2: Global Search to 1-step `Add & Track` or `Mark Finished`
 

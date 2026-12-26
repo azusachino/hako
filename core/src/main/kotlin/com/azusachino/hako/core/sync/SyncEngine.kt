@@ -27,6 +27,13 @@ internal fun RemoteEntry.standsAt(target: Int?): Boolean =
   target == null || (progress ?: 0) == target
 
 /**
+ * AC-58: whether this entry repeats what [confirmed] already held. Only its time can differ then,
+ * and a tracker moves that on its own, so it says nothing about the work.
+ */
+fun RemoteEntry.repeats(confirmed: RemoteEntry?): Boolean =
+  confirmed != null && status == confirmed.status && standsAt(confirmed.progress ?: 0)
+
+/**
  * The sync rules as pure functions of (state, input, now). No I/O and no clock: the caller supplies
  * [Instant]s, and every rule that needs a tracker goes through [SyncDriver].
  */

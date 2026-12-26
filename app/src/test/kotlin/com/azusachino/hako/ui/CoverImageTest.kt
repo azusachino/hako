@@ -33,4 +33,15 @@ class CoverImageTest {
 
     compose.onNodeWithContentDescription("Sousou no Frieren").assertIsDisplayed()
   }
+
+  /** AC-94: a non-blank cover address keeps the box and placeholder while it loads or fails. */
+  @Test
+  fun aCoverThatIsLoadingOrFailedKeepsItsBoxAndPlaceholder() {
+    compose.setContent {
+      CoverImage(url = "file:///missing/hako-cover.jpg", contentDescription = "Sousou no Frieren")
+    }
+
+    compose.onNodeWithTag(CoverImageTag).assertIsDisplayed()
+    compose.onNodeWithTag(CoverImagePlaceholderTag).assertIsDisplayed()
+  }
 }

@@ -10,8 +10,8 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-62's active desk: one tonal card per `CURRENT` item, newest edit first, with the keypad sheet
- * to log an exact page, and AC-69's triage banner above the cards while pulled entries wait in the
+ * AC-62's active desk: one tonal card per work started and not finished, with the keypad sheet to
+ * log an exact page, and AC-69's triage banner above the cards while pulled entries wait in the
  * inbox. The shell's own flat top bar titles the tab, so this screen draws no bar of its own; the
  * empty desk's two ways out switch to the Explore and Collection tabs rather than pushing their
  * screens above Home.
@@ -20,7 +20,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object HomeScreen : Screen {
   data class State(
-    /** AC-62: the visible cards, one per `CURRENT` item, ordered by `updatedAt` descending. */
+    /** AC-62: the visible cards: anime airing today first, then `updatedAt` descending. */
     val cards: List<Card>,
     /**
      * AC-69: how many pulled entries still wait in the inbox. The banner shows only while this is
@@ -40,6 +40,10 @@ data object HomeScreen : Screen {
     val loaded: Boolean = true,
     /** AC-87: how many works rule 15 finds twice; the banner shows only above zero. */
     val duplicateCount: Int = 0,
+    /** AC-88: how many current works stand at their total; the banner shows only above zero. */
+    val finishedCount: Int = 0,
+    /** AC-88: how many current works have no progress yet, which the empty desk explains. */
+    val unstartedCount: Int = 0,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -88,6 +92,9 @@ data object HomeScreen : Screen {
 
     /** AC-87: the duplicates banner opens the list. */
     data object OpenDuplicates : Event
+
+    /** AC-88: the finished banner opens the list. */
+    data object OpenFinished : Event
 
     /** AC-14 and AC-38: pull-to-refresh asks for a one-shot pull. */
     data object Refresh : Event

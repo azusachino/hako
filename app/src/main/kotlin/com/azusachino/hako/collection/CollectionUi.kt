@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -40,6 +41,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -59,7 +61,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
@@ -70,6 +74,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.shell.CollectionScreen
 import com.azusachino.hako.shell.CollectionScreen.Event
@@ -140,19 +145,21 @@ private fun FilterRow(
   onSearching: (Boolean) -> Unit,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    modifier =
+      Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 0.dp, bottom = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
       "${state.entries.size} ${if (state.entries.size == 1) "title" else "titles"}",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
     )
-    Spacer(Modifier.weight(1f))
-    SortMenu(state)
+    SortMenu(state, Modifier.weight(1f))
     IconButton(
       onClick = { onSearching(!searching) },
-      modifier = Modifier.testTag("collection.search"),
+      modifier = Modifier.testTag("collection.search").size(48.dp),
     ) {
       Icon(
         if (searching) Icons.Filled.Close else Icons.Filled.Search,
@@ -160,6 +167,7 @@ private fun FilterRow(
       )
     }
     ViewToggle(state)
+    DisplayOptionsMenu(state)
   }
 }
 
@@ -212,11 +220,15 @@ private fun viewModeLabel(mode: CollectionViewMode): String =
 
 /** AC-65: the sort menu, the three orders the spec names. */
 @Composable
-private fun SortMenu(state: CollectionScreen.State) {
-  Box {
+private fun SortMenu(state: CollectionScreen.State, modifier: Modifier = Modifier) {
+  Box(modifier = modifier) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }, modifier = Modifier.testTag("collection.sort")) {
-      Text(sortLabel(state.sort))
+    TextButton(
+      onClick = { open = true },
+      contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+      modifier = Modifier.testTag("collection.sort"),
+    ) {
+      Text(sortLabel(state.sort), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       SortOrder.entries.forEach { order ->
@@ -231,6 +243,59 @@ private fun SortMenu(state: CollectionScreen.State) {
     }
   }
 }
+
+/**
+ * AC-47 and AC-89: the shelf's own display menu beside the Grid/List switch — the three grid sizes
+ * (disabled in list view, where no grid is drawn) and *Progress badges*, both written to the same
+ * settings store Settings -> Collection writes, so the two always agree.
+ */
+@Composable
+private fun DisplayOptionsMenu(state: CollectionScreen.State) {
+  Box {
+    var open by remember { mutableStateOf(false) }
+    IconButton(
+      onClick = { open = true },
+      modifier = Modifier.testTag("collection.options").size(48.dp),
+    ) {
+      Icon(Icons.Filled.MoreVert, contentDescription = "Display options")
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      GridSize.entries.forEach { size ->
+        DropdownMenuItem(
+          text = { Text(gridSizeLabel(size)) },
+          enabled = state.viewMode == CollectionViewMode.GRID,
+          trailingIcon = {
+            if (state.gridSize == size) {
+              Icon(Icons.Filled.Check, contentDescription = "Selected")
+            }
+          },
+          onClick = {
+            open = false
+            state.eventSink(Event.SelectGridSize(size))
+          },
+        )
+      }
+      DropdownMenuItem(
+        text = { Text("Progress badges") },
+        trailingIcon = {
+          Switch(checked = state.progressBadges, onCheckedChange = null)
+        },
+        onClick = {
+          open = false
+          state.eventSink(Event.SetProgressBadges(!state.progressBadges))
+        },
+      )
+    }
+  }
+}
+
+/** AC-47: the density's name in the shelf's display menu. */
+private fun gridSizeLabel(size: GridSize): String =
+  when (size) {
+    GridSize.COMPACT -> "Compact"
+    GridSize.COMFORTABLE -> "Comfortable"
+    GridSize.LARGE -> "Large"
+  }
 
 /** AC-65: the expandable inline search's field; closing it from here clears the query. */
 @Composable
@@ -254,7 +319,7 @@ private fun KindChips(state: CollectionScreen.State) {
       Modifier.fillMaxWidth()
         .horizontalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     FilterChip(
       selected = state.kind == null,
@@ -268,6 +333,18 @@ private fun KindChips(state: CollectionScreen.State) {
         label = { Text(kind.label()) },
       )
     }
+    // AC-89: completed works stay out of *All* until this chip brings them back for this visit.
+    if (state.tab == CollectionTab.ALL) {
+      FilterChip(
+        selected = state.showCompleted,
+        onClick = { state.eventSink(Event.SetShowCompleted(!state.showCompleted)) },
+        label = { Text("Completed") },
+        modifier =
+          Modifier.testTag("collection.showCompleted").semantics {
+            contentDescription = "Show completed"
+          },
+      )
+    }
   }
 }
 
@@ -278,7 +355,7 @@ private fun Shelf(state: CollectionScreen.State) {
   when (state.viewMode) {
     CollectionViewMode.GRID ->
       LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 108.dp),
+        columns = GridCells.Adaptive(minSize = gridCellSize(state.gridSize)),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -290,6 +367,7 @@ private fun Shelf(state: CollectionScreen.State) {
             PosterCard(
               entry = entry,
               coverKey = coverKey,
+              progressBadges = state.progressBadges,
               onOpen = {
                 coverTransition?.arm(coverKey)
                 state.eventSink(Event.OpenItem(entry.id))
@@ -337,10 +415,12 @@ private fun Shelf(state: CollectionScreen.State) {
 private fun PosterCard(
   entry: CollectionScreen.Entry,
   coverKey: String,
+  progressBadges: Boolean,
   onOpen: () -> Unit,
   onSetStatus: (Status) -> Unit,
 ) {
   val coverShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+  val hasCover = !entry.coverUrl.isNullOrBlank()
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
       Box(
@@ -351,20 +431,47 @@ private fun PosterCard(
             .clip(coverShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .testTag("collection.cover"),
+        contentAlignment = Alignment.Center,
       ) {
-        Cover(entry)
+        if (hasCover) {
+          Cover(entry)
+        } else {
+          // AC-94: a tile with no cover names the work in its art area instead of drawing the
+          // placeholder icon; the footer gives the title's space to keep the row one height.
+          Text(
+            entry.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+          )
+        }
       }
-      Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-        Text(
-          entry.title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          // The fixed two-line footer keeps every card in a row one height, the way Explore's
-          // poster card does; a one-line title no longer shortens its card.
-          minLines = 2,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
+      Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+        if (hasCover) {
+          Text(
+            entry.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            // The fixed two-line footer keeps every card in a row one height, the way Explore's
+            // poster card does; a one-line title no longer shortens its card.
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        } else {
+          // The empty two-line slot keeps the no-cover tile the same height as its covered
+          // row-mate without repeating the title below the art.
+          Text(
+            text = "",
+            style = MaterialTheme.typography.titleSmall,
+            minLines = 2,
+            maxLines = 2,
+          )
+        }
         // One meta row at a fixed height over the reserved title lines: nothing in the footer is
         // content-driven, so a long progress label can wrap (and a tall meta line can stretch its
         // card) no more — every card in a grid row measures the same.
@@ -373,11 +480,12 @@ private fun PosterCard(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            "${entry.kind.label()} · ${entry.progressLabel}",
+            if (progressBadges) entry.progressLabel else entry.kind.label(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            // AC-89: a long progress label at Compact wraps to two lines; it is never ellipsized.
+            maxLines = 2,
+            overflow = TextOverflow.Clip,
             modifier = Modifier.weight(1f),
           )
           StatusMenu(entry, onSetStatus)
@@ -401,17 +509,19 @@ private fun ListTile(
   val coverShape = RoundedCornerShape(8.dp)
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.listTile")) {
     Row(Modifier.clickable(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.Top) {
-      Box(
-        modifier =
-          Modifier.size(width = 80.dp, height = 120.dp)
-            .sharedCover(coverKey, coverShape)
-            .clip(coverShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .testTag("collection.cover"),
-      ) {
-        Cover(entry)
+      if (!entry.coverUrl.isNullOrBlank()) {
+        Box(
+          modifier =
+            Modifier.size(width = 80.dp, height = 120.dp)
+              .sharedCover(coverKey, coverShape)
+              .clip(coverShape)
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+              .testTag("collection.cover"),
+        ) {
+          Cover(entry)
+        }
+        Spacer(Modifier.width(12.dp))
       }
-      Spacer(Modifier.width(12.dp))
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           entry.title,
@@ -505,6 +615,17 @@ private fun StatusMenu(entry: CollectionScreen.Entry, onSetStatus: (Status) -> U
   }
 }
 
+/**
+ * AC-47 and AC-89: the grid's minimum cell width per density. On a 412dp-wide phone the shelf's
+ * 12dp padding and 8dp gutters leave room for 4 columns Compact, 3 Comfortable and 2 Large.
+ */
+private fun gridCellSize(size: GridSize): Dp =
+  when (size) {
+    GridSize.COMPACT -> 80.dp
+    GridSize.COMFORTABLE -> 108.dp
+    GridSize.LARGE -> 170.dp
+  }
+
 /** AC-65: an empty tab, or an empty library with the one way to start one. */
 @Composable
 private fun Empty(state: CollectionScreen.State) {
@@ -519,17 +640,28 @@ private fun Empty(state: CollectionScreen.State) {
       modifier = Modifier.size(48.dp),
       tint = MaterialTheme.colorScheme.primary,
     )
-    Text(
-      text =
-        if (state.emptyLibrary) "Nothing on the shelf yet" else "Nothing in ${state.tab.label()}",
-      style = MaterialTheme.typography.bodyLarge,
-    )
-    if (state.emptyLibrary) {
+    if (state.hiddenCompletedMatches > 0) {
+      // AC-89: a search that only matches completed works says so and offers to show them.
       Text(
-        text = "To bring in a collection, open Settings → Trackers",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        text = "Only completed works match this search",
+        style = MaterialTheme.typography.bodyLarge,
       )
+      TextButton(onClick = { state.eventSink(Event.SetShowCompleted(true)) }) {
+        Text("Show completed works")
+      }
+    } else {
+      Text(
+        text =
+          if (state.emptyLibrary) "Nothing on the shelf yet" else "Nothing in ${state.tab.label()}",
+        style = MaterialTheme.typography.bodyLarge,
+      )
+      if (state.emptyLibrary) {
+        Text(
+          text = "To bring in a collection, open Settings → Trackers",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
   }
 }

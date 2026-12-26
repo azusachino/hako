@@ -4,6 +4,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.settings.SortOrder
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -15,8 +16,9 @@ import kotlinx.serialization.Serializable
 /**
  * AC-65 and AC-66's full shelf, the shell's Collection tab. The presenter (in `collection/`) reads
  * [com.azusachino.hako.data.HakoRepository.library] and the settings store's `collectionTab`,
- * `sortOrder` and `collectionViewMode` keys; the tab, the kind filter, the query and the sort are
- * the screen's own view state and are never stored. Slice 5's delegation to the home grid is gone.
+ * `sortOrder` and `collectionViewMode` keys; the tab, the kind filter and the query are the
+ * screen's own view state and are never stored, while the chosen sort writes the store (AC-92).
+ * Slice 5's delegation to the home grid is gone.
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
@@ -32,6 +34,17 @@ data object CollectionScreen : Screen {
     val sort: SortOrder,
     /** AC-66: the clean-cover poster grid or the tonal list tiles, persisted in DataStore. */
     val viewMode: CollectionViewMode,
+    /** AC-47 and AC-89: the grid's density, read from the settings store. */
+    val gridSize: GridSize = GridSize.COMFORTABLE,
+    /** AC-47 and AC-89: whether grid cards draw their progress, read from the settings store. */
+    val progressBadges: Boolean = true,
+    /** AC-89: whether the *All* tab lets completed works back in for this visit. */
+    val showCompleted: Boolean = false,
+    /**
+     * AC-89: completed works that match the current *All* search while they are hidden, so an empty
+     * result can say they exist and offer to show them.
+     */
+    val hiddenCompletedMatches: Int = 0,
     /**
      * AC-65: how many items each pill tab holds under the current [kind], so a count is never a
      * promise the tab does not keep once tapped.
@@ -79,11 +92,20 @@ data object CollectionScreen : Screen {
     /** AC-65: the inline search's text changed. */
     data class Query(val text: String) : Event
 
-    /** AC-65: a sort order was picked from the menu. */
+    /** AC-65 and AC-92: a sort order was picked from the menu; the choice is stored. */
     data class SelectSort(val sort: SortOrder) : Event
 
     /** AC-66: a side of the Grid/List toggle was tapped; the choice is stored. */
     data class SelectView(val mode: CollectionViewMode) : Event
+
+    /** AC-47 and AC-89: a grid size was picked from the shelf's display menu; stored. */
+    data class SelectGridSize(val gridSize: GridSize) : Event
+
+    /** AC-47 and AC-89: progress badges were toggled from the shelf's display menu; stored. */
+    data class SetProgressBadges(val enabled: Boolean) : Event
+
+    /** AC-89: *Show completed* was toggled on the shelf for this visit. */
+    data class SetShowCompleted(val show: Boolean) : Event
 
     /** AC-57 and AC-63: an entry opens the item's own screen. */
     data class OpenItem(val itemId: String) : Event

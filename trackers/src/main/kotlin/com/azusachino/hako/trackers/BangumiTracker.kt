@@ -161,22 +161,43 @@ class BangumiTracker(
    * `Page<Subject>` search maps, so a tagged card carries both names, the widest cover and the
    * episode count, and opens the flow a search result opens.
    */
-  suspend fun tagged(tag: String, limit: Int, offset: Int): TrackerResult<List<Candidate>> =
+  suspend fun tagged(
+    tag: String?,
+    limit: Int,
+    offset: Int,
+    airDateFrom: String? = null,
+    airDateTo: String? = null,
+  ): TrackerResult<List<Candidate>> =
     call(
       "",
       HttpMethod.Post,
       "/v0/search/subjects?limit=$limit&offset=$offset",
       buildJsonObject {
         put("keyword", "")
-        put("sort", "rank")
+        val period = airDateFrom != null || airDateTo != null
+        // AC-91: new shows have no rank yet, so a period browses by heat with no rank filter;
+        // a tag with no period keeps the ranked wiki-rank body unchanged.
+        put("sort", if (period) "heat" else "rank")
         put(
           "filter",
           buildJsonObject {
             put("type", buildJsonArray { add(JsonPrimitive(SUBJECT_ANIME)) })
-            put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
-            // An unranked subject reads as rank 0, and sort:rank would lead with it; this
-            // comparison keeps the grid on ranked subjects only.
-            put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
+            // AC-91: with no tag chosen the filter is sent without a `tag` key at all.
+            if (tag != null) put("tag", buildJsonArray { add(JsonPrimitive(tag)) })
+            if (!period) {
+              // An unranked subject reads as rank 0, and sort:rank would lead with it; this
+              // comparison keeps the grid on ranked subjects only.
+              put("rank", buildJsonArray { add(JsonPrimitive(RANKED_ONLY)) })
+            }
+            if (period) {
+              put(
+                "air_date",
+                buildJsonArray {
+                  airDateFrom?.let { add(JsonPrimitive(">=$it")) }
+                  airDateTo?.let { add(JsonPrimitive("<$it")) }
+                },
+              )
+            }
             put("nsfw", false)
           },
         )

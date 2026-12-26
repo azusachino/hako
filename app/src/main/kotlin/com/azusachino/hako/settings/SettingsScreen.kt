@@ -10,20 +10,27 @@ import dev.zacsweers.metro.AppScope
 import kotlinx.serialization.Serializable
 
 /**
- * AC-46: the root of AC-57's Settings tab, and the index of the six sections the settings slices
- * fill in. Each row is a route of its own, so a section is one screen a slice owns rather than a
- * scrolling page every slice edits; every section now has its own screen, so nothing here is a
- * placeholder. A section opens on this tab's own stack, with its title and back arrow (the shell's
- * top bar titles this root, so the index draws no bar of its own).
+ * AC-46 and AC-92: the root of AC-57's Settings tab, a short grouped page of three groups — Display
+ * (Appearance), Sync (Trackers, then Sync) and App (Backup, About) — each row showing the current
+ * value and opening its own screen. The Collection section is gone (AC-92): its display options
+ * live on Collection and its opening tab on Appearance. A section opens on this tab's own stack,
+ * with its title and back arrow (the shell's top bar titles this root, so the index draws no bar of
+ * its own).
  */
 @CircuitSerializable(AppScope::class)
 @Serializable
 data object SettingsScreen : Screen {
   data class State(
-    /** AC-46: the six sections, in the order the index draws them. */
-    val sections: List<SettingsSection>,
+    /** AC-92: the three groups in the order the index draws them. */
+    val groups: List<Group>,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
+
+  /** AC-92: one group's header over one `TonalCard` of rows. */
+  data class Group(val title: String, val rows: List<Row>)
+
+  /** AC-92: one section row, its current value in place of a fixed description. */
+  data class Row(val section: SettingsSection, val title: String, val value: String)
 
   sealed interface Event : CircuitUiEvent {
     /** AC-46: one section was tapped; the section's own screen goes on this tab's stack. */
@@ -31,35 +38,29 @@ data object SettingsScreen : Screen {
   }
 }
 
+/** AC-92: the three headers the index draws, in order. */
+@Serializable
+enum class SettingsGroup(val title: String) {
+  DISPLAY("Display"),
+  SYNC("Sync"),
+  APP("App"),
+}
+
 /**
- * AC-46: the six sections, with the title each screen carries, the one line the index shows and the
- * Material glyph its row leads with. They are the spec's sections in the owner's order —
- * Appearance, Collection, Sync, Trackers, Backup and About — and the enum is serialized into the
- * screen, so a restored stack names a section. AC-73: the Library section is renamed Collection.
- * [icon] is the app's own vector drawable; it is decorative, since the row's title says what it is.
+ * AC-46 and AC-92: the five sections — Appearance, Trackers, Sync, Backup and About — with the
+ * title each screen carries, the group it sits in and the Material glyph its row leads with. The
+ * enum is serialized into the screen, so a restored stack names a section. [icon] is the app's own
+ * vector drawable; it is decorative, since the row's title says what it is.
  */
 @Serializable
 enum class SettingsSection(
   val title: String,
-  val summary: String,
+  val group: SettingsGroup,
   @field:DrawableRes val icon: Int,
 ) {
-  APPEARANCE(
-    "Appearance",
-    "Theme preset, light or dark, and Pure black",
-    R.drawable.ic_nav_palette,
-  ),
-  COLLECTION(
-    "Collection",
-    "Grid size, view, opening tab, sort order and progress badges",
-    R.drawable.ic_nav_grid_view,
-  ),
-  SYNC("Sync", "How often hako pulls, and on which network", R.drawable.ic_nav_sync),
-  TRACKERS("Trackers", "Sign in, sign out and import a collection", R.drawable.ic_nav_link),
-  BACKUP(
-    "Backup",
-    "Create a backup file, restore one, and automatic backups",
-    R.drawable.ic_nav_cloud_upload,
-  ),
-  ABOUT("About", "Version, license and the source repository", R.drawable.ic_nav_info),
+  APPEARANCE("Appearance", SettingsGroup.DISPLAY, R.drawable.ic_nav_palette),
+  TRACKERS("Trackers", SettingsGroup.SYNC, R.drawable.ic_nav_link),
+  SYNC("Sync", SettingsGroup.SYNC, R.drawable.ic_nav_sync),
+  BACKUP("Backup", SettingsGroup.APP, R.drawable.ic_nav_cloud_upload),
+  ABOUT("About", SettingsGroup.APP, R.drawable.ic_nav_info),
 }

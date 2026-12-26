@@ -734,11 +734,12 @@ class ItemPresenterTest {
   private suspend fun add(
     repository: HakoRepository,
     links: List<Link> = listOf(Link(TrackerId.BANGUMI, "remote-bangumi")),
+    kind: Kind = Kind.ANIME,
   ): Item {
     repository.addItem(
       itemId = ITEM_ID,
       title = TITLE,
-      kind = Kind.ANIME,
+      kind = kind,
       status = Status.CURRENT,
       total = 12,
       links = links,
@@ -806,7 +807,13 @@ class ItemPresenterTest {
   ) : SubjectSource {
     val calls = mutableListOf<String>()
 
-    override suspend fun subject(remoteId: String): TrackerResult<SubjectDetail> {
+    val trackers = mutableListOf<TrackerId>()
+
+    override suspend fun subject(
+      tracker: TrackerId,
+      remoteId: String,
+    ): TrackerResult<SubjectDetail> {
+      trackers += tracker
       calls += remoteId
       return answer
     }
@@ -990,14 +997,72 @@ class ItemPresenterTest {
     }
   }
 
-  /** An item without a Bangumi link is never asked: no id to read, no description to draw. */
+  /** AC-90: without a Bangumi link the Hardcover link's book is read, and no Bangumi button. */
   @Test
-  fun anItemWithoutABangumiLinkIsNotAsked() = runTest {
+  fun aBookLinkedOnlyToHardcoverReadsHardcover() = runTest {
     val repository = repository()
     add(
       repository,
+      kind = Kind.BOOK,
       links = listOf(Link(TrackerId.HARDCOVER, "remote-hardcover")),
     )
+
+    presenter(repository).test {
+      val state = awaitState { it.subject != null }
+
+      assertNull(state.bangumiId)
+      assertEquals(TrackerId.HARDCOVER, state.subject!!.source)
+      assertEquals(listOf(TrackerId.HARDCOVER), subjectSource.trackers)
+      assertEquals(listOf("remote-hardcover"), subjectSource.calls)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  @Test
+  fun aBangumiLinkKeepsAnsweringBesideAHardcoverOne() = runTest {
+    val repository = repository()
+    add(
+      repository,
+      kind = Kind.BOOK,
+      links = listOf(Link(TrackerId.HARDCOVER, "remote-hardcover"), Link(TrackerId.BANGUMI, "7")),
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.subject != null }
+
+      assertEquals(TrackerId.BANGUMI, state.subject!!.source)
+      assertEquals(listOf(TrackerId.BANGUMI), subjectSource.trackers)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-90: a Bangumi subject and a Hardcover book can share a number; the cache keeps them apart.
+   */
+  @Test
+  fun theSessionCacheNeverAnswersOneTrackerWithAnothers() = runTest {
+    subjectCache.put(TrackerId.BANGUMI, "7", SUBJECT.drawn(TrackerId.BANGUMI))
+    val repository = repository()
+    add(
+      repository,
+      kind = Kind.BOOK,
+      links = listOf(Link(TrackerId.HARDCOVER, "7")),
+    )
+
+    presenter(repository).test {
+      val state = awaitState { it.subject != null }
+
+      assertEquals(TrackerId.HARDCOVER, state.subject!!.source)
+      assertEquals(listOf(TrackerId.HARDCOVER), subjectSource.trackers)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** An item linked only to AniList is never asked: there is no subject read for it. */
+  @Test
+  fun anItemWithoutABangumiOrHardcoverLinkIsNotAsked() = runTest {
+    val repository = repository()
+    add(repository, links = listOf(Link(TrackerId.ANILIST, "remote-anilist")))
 
     presenter(repository).test {
       val state = awaitState { it.loaded && !it.gone }

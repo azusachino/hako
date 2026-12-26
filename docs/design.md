@@ -283,6 +283,20 @@ case). The per-item tracker summary moves from `ElevatedCard`
 (`ItemUi.kt:458-460`) — the one shadow-bearing card left in the app — to the
 Mihon stats box described in §9.
 
+**No cover (AC-94).** When a work's `coverUrl` is null or blank, Home's desk
+card, Collection's list tile, *Looks finished*, and Duplicates drop the cover
+box and its gap: the row is only as tall as its text and the text starts at the
+row's own padding, keeping the title, status, progress bar and label, sync dot,
+*Airs today*, menu and tick, with touch targets at least 48dp. A cover still
+loading or failed keeps the placeholder so a scrolling list never changes a
+row's height. Collection's poster grid keeps the tile: a coverless tile shows
+the work's title in its art area in place of the placeholder icon, does not
+repeat it in the footer, keeps progress and the status menu, and reserves the
+two-line title slot so tiles in one row stay one height. The rows hold at
+412dp wide and 200% font scale; screenshot fixtures use local `file://` cover
+addresses with one uncovered work per screen so both forms show without
+network.
+
 ## 5. Explore
 
 The owner found Explore empty; v0.3 parked Global Search there
@@ -365,6 +379,21 @@ defaulting to today. Each day is a 12dp-gap grid of timeline-card rows
 display model; hako shows only the current week (Kazumi's season sheet is
 *not* adopted for v0.4 — the owner's calendar interest is "what airs today",
 and the season archive is a documented non-goal until asked for).
+*(AC-91, #98: the owner asked for year and season narrowing, so the Explore
+period menu now picks a year or one of its seasons on both sources. It is a
+48dp-period button beside the tag menu reading *Any time*, `2026` or
+`Fall 2026`, opening a `DropdownMenu` of years newest first from next year back
+to 1990 and, for a chosen year, *All year* plus *Winter*, *Spring*, *Summer* and
+*Fall* — not Kazumi's 20-year sheet. Bangumi narrows `/v0/search/subjects`
+with the documented `filter.air_date` comparison strings (`>=`, `<`), sorted by
+`heat` with no `rank` key because new shows are unranked, with the `tag`
+filter only when a tag is chosen; AniList narrows with
+`media(type: ANIME, season:, seasonYear:)` or `seasonYear` alone, both sorted
+`POPULARITY_DESC`. Both sources
+use Winter January–March, Spring April–June, Summer July–September and Fall
+October–December — AniList's `MediaSeason` documentation lists the same
+starting months, not a December Winter — and the section title names the
+chosen period.)*
 *(Slice 3 as landed: the section sits above the trending grid — the grid loads
 more forever, so anything beneath it is unreachable — and the selected day
 renders as one horizontal row of the same 0.65 poster cards at a fixed ~120dp
@@ -533,7 +562,8 @@ page: their state lives in the `TrackingSheet` behind the Tracking button. The
 subject facts come from a read-only `BangumiTracker.subject`
 (docs/spec.md), asked once per visit through the item's Bangumi link and kept
 in a session cache; a failed read or no Bangumi link hides the description
-whole. The toolbar fades its title in once the header scrolled away (Mihon's
+whole. *(Since AC-90 an item without a Bangumi link reads its Hardcover link's
+book instead, and the rating row names that source.)* The toolbar fades its title in once the header scrolled away (Mihon's
 `MangaToolbar`). No loading flashes: a section renders nothing until its first
 data, never placeholder text, and Settings → Trackers renders nothing before
 its first load for the same reason. The same page also draws a work the
@@ -619,14 +649,36 @@ pairs, then grouped settings tiles (`my_space_view.dart:137-204`).
 badge and press motion. Sections are 16dp `TonalCard`s
 (`StatsUi.kt:149,242,277`).
 
-**hako will.** Keep the hero; add Kazumi's three refinements: the 32dp
-vertical dividers at `onPrimaryContainer` 16% (`my_space_view.dart:295-305`),
-the compact header row (badge optional; the `titleSmall` w700 label is what
-carries), and the press-scale .97 on hero and cards (Compose:
-`Modifier.pressScale()`-style interaction-driven `animateFloatAsState` —
-Kazumi's 150ms in / 300ms ease-out-back out, `my_space_view.dart:676-682`).
-Section cards stay 16dp `TonalCard`; the 14-day bars and heatmap stand as
-built.
+**hako will.** Keep the hero's shape, now counting works finished this year (the
+primary number), this month and all time; a `COMPLETED` item finishes on the
+earlier of `statusChangedAt` and `updatedAt`, computed in `:core` on the
+device's zone; a finish dated after today counts on today, so no future month
+or year appears. Finished by month is a stacked bar chart of the chosen year —
+twelve bars in two rows of six on narrow screens or one row of twelve where
+each month can be 48dp wide, on one shared height scale, each month's touch
+area at least 48dp by 48dp and neighbours touching but never overlapping — one
+fixed color per kind independent of the theme (Anime `#0072B2`, Manga
+`#D55E00`, Book `#009E73`, each at least 3:1 against the card in every preset
+and mode), a legend giving each kind's count for the year, and a year control
+stepping between the first year with a finished work and the current one,
+following the current year until the owner picks one and then keeping the
+picked year; the page re-reads the clock and zone once a minute while open and
+recomputes totals only when the library, date or zone changed; a future month
+is an empty bar, not a missing one. Tapping a month marks it with a rounded
+`outline` border of at least 1.5dp in a theme color that keeps at least 3:1
+against the card in every preset and mode — no fill behind the bars, clear of
+each bar and its total, corners included, and moving nothing when toggled — shows its per-kind
+counts as text and clears on a second tap, and each bar carries a content
+description naming its month and counts; the Recent log's times
+render in the device zone. By year lists one row per year, newest first, with the
+total and each kind's count; tapping a row chooses that year in the chart. One
+line under the chart reads *Imported works count on the date their tracker
+last changed them.* With nothing finished the page says so in one sentence in
+place of the chart. In progress keeps its per-kind counts without a unit total
+across kinds, and the Recent log stays last. Section cards stay 16dp
+`TonalCard`; the 14-day bars, 12-week heatmap and unit totals are removed with
+the code and tests only they used. The page holds at 412dp wide and 200% font
+scale in light and dark.
 
 ## 9. Trackers (Mihon)
 
@@ -686,19 +738,19 @@ transition on desktop (`constants.dart:41-46`). Theme settings: mode dropdown,
 palette dialog of nine `PaletteCard` swatches in an 8dp `Wrap`, dynamic-color
 and system-font and OLED toggles (`theme_settings_page.dart:120-260`).
 
-**hako today.** `SettingsScreen` is a flat index of six sections —
-Appearance, Collection, Sync, Trackers, Backup, About — each with title,
-summary line and Material glyph, pushed as its own screen on the tab's stack
-(`settings/SettingsScreen.kt:43-64`).
+**hako today.** `SettingsScreen` is a short grouped page of three groups —
+Display (Appearance), Sync (Trackers, then Sync) and App (Backup, About) — each
+a `titleSmall` `primary` w600 header 8dp above one 16dp `TonalCard` of rows,
+with every row showing the current value in place of a fixed description and
+opening its own screen (`settings/SettingsScreen.kt`, `settings/SettingsUi.kt`).
+The Collection section is gone (AC-92): View, grid size, sort and progress
+badges live on Collection, and the tab Collection opens on sits on Appearance
+under *Open Collection on*.
 
-**hako will.** Keep the six sections and the per-section screens (hako's
-sections are the owner's decision; Kazumi's group titles do not map). Adopt
-the presentation: the index renders the six rows as one or two
-`ContentSection`-style groups — `titleSmall` `primary` w600 header over a 16dp
-`TonalCard` of rows — and, at ≥600dp, the two-pane 280dp rail with 56dp/28dp
-selected-on-`secondaryContainer` destinations (`settings_page.dart:356-410`),
-so the Appearance section's picker (§3) and each section's rows sit in
-Kazumi's settings surface.
+**hako will.** The two-pane layout from Kazumi — a 280dp rail of 56dp-high,
+28dp-radius destinations selected on `secondaryContainer` beside the section's
+pane at ≥600dp (`settings_page.dart:241-262,356-410`) — is **not built**.
+The grouped index is the whole Settings surface at every width.
 
 ## 11. Sync indicator
 

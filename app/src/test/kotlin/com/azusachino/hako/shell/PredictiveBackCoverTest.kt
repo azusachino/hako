@@ -354,11 +354,12 @@ class PredictiveBackCoverTest {
   }
 
   private fun seed(items: List<Item>) {
+    val covered = items.map { it.copy(coverUrl = it.coverUrl ?: "file:///hako-fixture/cover.jpg") }
     runBlocking {
       database
         .hakoDao()
         .insertItems(
-          items.map { item ->
+          covered.map { item ->
             ItemEntity(
               id = item.id,
               title = item.titles.original ?: item.id,
@@ -367,11 +368,12 @@ class PredictiveBackCoverTest {
               progress = item.progress,
               total = item.total,
               statusChangedAt = item.statusChangedAt,
+              coverUrl = item.coverUrl,
               updatedAt = item.updatedAt,
             )
           },
         )
-      repository.update { SyncState(items = items) }
+      repository.update { SyncState(items = covered) }
     }
   }
 
@@ -488,11 +490,20 @@ class PredictiveBackCoverTest {
       )
     }
 
-    override suspend fun trendingAniList(page: Int, perPage: Int) =
-      TrackerResult.Ok(emptyList<Candidate>())
+    override suspend fun trendingAniList(
+      page: Int,
+      perPage: Int,
+      season: String?,
+      seasonYear: Int?,
+    ) = TrackerResult.Ok(emptyList<Candidate>())
 
-    override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-      TrackerResult.Ok(emptyList<Candidate>())
+    override suspend fun tagged(
+      tag: String?,
+      limit: Int,
+      offset: Int,
+      airDateFrom: String?,
+      airDateTo: String?,
+    ) = TrackerResult.Ok(emptyList<Candidate>())
 
     override suspend fun calendar(): TrackerResult<Map<Int, List<Candidate>>> {
       calendarAsks += 1

@@ -24,6 +24,7 @@ import com.azusachino.hako.explore.TrendingSource
 import com.azusachino.hako.importer.ImportJob
 import com.azusachino.hako.importer.ImportSource
 import com.azusachino.hako.item.SubjectSource
+import com.azusachino.hako.item.TrackerSubjectSource
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.settings.PreferencesSettingsStore
 import com.azusachino.hako.settings.SettingsStore
@@ -118,25 +119,36 @@ object DataProviders {
     object : TrendingSource {
       override suspend fun trending(limit: Int, offset: Int) = bangumi.trending(limit, offset)
 
-      override suspend fun trendingAniList(page: Int, perPage: Int) =
-        aniList.trending(page = page, perPage = perPage)
+      override suspend fun trendingAniList(
+        page: Int,
+        perPage: Int,
+        season: String?,
+        seasonYear: Int?,
+      ) = aniList.trending(page = page, perPage = perPage, season = season, seasonYear = seasonYear)
 
-      override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-        bangumi.tagged(tag, limit, offset)
+      override suspend fun tagged(
+        tag: String?,
+        limit: Int,
+        offset: Int,
+        airDateFrom: String?,
+        airDateTo: String?,
+      ) = bangumi.tagged(tag, limit, offset, airDateFrom, airDateTo)
 
       override suspend fun calendar() = bangumi.calendar()
     }
 
   /**
-   * docs/spec.md's subject display data: the Detail page's read-only subject read is a
-   * trackers-only operation reached through one adapter, the way [provideTrendingSource] carries
+   * docs/spec.md's subject display data: the Detail page's read-only subject reads are
+   * trackers-only operations reached through one adapter, the way [provideTrendingSource] carries
    * Explore's reads; the journey's debug graph prunes this binding to answer from memory (AC-24).
    */
   @Provides
-  fun provideSubjectSource(bangumi: BangumiTracker): SubjectSource =
-    object : SubjectSource {
-      override suspend fun subject(remoteId: String) = bangumi.subject(remoteId)
-    }
+  fun provideSubjectSource(
+    bangumi: BangumiTracker,
+    hardcover: HardcoverTracker,
+    hardcoverSession: HardcoverSession,
+    tokenStore: TokenStore,
+  ): SubjectSource = TrackerSubjectSource(bangumi, hardcover, hardcoverSession, tokenStore)
 
   /**
    * design.md §5.2: the clock the calendar's *today* reads, in the device's own zone. One

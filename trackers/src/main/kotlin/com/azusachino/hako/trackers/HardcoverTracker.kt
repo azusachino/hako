@@ -31,8 +31,12 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -156,6 +160,74 @@ class HardcoverTracker(
       )
     }
   }
+
+  /**
+   * One book's display facts for the detail page: `books.description`, `release_date`, `rating`
+   * (the average, 0 to 5, rounded here to one decimal) and the tags of `taggable_counts`, most used
+   * first. Tags mostly marked as spoilers and content warnings are left out. All read 2026-12-26
+   * from <https://docs.hardcover.app/api/graphql/schemas/books/> and
+   * <https://docs.hardcover.app/api/graphql/schemas/tags/>; the `taggable_counts` fields and the
+   * `ContentWarning` category name are from `schema.graphql` in
+   * <https://github.com/hardcoverapp/hardcover-docs>. `cached_tags` is untyped `jsonb`, so it is
+   * not read.
+   *
+   * AC-90: every display field this read takes is read leniently — one sent in another JSON type
+   * than the schema names reads as absent (a number sent as text reads as its number), and one bad
+   * tag drops that tag alone — so a single mistyped field never hides the book's other details. A
+   * tag whose spoiler or warning mark is present but unreadable is dropped, never shown.
+   */
+  suspend fun subject(token: String, remoteId: String): TrackerResult<SubjectDetail> {
+    val bookId = bookIdOf(remoteId) ?: return notAnId(remoteId)
+    val variables = buildJsonObject { put("id", bookId) }
+    return call(token, QUERY_SUBJECT, variables) { data ->
+      val book =
+        (data["books"] as? JsonArray)?.firstOrNull() as? JsonObject
+          ?: malformed("Hardcover returned no book $bookId")
+      SubjectDetail(
+        summary = book.lenientString("description")?.trim().orEmpty(),
+        tags =
+          (book["taggable_counts"] as? JsonArray)
+            .orEmpty()
+            .mapNotNull { (it as? JsonObject)?.shown() }
+            .distinct()
+            .take(TAG_LIMIT),
+        date = book.lenientString("release_date")?.takeIf { it.isNotBlank() },
+        platform = null,
+        score =
+          book.lenientNumber("rating")?.takeIf { it > 0 }?.let { (it * 10).roundToInt() / 10.0 },
+        totalEpisodes = null,
+      )
+    }
+  }
+
+  /**
+   * A tag's name, or `null` when it is not shown: a spoiler ratio above the limit, a content
+   * warning, or a spoiler or warning mark that is present but unreadable — an unexpected type
+   * rather than a missing or null one. A missing or null mark reads as no spoiler and no warning.
+   */
+  private fun JsonObject.shown(): String? {
+    if (present("spoiler_ratio") != null) {
+      val ratio = lenientNumber("spoiler_ratio") ?: return null
+      if (ratio > SPOILER_LIMIT) return null
+    }
+    val tag = present("tag") as? JsonObject ?: return null
+    val categoryNode = tag.present("tag_category")
+    val category =
+      if (categoryNode == null) null
+      else {
+        val categoryObject = categoryNode as? JsonObject ?: return null
+        if (categoryObject.present("category") == null) null
+        else categoryObject.lenientString("category") ?: return null
+      }
+    if (category?.replace(" ", "").equals(CONTENT_WARNING, ignoreCase = true)) {
+      return null
+    }
+    return tag.lenientString("tag")?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
+  /** A field that is present and not `null`; absent and `null` both read as `null` here. */
+  private fun JsonObject.present(key: String): JsonElement? =
+    this[key]?.takeUnless { it is JsonNull }
 
   /** The ids a query names: editions' works for an ISBN, `search`'s ids for anything else. */
   private suspend fun bookIds(token: String, query: String): TrackerResult<List<Int>> {
@@ -605,6 +677,15 @@ class HardcoverTracker(
     /** `user_books` has no cap; a page this large keeps a pull to a couple of requests. */
     private const val COLLECTION_PAGE = 100
 
+    /** The chips the description draws, and the rows asked for so filtering still leaves them. */
+    private const val TAG_LIMIT = 10
+    private const val TAG_ROWS = 30
+
+    /** A tag more than half of its uses mark as a spoiler stays off the page. */
+    private const val SPOILER_LIMIT = 0.5
+
+    private const val CONTENT_WARNING = "ContentWarning"
+
     /** The reason text stops here, so a rejection never carries a whole page. */
     private const val REASON_LIMIT = 200
 
@@ -713,6 +794,27 @@ class HardcoverTracker(
         editions(where: {book_id: {_eq: ${'$'}id}}, order_by: {id: asc}, limit: 5) {
           isbn_13
           isbn_10
+        }
+      }
+      """
+        .trimIndent()
+
+    private val QUERY_SUBJECT =
+      """
+      query Subject(${'$'}id: Int!) {
+        books(where: {id: {_eq: ${'$'}id}}) {
+          description
+          release_date
+          rating
+          taggable_counts(order_by: {count: desc}, limit: $TAG_ROWS) {
+            spoiler_ratio
+            tag {
+              tag
+              tag_category {
+                category
+              }
+            }
+          }
         }
       }
       """

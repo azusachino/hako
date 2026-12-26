@@ -28,6 +28,7 @@ import com.azusachino.hako.core.sync.RemoteKey
 import com.azusachino.hako.core.sync.RemotePair
 import com.azusachino.hako.core.sync.SyncDriver
 import com.azusachino.hako.core.sync.SyncEngine
+import com.azusachino.hako.core.sync.repeats
 import com.azusachino.hako.plugin.TrackerPluginRegistry
 import com.azusachino.hako.sync.SyncScheduler
 import java.time.Instant
@@ -471,6 +472,23 @@ class HakoRepository(
     return next
   }
 
+  /**
+   * AC-88: the works the owner confirmed as finished, each logged `COMPLETED` the way [log] does,
+   * in one transaction with one drain. One that no longer looks finished is left alone.
+   */
+  suspend fun completeFinished(itemIds: Set<String>): SyncState {
+    val next =
+      updateLogging(Action.LocalLog) { state ->
+        state.items
+          .filter { it.id in itemIds && it.looksFinished() }
+          .fold(state) { all, item ->
+            SyncEngine.setStatus(all, item.id, Status.COMPLETED, clock())
+          }
+      }
+    scheduler.enqueueDrain()
+    return next
+  }
+
   suspend fun increment(itemId: String): SyncState {
     val next =
       updateLogging(Action.LocalLog) { state -> SyncEngine.increment(state, itemId, clock()) }
@@ -786,9 +804,10 @@ class HakoRepository(
    * appended inside the same transaction (AC-67): `ActivityLog` answers with a `REMOTE_PULL` row
    * only where local progress or status actually advanced, and an import or a Rule 14 hydration
    * would answer with none — which is why the rows are written before Rule 14 runs. The pull's last
-   * transaction also runs AC-58's backfill once: an item the owner never edited takes its linked
+   * transaction also runs AC-58's backfill: an item the owner never edited takes its linked
    * entries' newest `updatedAt`, so a library an earlier build imported reads by the trackers' own
-   * times instead of the import instant.
+   * times instead of the import instant. An entry that only repeats what its link had confirmed
+   * never moves the item forward.
    */
   suspend fun pull(now: Instant = clock()): SyncState {
     // AC-72: one read of the enabled set for the whole pull — the merge, the drain and Rule 14 all
@@ -821,8 +840,11 @@ class HakoRepository(
     recordRateLimits(drainResult.rateLimitedUntil)
     runStopped += drainResult.stopped
     val drained = drainResult.state.keepingDisplayDataOf(pulled)
+    // AC-58: what each link had confirmed before this pull, which tells a change from a repeat.
+    var before = stored
     val merged = database.withWriteTransaction {
       val current = dao.readState()
+      before = current
       // Rules 6 to 9's merge is pure, so it re-runs on the commit-time state: an edit the owner
       // logged while the reads ran keeps rule 6's max against what the pull adopted, never the
       // snapshot the reads planned against.
@@ -871,25 +893,25 @@ class HakoRepository(
       val signedInTrackers = tokenStore.all().keys
       val next = dao.readState().applyingDrain(finalDrained, from = autoMerged, signedInTrackers)
       dao.save(next)
-      // AC-58's one-time backfill (the owner's phone, 2026-12-20): the library an earlier build
+      // AC-58's backfill (the owner's phone, 2026-12-20): the library an earlier build
       // imported carries the import instant on every item — 3 distinct values over 575 items — so
       // Home and Collection, sorting by `updatedAt`, read alphabetically. An item the owner has
       // never edited (no `LOCAL` or `CORRECTION` row in `activity_log`) takes its linked entries'
-      // newest `updatedAt`, clamped to the pull's clock and only where it differs — so the move is
-      // once: after this pull, the import moments and the merge keep the times, and the next pull
-      // finds nothing to write. The app-owned column is written beside the save, the way a title
+      // newest `updatedAt` ([activityTime]), clamped to the pull's clock and only where it differs
+      // —
+      // so the move is once, and the next pull finds nothing to write. The app-owned column is
+      // written beside the save, the way a title
       // is, because `save` only ever moves the stored `updatedAt` forward — the backfill's repairs
       // mostly move it back off an import instant, which only a direct write can do.
       val edited = dao.locallyEditedItemIds().toSet()
+      val previous = before.items.associateBy { it.id }
       val moved = mutableMapOf<String, Instant>()
       val snapped =
         next.copy(
           items =
             next.items.map { item ->
               if (item.id in edited) return@map item
-              val newest =
-                item.links.mapNotNull { it.confirmed?.updatedAt }.maxOrNull() ?: return@map item
-              val time = minOf(newest, now)
+              val time = item.activityTime(previous[item.id], now) ?: return@map item
               if (time == item.updatedAt) {
                 item
               } else {
@@ -1156,6 +1178,33 @@ private fun SyncState.applyingDrain(
     // changes nothing.
     signedOut = signedOut + ((drained.signedOut - from.signedOut).intersect(signedInTrackers)),
   )
+
+/**
+ * AC-58: the newest time the linked entries give an item the owner never edited, or `null` when
+ * nothing was read for it. [before] is the item as it stood ahead of the pull. An entry that
+ * repeats what its link had confirmed counts only up to the date the item already had, so a tracker
+ * that moves its own time cannot move the work; it can still correct a date that is too late. When
+ * this pull moved the item's status or progress, the result is never earlier than [before]'s own
+ * `updatedAt`: a changed entry on a tracker whose clock runs behind still keeps the date the work
+ * already had.
+ */
+private fun Item.activityTime(before: Item?, now: Instant): Instant? {
+  val (repeated, changed) =
+    links
+      .filter { it.confirmed != null }
+      .partition { link ->
+        val held = before?.link(link.tracker)?.takeIf { it.remoteId == link.remoteId }
+        link.confirmed!!.repeats(held?.confirmed)
+      }
+  // The item can move although every entry repeats (an episode offset changed): that is a change.
+  val moved = before != null && (status != before.status || progress != before.progress)
+  val limit = if (before == null || (moved && changed.isEmpty())) now else before.updatedAt
+  val times =
+    changed.map { it.confirmed!!.updatedAt } +
+      repeated.map { minOf(it.confirmed!!.updatedAt, limit) }
+  val best = times.maxOrNull()?.let { minOf(it, now) } ?: return null
+  return if (moved) maxOf(best, before!!.updatedAt) else best
+}
 
 /** One confirmed entry, as the pull read it plus whatever only [stored] still had. */
 private fun RemoteEntry.keepingDisplayDataOf(stored: RemoteEntry?): RemoteEntry =

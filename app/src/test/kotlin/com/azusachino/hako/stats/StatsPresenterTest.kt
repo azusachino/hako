@@ -8,7 +8,6 @@ import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
-import com.azusachino.hako.core.stats.StatsAggregator
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
@@ -27,7 +26,11 @@ import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
 import java.time.Instant
+import java.time.LocalDate
+import java.time.Month
+import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -39,12 +42,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 /**
- * AC-70 and AC-71 from the Stats tab's side: the hero's Completed (with per-kind counts), Active
- * and This-month numbers read the seeded log and library; the 14-day and 12-week series are
- * `:core`'s [StatsAggregator] output over those rows — the same-day correction netting to zero and
- * the item-day clamped at zero included; the in-progress breakdown counts by kind; the Recent log
- * reads newest first with the `Local` / `via <Plugin>` badge its row's source earns; and a tapped
- * entry opens the item's own screen.
+ * AC-93 and AC-71 from the Stats tab's side: the hero counts works finished this year, this month
+ * and all time from the earlier of `statusChangedAt` and `updatedAt`, the year rows run newest
+ * first with per-kind totals, and the monthly rows follow the device zone; the in-progress
+ * breakdown keeps per-kind counts without a unit total; the Recent log reads newest first with the
+ * `Local` / `via <Plugin>` badge its row's source earns; and a tapped entry opens the item's own
+ * screen.
  */
 @RunWith(RobolectricTestRunner::class)
 class StatsPresenterTest {
@@ -78,12 +81,16 @@ class StatsPresenterTest {
   /** No tracker is wired and no token is stored: every test here runs without a network. */
   private fun repository(): HakoRepository = newRepository(database, scheduler)
 
-  private fun presenter(repository: HakoRepository): StatsPresenter =
+  private fun presenter(
+    repository: HakoRepository,
+    at: Instant = NOW,
+    inZone: ZoneId = ZoneOffset.UTC,
+  ): StatsPresenter =
     StatsPresenter(FakeNavigator(StatsScreen), repository, TrackerPluginRegistry(FakeStore()))
       .apply {
-        // The aggregator and the windows read this clock, never the wall (AC-70's controllable
-        // one).
-        clock = { NOW }
+        // AC-93's calendar counts read this clock and zone, never the wall.
+        clock = { at }
+        zone = { inZone }
       }
 
   /** The tab's emissions, until one answers the predicate — the reads each test asserts on. */
@@ -97,130 +104,172 @@ class StatsPresenterTest {
     throw AssertionError("No emitted state matched after 20 items")
   }
 
-  /** AC-70: Completed with its per-kind counts, Active, and the month's net units. */
+  /**
+   * AC-93: a completed work's finish date is the earlier of its two stamps in both orders; the hero
+   * counts this year, this month and all time; the year rows run newest first with every kind's
+   * total; and every year carries twelve month rows.
+   */
   @Test
-  fun theHeroReadsCompletedActiveAndThisMonthFromTheSeededLog() = runTest {
+  fun theHeroAndYearRowsCountFinishedWorksFromTheirOwnDates() = runTest {
     val repository = repository()
-    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT, kind = Kind.ANIME)
-    seedItem(id = "m1", title = "Manga", status = Status.CURRENT, kind = Kind.MANGA)
-    seedItem(id = "b1", title = "Book", status = Status.COMPLETED, kind = Kind.BOOK)
-    seedEvent(
-      at = Instant.parse("2026-12-05T10:00:00Z"),
-      itemId = "a1",
-      fromProgress = 0,
-      progress = 3,
+    val dec = Instant.parse("2026-12-02T10:00:00Z")
+    val mar = Instant.parse("2026-03-05T10:00:00Z")
+    val jul = Instant.parse("2025-07-04T10:00:00Z")
+    val jan = Instant.parse("2024-01-08T10:00:00Z")
+    // updatedAt earlier than statusChangedAt (a tracker time before the import stamp).
+    seedItem(
+      id = "a1",
+      title = "Alpha",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      statusChangedAt = dec.plusSeconds(86_400),
+      updatedAt = dec,
     )
-    seedEvent(
-      at = Instant.parse("2026-12-08T10:00:00Z"),
-      itemId = "a1",
-      fromProgress = 3,
-      progress = 5,
-    )
-    seedEvent(
-      at = Instant.parse("2026-12-10T10:00:00Z"),
-      itemId = "m1",
+    // statusChangedAt earlier than updatedAt (a local status move before the tracker's later one).
+    seedItem(
+      id = "m1",
+      title = "Manga",
+      status = Status.COMPLETED,
       kind = Kind.MANGA,
-      source = ActivitySource.REMOTE_PULL,
-      progress = 2,
+      statusChangedAt = mar,
+      updatedAt = mar.plusSeconds(86_400),
     )
-    seedEvent(
-      at = Instant.parse("2026-12-11T10:00:00Z"),
-      itemId = "a1",
-      source = ActivitySource.CORRECTION,
-      fromProgress = 5,
-      progress = 4,
+    seedItem(
+      id = "b1",
+      title = "Book",
+      status = Status.COMPLETED,
+      kind = Kind.BOOK,
+      statusChangedAt = jul,
+      updatedAt = jul,
     )
-    seedEvent(at = NOW, itemId = "b1", kind = Kind.BOOK, progress = 1)
+    seedItem(
+      id = "a0",
+      title = "Older",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      statusChangedAt = jan,
+      updatedAt = jan,
+    )
+    seedItem(id = "c1", title = "Current", status = Status.CURRENT, kind = Kind.ANIME)
 
     presenter(repository).test {
-      // The library and the activity log arrive as two independent Room flows (hako#48): a wait
-      // on the log's arrival alone matched a mid-load state whose library was still empty, so
-      // the predicate is the state the assertions below mean — both flows delivered.
-      val state = awaitState { s ->
-        s.thisMonth == 7 &&
-          s.completed == 1 &&
-          s.active == 2 &&
-          s.completedByKind == mapOf(Kind.ANIME to 0, Kind.MANGA to 0, Kind.BOOK to 1)
-      }
+      val state = awaitState { it.finished.allTime == 4 }
 
-      assertEquals(1, state.completed)
-      assertEquals(mapOf(Kind.ANIME to 0, Kind.MANGA to 0, Kind.BOOK to 1), state.completedByKind)
-      assertEquals(2, state.active)
-      // The month's net: +3 +2 +2 -1 +1, the correction netting against its own month.
-      assertEquals(7, state.thisMonth)
+      assertEquals(2, state.finished.thisYear)
+      assertEquals(1, state.finished.thisMonth)
+      assertEquals(4, state.finished.allTime)
+      assertEquals(2026, state.finished.currentYear)
+      assertEquals(2024, state.finished.firstYear)
+      assertEquals(listOf(2026, 2025, 2024), state.finished.years.map { it.year })
+      assertEquals(listOf(2, 1, 1), state.finished.years.map { it.total })
+      assertEquals(
+        mapOf(Kind.ANIME to 1, Kind.MANGA to 1, Kind.BOOK to 0),
+        state.finished.years.first().byKind,
+      )
+      assertEquals(
+        mapOf(Kind.ANIME to 0, Kind.MANGA to 0, Kind.BOOK to 1),
+        state.finished.years[1].byKind,
+      )
+      val months = state.finished.months.getValue(2026)
+      assertEquals(12, months.size)
+      assertEquals(1, months.first { it.month == Month.DECEMBER }.total)
+      assertEquals(1, months.first { it.month == Month.MARCH }.total)
+      assertEquals(0, months.first { it.month == Month.JANUARY }.total)
       cancelAndIgnoreRemainingEvents()
     }
   }
 
   /**
-   * AC-70: the 14-day and 12-week series are the aggregator's output, windowed — a same-day
-   * correction nets against that day's increment and a corrected item-day clamps at zero, so
-   * yesterday's two logging items still read `0`, while an untouched day keeps its units and an
-   * event older than the 14-day window only reaches the heatmap.
+   * AC-93: the page follows the date while open — the clock moves from December 31 to January 1
+   * with no library change and the totals recompute on the new local date.
    */
   @Test
-  fun theSeriesMatchTheAggregatorIncludingANettedAndClampedDay() = runTest {
+  fun whenTheDateRollsOverNewYearThePageRecountsWithNoLibraryChange() = runTest {
     val repository = repository()
-    val yesterday = Instant.parse("2026-12-11T09:00:00Z")
-    val netted = Instant.parse("2026-12-11T11:00:00Z")
-    val old = Instant.parse("2026-11-22T10:00:00Z")
-    val events =
-      listOf(
-        event(yesterday, itemId = "a1", progress = 1),
-        event(
-          netted,
-          itemId = "a1",
-          source = ActivitySource.CORRECTION,
-          fromProgress = 1,
-          progress = 0,
-        ),
-        event(yesterday, itemId = "b1", kind = Kind.BOOK, fromProgress = 0, progress = 2),
-        // Correcting b1's own day drags the item-day below zero, which clamps at 0.
-        event(
-          netted,
-          itemId = "b1",
-          kind = Kind.BOOK,
-          source = ActivitySource.CORRECTION,
-          fromProgress = 2,
-          progress = -3,
-        ),
-        event(NOW, itemId = "c1", progress = 3),
-        event(old, itemId = "old1", progress = 4),
-      )
-    database.hakoDao().insertActivityLog(events.map { it.row() })
-
-    presenter(repository).test {
-      val state = awaitState { it.days.last().units == 3 }
-
-      // The same construction the aggregator documents: one windowed value per UTC day.
-      val daily = StatsAggregator.daily(events)
-      val today = NOW.atZone(ZoneOffset.UTC).toLocalDate()
-      val expectedDays =
-        (13 downTo 0).map { back ->
-          val day = today.minusDays(back.toLong())
-          StatsScreen.DayUnits(day, daily[day] ?: 0)
+    val dec31 = Instant.parse("2026-12-31T23:30:00Z")
+    seedItem(
+      id = "a1",
+      title = "Alpha",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      statusChangedAt = dec31,
+      updatedAt = dec31,
+    )
+    var now = dec31
+    val presenter =
+      StatsPresenter(FakeNavigator(StatsScreen), repository, TrackerPluginRegistry(FakeStore()))
+        .apply {
+          clock = { now }
+          zone = { ZoneOffset.UTC }
         }
-      val expectedWeeks =
-        (83 downTo 0)
-          .map { back ->
-            val day = today.minusDays(back.toLong())
-            StatsScreen.DayUnits(day, daily[day] ?: 0)
-          }
-          .chunked(7)
-      assertEquals(expectedDays, state.days)
-      assertEquals(expectedWeeks, state.weeks)
 
-      // The literals behind the equality: yesterday netted to zero, today stands, and the
-      // three-week-old event lives in the heatmap only.
-      assertEquals(14, state.days.size)
-      assertEquals(0, state.days[12].units)
-      assertEquals(3, state.days[13].units)
-      assertEquals(12, state.weeks.size)
-      state.weeks.forEach { week -> assertEquals(7, week.size) }
-      assertEquals(4, state.weeks[9][0].units)
-      assertEquals(3, state.weeks[11][6].units)
+    presenter.test(timeout = 120.seconds) {
+      val before = awaitState { it.finished.allTime == 1 && it.finished.currentYear == 2026 }
+      assertEquals(1, before.finished.thisYear)
+      assertEquals(LocalDate.of(2026, 12, 31), before.finished.today)
+
+      // No library write: only the clock has moved past midnight.
+      now = Instant.parse("2027-01-01T00:10:00Z")
+      val after = awaitState { it.finished.currentYear == 2027 }
+
+      assertEquals(0, after.finished.thisYear)
+      assertEquals(0, after.finished.thisMonth)
+      assertEquals(1, after.finished.allTime)
+      assertEquals(LocalDate.of(2027, 1, 1), after.finished.today)
+      assertEquals(listOf(2027, 2026), after.finished.years.map { it.year })
+      assertEquals(listOf(0, 1), after.finished.years.map { it.total })
       cancelAndIgnoreRemainingEvents()
     }
+  }
+
+  /** AC-93: a finish near midnight follows the device zone's calendar year and month. */
+  @Test
+  fun aFinishOnNewYearsEveCountsInTheNewYearInAZoneAheadOfUtc() = runTest {
+    val repository = repository()
+    // 2026-12-31 23:30 UTC is still New Year's Eve in UTC and already 2027-01-01 in Tokyo.
+    val instant = Instant.parse("2026-12-31T23:30:00Z")
+    seedItem(
+      id = "n1",
+      title = "Midnight",
+      status = Status.COMPLETED,
+      kind = Kind.BOOK,
+      statusChangedAt = instant,
+      updatedAt = instant,
+    )
+
+    presenter(
+        repository,
+        at = Instant.parse("2027-01-02T00:00:00Z"),
+        inZone = ZoneId.of("Asia/Tokyo"),
+      )
+      .test {
+        val state = awaitState { it.finished.allTime == 1 }
+
+        assertEquals(listOf(2027), state.finished.years.map { it.year })
+        assertEquals(1, state.finished.thisYear)
+        assertEquals(1, state.finished.thisMonth)
+        assertEquals(
+          1,
+          state.finished.months.getValue(2027).first { it.month == Month.JANUARY }.total,
+        )
+        assertEquals(
+          0,
+          state.finished.months.getValue(2027).first { it.month == Month.DECEMBER }.total,
+        )
+        cancelAndIgnoreRemainingEvents()
+      }
+
+    presenter(repository, at = Instant.parse("2027-01-02T00:00:00Z"), inZone = ZoneOffset.UTC)
+      .test {
+        val state = awaitState { it.finished.allTime == 1 }
+
+        assertEquals(0, state.finished.thisYear)
+        assertEquals(
+          1,
+          state.finished.months.getValue(2026).first { it.month == Month.DECEMBER }.total,
+        )
+        cancelAndIgnoreRemainingEvents()
+      }
   }
 
   /** AC-71: the in-progress overview breaks the `CURRENT` items down by kind. */
@@ -250,9 +299,6 @@ class StatsPresenterTest {
       val state = awaitState { it.inProgressByKind[Kind.ANIME] == 2 }
 
       assertEquals(mapOf(Kind.ANIME to 2, Kind.MANGA to 1, Kind.BOOK to 0), state.inProgressByKind)
-      // The aggregate across items with a known total: 5 of 12 and 8 of 20.
-      assertEquals(13, state.inProgressUnits)
-      assertEquals(32, state.inProgressTotalUnits)
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -295,8 +341,6 @@ class StatsPresenterTest {
     )
 
     presenter(repository).test {
-      // The same two-flow race as the hero test (hako#48): the pull row's badge and cover read
-      // the library, so the wait includes the library-derived rows, not only the log's arrival.
       val state = awaitState { s ->
         s.recent.size == 3 &&
           s.recent.map { it.badge } == listOf("Local", "via Bangumi", "Local") &&
@@ -306,12 +350,7 @@ class StatsPresenterTest {
 
       assertEquals(listOf("a1", "a1", "m1"), state.recent.map { it.itemId })
       assertEquals(listOf("Local", "via Bangumi", "Local"), state.recent.map { it.badge })
-      // The row's own snapshot names the work, so a removed item still reads (AC-67).
       assertEquals(listOf("Frieren", "Frieren", "Yotsuba"), state.recent.map { it.title })
-      assertEquals(
-        listOf("https://example.com/frieren.jpg", "https://example.com/frieren.jpg", null),
-        state.recent.map { it.coverUrl },
-      )
       assertEquals(listOf("-1 → 3", "+1 → 4", "+2 → 2"), state.recent.map { it.summary })
       cancelAndIgnoreRemainingEvents()
     }
@@ -319,8 +358,8 @@ class StatsPresenterTest {
 
   /**
    * A row whose item is gone still names the work from its own snapshots (AC-67): the names read
-   * native first — the owner's preference — and a row whose action never learned names falls back
-   * to its stored-title snapshot, instead of the *(untitled)* the owner's 02:00 row read.
+   * native first and a row whose action never learned names falls back to its stored-title
+   * snapshot.
    */
   @Test
   fun aRowWhoseItemIsGoneReadsItsSavedTitlesNativeFirstThenItsStoredTitle() = runTest {
@@ -341,8 +380,6 @@ class StatsPresenterTest {
     presenter(repository).test {
       val state = awaitState { it.recent.size == 2 }
 
-      // Newest first: the stored-title fallback for the row that never learned names, and the
-      // gone item's own names native-first ahead of their localized form.
       assertEquals(listOf("Fresh Add", "葬送のフリーレン"), state.recent.map { it.title })
       cancelAndIgnoreRemainingEvents()
     }
@@ -357,7 +394,10 @@ class StatsPresenterTest {
     val navigator = FakeNavigator(StatsScreen)
 
     StatsPresenter(navigator, repository, TrackerPluginRegistry(FakeStore()))
-      .apply { clock = { NOW } }
+      .apply {
+        clock = { NOW }
+        zone = { ZoneOffset.UTC }
+      }
       .test {
         val state = awaitState { it.recent.isNotEmpty() }
 
@@ -376,6 +416,8 @@ class StatsPresenterTest {
     kind: Kind = Kind.ANIME,
     progress: Int = 0,
     total: Int? = null,
+    statusChangedAt: Instant = NOW,
+    updatedAt: Instant = NOW,
   ) {
     database
       .hakoDao()
@@ -388,8 +430,8 @@ class StatsPresenterTest {
             status = status,
             progress = progress,
             total = total,
-            statusChangedAt = NOW,
-            updatedAt = NOW,
+            statusChangedAt = statusChangedAt,
+            updatedAt = updatedAt,
           ),
         ),
       )

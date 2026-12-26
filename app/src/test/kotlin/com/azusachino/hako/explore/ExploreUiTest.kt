@@ -1,10 +1,13 @@
 package com.azusachino.hako.explore
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
@@ -93,6 +96,54 @@ class ExploreUiTest {
     }
   }
 
+  /**
+   * AC-91: the period button opens the years newest first, and choosing a year shows *All year* and
+   * the four seasons for it.
+   */
+  @Test
+  fun thePeriodMenuOffersYearsThenTheChosenYearsSeasons() {
+    show(state(period = ExploreScreen.Period(2026, ExploreScreen.Season.FALL)))
+    compose.onNodeWithText("Fall 2026").assertIsDisplayed()
+
+    compose.onNodeWithTag("explore.periodMenu").performClick()
+    compose.onNodeWithTag("explore.period.anyTime").assertIsDisplayed()
+    listOf("explore.period.year.2026", "explore.period.year.2025", "explore.period.year.1990")
+      .forEach { tag ->
+        val found = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        assertTrue("expected $tag in the year menu", found)
+      }
+
+    compose.onNodeWithTag("explore.period.year.2025").performClick()
+    compose.onNodeWithTag("explore.period.allYear").assertIsDisplayed()
+    ExploreScreen.Season.entries.forEach { season ->
+      compose.onNodeWithTag("explore.period.season.${season.name}").assertIsDisplayed()
+    }
+  }
+
+  /**
+   * AC-91: at a 412dp width and 200% font scale the period button fits beside the 48dp tag menu
+   * without overlap, and the title keeps the rest of the row.
+   */
+  @Test
+  fun thePeriodButtonFitsBesideTheTagMenuAt200PercentFontScale() {
+    compose.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+        ExploreUi()
+          .Content(
+            state(period = ExploreScreen.Period(2026, ExploreScreen.Season.FALL)),
+            androidx.compose.ui.Modifier,
+          )
+      }
+    }
+    val root = compose.onNodeWithTag("explore.grid").fetchSemanticsNode().boundsInRoot
+    val title = compose.onNodeWithTag("explore.sectionHeader").fetchSemanticsNode().boundsInRoot
+    val period = compose.onNodeWithTag("explore.periodMenu").fetchSemanticsNode().boundsInRoot
+    val tag = compose.onNodeWithTag("explore.tagMenu").fetchSemanticsNode().boundsInRoot
+    assertTrue("title overlaps period: $title vs $period", title.right <= period.left + 0.5f)
+    assertTrue("period overlaps tag: $period vs $tag", period.right <= tag.left + 0.5f)
+    assertTrue("tag leaves the screen: $tag vs $root", tag.right <= root.right + 0.5f)
+  }
+
   private fun show(state: ExploreScreen.State) {
     compose.setContent {
       density = LocalDensity.current
@@ -111,9 +162,11 @@ class ExploreUiTest {
       coverUrl = null,
     )
 
-  private fun state(): ExploreScreen.State =
+  private fun state(period: ExploreScreen.Period? = null): ExploreScreen.State =
     ExploreScreen.State(
       cards = emptyList(),
+      period = period,
+      years = listOf(2026, 2025, 1990),
       // 2026-12-20 is a Sunday: the selected Today is the strip's last day, the case the screenshot
       // showed cut — the scroll puts Thu..Sun whole on screen.
       calendar =

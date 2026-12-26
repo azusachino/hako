@@ -1,13 +1,21 @@
 package com.azusachino.hako.duplicates
 
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
@@ -22,6 +30,7 @@ import com.azusachino.hako.data.ItemEntity
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.ui.CoverImageTag
 import com.slack.circuit.test.CircuitReceiveTurbine
 import com.slack.circuit.test.FakeNavigator
 import com.slack.circuit.test.test
@@ -122,6 +131,84 @@ class DuplicatesTest {
     assertEquals(listOf<DuplicatesScreen.Event>(DuplicatesScreen.Event.Merge), events)
   }
 
+  /**
+   * AC-94: a duplicate row with no cover leaves out the cover box and its gap, so its names start
+   * closer to the tick and the row is only as tall as its text.
+   */
+  @Test
+  fun aRowWithoutACoverLeavesOutTheCoverBoxAndItsSpace() = runTest {
+    val works = repository().duplicates().first().associateBy { it.title }
+    val rows =
+      listOf(
+        DuplicatesScreen.Row(works.getValue("Clear"), ticked = true),
+        DuplicatesScreen.Row(works.getValue("Alpha done"), ticked = false),
+      )
+    var density = Density(1f)
+    compose.setContent {
+      density = LocalDensity.current
+      DuplicatesUi().Content(DuplicatesScreen.State(rows) {}, Modifier)
+    }
+
+    compose.onAllNodesWithTag(CoverImageTag, useUnmergedTree = true).assertCountEquals(1)
+    compose.onNodeWithText("Bangumi: Alpha done", useUnmergedTree = true).assertIsDisplayed()
+
+    val coveredName =
+      compose.onNodeWithText("Bangumi: Clear", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val uncoveredName =
+      compose
+        .onNodeWithText("Bangumi: Alpha done", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    assertEquals(60.dp, coveredName.left - uncoveredName.left)
+    val rowNodes =
+      compose.onAllNodesWithTag("duplicates.row", useUnmergedTree = true).fetchSemanticsNodes()
+    val uncoveredRow = rowNodes.last().boundsInRoot
+    val first =
+      compose
+        .onNodeWithText("Bangumi: Alpha done", useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .boundsInRoot
+    val meta =
+      compose
+        .onNodeWithText("Anime · Completed", substring = true, useUnmergedTree = true)
+        .fetchSemanticsNode()
+        .boundsInRoot
+    val padding = with(density) { 16.dp.toPx() }
+    assertTrue(
+      "the row is only as tall as its text: ${uncoveredRow.height} vs ${meta.bottom - first.top + padding}",
+      kotlin.math.abs(uncoveredRow.height - (meta.bottom - first.top + padding)) < 1f,
+    )
+  }
+
+  /** AC-94: a no-cover duplicate row holds at 412dp wide and 200% font scale. */
+  @Test
+  @org.robolectric.annotation.Config(qualifiers = "w412dp-h1200dp")
+  fun noCoverDuplicateRowsHoldAt412dpAnd200PercentFontScale() = runTest {
+    val works = repository().duplicates().first().associateBy { it.title }
+    val rows =
+      listOf(
+        DuplicatesScreen.Row(works.getValue("Clear"), ticked = true),
+        DuplicatesScreen.Row(works.getValue("Alpha done"), ticked = false),
+      )
+    var density = Density(1f)
+    compose.setContent {
+      density = LocalDensity.current
+      val base = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+        DuplicatesUi().Content(DuplicatesScreen.State(rows) {}, Modifier)
+      }
+    }
+
+    val rowNodes =
+      compose.onAllNodesWithTag("duplicates.row", useUnmergedTree = true).fetchSemanticsNodes()
+    assertEquals(2, rowNodes.size)
+    for (row in rowNodes) {
+      val right = with(density) { row.boundsInRoot.right.toDp() }
+      assertTrue("row ends inside 412dp: $right", right <= 412.dp)
+    }
+    compose.onNodeWithText("Bangumi: Alpha done", useUnmergedTree = true).assertIsDisplayed()
+    compose.onAllNodesWithText("Different").assertCountEquals(2)
+  }
+
   @Test
   fun nothingTickedMergesNothingAndAnEmptyListSaysSo() = runTest {
     val work = repository().duplicates().first().first()
@@ -159,7 +246,13 @@ class DuplicatesTest {
     val repository = newRepository(database, FakeScheduler())
     val items =
       pair("done", "Alpha done", "Alpha done", Status.COMPLETED) +
-        pair("clear", "Clear", "Clear", Status.CURRENT) +
+        pair(
+          "clear",
+          "Clear",
+          "Clear",
+          Status.CURRENT,
+          coverUrl = "file:///hako-fixture/clear.jpg",
+        ) +
         pair("marked", "Marked!", "Marked!!", Status.CURRENT)
     // The title is the app's own column, so the rows go in first and the links after.
     database
@@ -183,13 +276,25 @@ class DuplicatesTest {
     return repository
   }
 
-  private fun pair(id: String, name: String, other: String, status: Status) =
+  private fun pair(
+    id: String,
+    name: String,
+    other: String,
+    status: Status,
+    coverUrl: String? = null,
+  ) =
     listOf(
-      item("$id-b", TrackerId.BANGUMI, name, status),
-      item("$id-a", TrackerId.ANILIST, other, status),
+      item("$id-b", TrackerId.BANGUMI, name, status, coverUrl),
+      item("$id-a", TrackerId.ANILIST, other, status, coverUrl),
     )
 
-  private fun item(id: String, tracker: TrackerId, name: String, status: Status) =
+  private fun item(
+    id: String,
+    tracker: TrackerId,
+    name: String,
+    status: Status,
+    coverUrl: String?,
+  ) =
     Item(
       id = id,
       kind = Kind.ANIME,
@@ -199,6 +304,12 @@ class DuplicatesTest {
       statusChangedAt = NOW,
       updatedAt = NOW,
       links =
-        listOf(Link(tracker, "r-$id", confirmed = RemoteEntry("r-$id", status, 12, NOW, name))),
+        listOf(
+          Link(
+            tracker,
+            "r-$id",
+            confirmed = RemoteEntry("r-$id", status, 12, NOW, name, coverUrl = coverUrl),
+          ),
+        ),
     )
 }

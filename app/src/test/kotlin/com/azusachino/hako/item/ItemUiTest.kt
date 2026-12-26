@@ -82,6 +82,18 @@ class ItemUiTest {
     compose.onNodeWithText("Bangumi 5.8").assertIsDisplayed()
   }
 
+  /** AC-90: the rating line names the tracker it came from, on that site's own scale. */
+  @Test
+  fun aHardcoverRatingIsNamedHardcover() {
+    compose.setContent {
+      ItemUi()
+        .Content(state(subject = SUBJECT.copy(score = 4.1, source = TrackerId.HARDCOVER)), Modifier)
+    }
+
+    compose.onNodeWithText("Hardcover 4.1").assertIsDisplayed()
+    compose.onNodeWithText("Bangumi 4.1").assertDoesNotExist()
+  }
+
   /** A subject missing a fact draws only the rows it has something for — never an empty row. */
   @Test
   fun theInfoRowsDrawOnlyTheFactsTheSubjectCarries() {

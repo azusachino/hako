@@ -6,16 +6,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.azusachino.hako.collection.CollectionUi
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
+import com.azusachino.hako.core.stats.FinishedMonth
+import com.azusachino.hako.core.stats.FinishedStats
+import com.azusachino.hako.core.stats.FinishedYear
 import com.azusachino.hako.data.LinkSync
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.explore.ExploreUi
+import com.azusachino.hako.finished.FinishedScreen
+import com.azusachino.hako.finished.FinishedUi
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.home.HomeUi
 import com.azusachino.hako.item.ItemScreen
@@ -24,6 +31,10 @@ import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.search.SearchUi
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.SettingsGroup
+import com.azusachino.hako.settings.SettingsScreen
+import com.azusachino.hako.settings.SettingsSection
+import com.azusachino.hako.settings.SettingsUi
 import com.azusachino.hako.settings.SortOrder
 import com.azusachino.hako.settings.ThemeMode
 import com.azusachino.hako.shell.CollectionScreen
@@ -35,6 +46,7 @@ import com.azusachino.hako.ui.theme.HakoTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
 import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
@@ -47,11 +59,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * AC-82: visual regression tests for hako's main screens in light and dark mode (14 images).
+ * AC-82: visual regression tests for hako's main screens in light and dark mode (18 images).
  *
  * Every test renders the screen's real `Ui` inside [HakoTheme] with the default preset, a
- * hand-written fixed state, invented titles, local cover placeholders (`coverUrl = null`, zero
- * network), and a fixed viewport, density, locale (`en-US`), time zone (`UTC`) and clock.
+ * hand-written fixed state, invented titles, local `file://` cover fixtures (zero network) with one
+ * uncovered work per screen so both AC-94 forms show, and a fixed viewport, density, locale
+ * (`en-US`), time zone (`UTC`) and clock.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -83,6 +96,18 @@ class ScreenScreenshotsTest {
   @Test
   fun homeDark() =
     capture("home_dark", dark = true) { HomeUi().Content(homeState(), Modifier.fillMaxSize()) }
+
+  @Test
+  fun finishedLight() =
+    capture("finished_light", dark = false) {
+      FinishedUi().Content(finishedState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun finishedDark() =
+    capture("finished_dark", dark = true) {
+      FinishedUi().Content(finishedState(), Modifier.fillMaxSize())
+    }
 
   @Test
   fun collectionGridLight() =
@@ -144,13 +169,42 @@ class ScreenScreenshotsTest {
 
   @Test
   fun statsLight() =
-    capture("stats_light", dark = false) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+    capture(
+      "stats_light",
+      dark = false,
+      beforeCapture = { compose.onNodeWithTag("stats.monthBar.4").performClick() },
+    ) {
+      StatsUi().Content(statsState(), Modifier.fillMaxSize())
+    }
 
   @Test
   fun statsDark() =
-    capture("stats_dark", dark = true) { StatsUi().Content(statsState(), Modifier.fillMaxSize()) }
+    capture(
+      "stats_dark",
+      dark = true,
+      beforeCapture = { compose.onNodeWithTag("stats.monthBar.4").performClick() },
+    ) {
+      StatsUi().Content(statsState(), Modifier.fillMaxSize())
+    }
 
-  private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
+  @Test
+  fun settingsLight() =
+    capture("settings_light", dark = false) {
+      SettingsUi().Content(settingsState(), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun settingsDark() =
+    capture("settings_dark", dark = true) {
+      SettingsUi().Content(settingsState(), Modifier.fillMaxSize())
+    }
+
+  private fun capture(
+    name: String,
+    dark: Boolean,
+    beforeCapture: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+  ) {
     compose.setContent {
       HakoTheme(
         appearance = Appearance(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT),
@@ -163,12 +217,42 @@ class ScreenScreenshotsTest {
         )
       }
     }
+    beforeCapture?.invoke()
+    compose.waitForIdle()
     compose.onRoot().captureRoboImage("$name.png")
   }
 }
 
+private fun settingsState(): SettingsScreen.State =
+  SettingsScreen.State(
+    groups =
+      SettingsGroup.entries.map { group ->
+        SettingsScreen.Group(
+          group.title,
+          SettingsSection.entries
+            .filter { it.group == group }
+            .map { section ->
+              SettingsScreen.Row(
+                section,
+                section.title,
+                when (section) {
+                  SettingsSection.APPEARANCE -> "System · Dynamic"
+                  SettingsSection.TRACKERS -> "2 of 3 signed in"
+                  SettingsSection.SYNC -> "Every 24 hours · Wi-Fi only"
+                  SettingsSection.BACKUP ->
+                    "Every week · Last run failed: The backup folder's permission was lost. Choose the folder again."
+                  SettingsSection.ABOUT -> "1.2.3"
+                },
+              )
+            },
+        )
+      },
+    eventSink = {},
+  )
+
 private val FIXED_NOW: Instant = Instant.parse("2026-12-20T12:00:00Z")
 private val FIXED_TODAY: LocalDate = LocalDate.of(2026, 12, 20)
+private const val FIXTURE_COVER = "file:///hako-fixture/cover.jpg"
 
 private fun homeState(): HomeScreen.State =
   HomeScreen.State(
@@ -177,7 +261,7 @@ private fun homeState(): HomeScreen.State =
         HomeScreen.Card(
           id = "item-1",
           title = "Clockwork Harbor",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.ANIME,
           progress = 8,
           total = 12,
@@ -198,7 +282,7 @@ private fun homeState(): HomeScreen.State =
         HomeScreen.Card(
           id = "item-3",
           title = "Quiet Meridian",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.BOOK,
           progress = 142,
           total = 320,
@@ -210,6 +294,18 @@ private fun homeState(): HomeScreen.State =
     triage = null,
     refreshing = false,
     loaded = true,
+    finishedCount = 3,
+    eventSink = {},
+  )
+
+private fun finishedState(): FinishedScreen.State =
+  FinishedScreen.State(
+    rows =
+      listOf(
+        FinishedScreen.Row("item-1", "Clockwork Harbor", FIXTURE_COVER, "12 / 12"),
+        FinishedScreen.Row("item-2", "Paper Lantern Alley", null, "60 / 60", ticked = false),
+        FinishedScreen.Row("item-3", "Quiet Meridian", FIXTURE_COVER, "320 / 320"),
+      ),
     eventSink = {},
   )
 
@@ -234,7 +330,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-1",
           title = "Clockwork Harbor",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.ANIME,
           status = Status.CURRENT,
           progress = 8,
@@ -252,7 +348,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-3",
           title = "Quiet Meridian",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.BOOK,
           status = Status.CURRENT,
           progress = 142,
@@ -261,7 +357,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-4",
           title = "Glass Orchard",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.ANIME,
           status = Status.COMPLETED,
           progress = 24,
@@ -270,7 +366,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-5",
           title = "Northbound Express",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.MANGA,
           status = Status.PLANNING,
           progress = 0,
@@ -279,7 +375,7 @@ private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.Stat
         CollectionScreen.Entry(
           id = "item-6",
           title = "Cedar and Ink",
-          coverUrl = null,
+          coverUrl = FIXTURE_COVER,
           kind = Kind.BOOK,
           status = Status.PAUSED,
           progress = 76,
@@ -486,28 +582,50 @@ private fun detailState(): ItemScreen.State =
   )
 
 private fun statsState(): StatsScreen.State {
-  val dayCounts = listOf(1, 0, 3, 2, 0, 4, 2, 1, 5, 2, 0, 3, 4, 2)
-  val days = dayCounts.mapIndexed { index, units ->
-    StatsScreen.DayUnits(FIXED_TODAY.minusDays((dayCounts.lastIndex - index).toLong()), units)
-  }
-  val weeks =
-    (11 downTo 0).map { weekOffset ->
-      (6 downTo 0).map { dayOffset ->
-        val day = FIXED_TODAY.minusDays(weekOffset * 7L + dayOffset)
-        val units = (weekOffset + dayOffset * 2) % 5
-        StatsScreen.DayUnits(day, units)
-      }
+  fun months(
+    anime: List<Int>,
+    manga: List<Int>,
+    book: List<Int>,
+  ): List<FinishedMonth> =
+    Month.entries.map { month ->
+      val index = month.value - 1
+      val byKind =
+        mapOf(
+          Kind.ANIME to anime[index],
+          Kind.MANGA to manga[index],
+          Kind.BOOK to book[index],
+        )
+      FinishedMonth(month, byKind.values.sum(), byKind)
     }
+  fun oneAWhile(total: Int): List<Int> = List(12) { if (it < total) 1 else 0 }
+  val finished =
+    FinishedStats(
+      thisYear = 28,
+      thisMonth = 4,
+      allTime = 45,
+      currentYear = FIXED_TODAY.year,
+      firstYear = 2024,
+      years =
+        listOf(
+          FinishedYear(2026, 28, mapOf(Kind.ANIME to 14, Kind.MANGA to 9, Kind.BOOK to 5)),
+          FinishedYear(2025, 12, mapOf(Kind.ANIME to 7, Kind.MANGA to 3, Kind.BOOK to 2)),
+          FinishedYear(2024, 5, mapOf(Kind.ANIME to 3, Kind.MANGA to 1, Kind.BOOK to 1)),
+        ),
+      months =
+        mapOf(
+          2024 to months(oneAWhile(3), oneAWhile(1), oneAWhile(1)),
+          2025 to months(oneAWhile(7), oneAWhile(3), oneAWhile(2)),
+          2026 to
+            months(
+              anime = listOf(2, 1, 0, 3, 1, 2, 1, 0, 2, 1, 0, 1),
+              manga = listOf(1, 0, 1, 0, 2, 0, 1, 1, 0, 1, 1, 1),
+              book = listOf(0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+            ),
+        ),
+    )
   return StatsScreen.State(
-    completed = 28,
-    completedByKind = mapOf(Kind.ANIME to 14, Kind.MANGA to 9, Kind.BOOK to 5),
-    active = 5,
-    thisMonth = 42,
-    days = days,
-    weeks = weeks,
+    finished = finished,
     inProgressByKind = mapOf(Kind.ANIME to 2, Kind.MANGA to 2, Kind.BOOK to 1),
-    inProgressUnits = 184,
-    inProgressTotalUnits = 392,
     recent =
       listOf(
         StatsScreen.RecentEntry(

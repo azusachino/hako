@@ -363,11 +363,20 @@ class BackKeepsStateTest {
 
     override suspend fun trending(limit: Int, offset: Int) = answer(listOf(Candidate("1", "作品甲")))
 
-    override suspend fun trendingAniList(page: Int, perPage: Int) =
-      answer(ANILIST.map { Candidate(it, "作品乙") })
+    override suspend fun trendingAniList(
+      page: Int,
+      perPage: Int,
+      season: String?,
+      seasonYear: Int?,
+    ) = answer(ANILIST.map { Candidate(it, "作品乙") })
 
-    override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-      answer(listOf(Candidate("2", "作品丙")))
+    override suspend fun tagged(
+      tag: String?,
+      limit: Int,
+      offset: Int,
+      airDateFrom: String?,
+      airDateTo: String?,
+    ) = answer(listOf(Candidate("2", "作品丙")))
 
     override suspend fun calendar() = answer(emptyMap<Int, List<Candidate>>())
   }

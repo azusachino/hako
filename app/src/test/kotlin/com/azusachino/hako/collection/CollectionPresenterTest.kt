@@ -15,6 +15,7 @@ import com.azusachino.hako.data.newRepository
 import com.azusachino.hako.item.ItemScreen
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
+import com.azusachino.hako.settings.GridSize
 import com.azusachino.hako.settings.PreferencesSettingsStore
 import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsStore
@@ -391,6 +392,135 @@ class CollectionPresenterTest {
       }
     } finally {
       secondScope.coroutineContext[Job]!!.cancelAndJoinBlocking()
+    }
+  }
+
+  /**
+   * AC-92: the sort chosen from the shelf's menu writes the settings store, like the view toggle,
+   * so a new store over the same file opens on it.
+   */
+  @Test
+  fun choosingASortOnTheShelfStoresItForTheNextStart() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    seedItem(id = "b1", title = "Beta", status = Status.CURRENT)
+    val store = FakeStore(Settings(sortOrder = SortOrder.LAST_UPDATED))
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, store).test {
+      val initial = awaitState { it.entries.size == 2 }
+
+      initial.eventSink(CollectionScreen.Event.SelectSort(SortOrder.TITLE))
+
+      val sorted = awaitState { it.sort == SortOrder.TITLE }
+      assertEquals(SortOrder.TITLE, sorted.sort)
+      assertEquals(listOf("Alpha", "Beta"), sorted.entries.map { it.title })
+      assertEquals(SortOrder.TITLE, store.state.value.sortOrder)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-47 and AC-89: the grid size and badge setting are read from the store and written back. */
+  @Test
+  fun theGridSizeAndProgressBadgesAreReadAndWrittenThroughTheStore() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    val store = FakeStore(Settings(gridSize = GridSize.LARGE, progressBadges = false))
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, store).test {
+      val initial = awaitState { it.entries.isNotEmpty() && it.gridSize == GridSize.LARGE }
+
+      assertEquals(GridSize.LARGE, initial.gridSize)
+      assertEquals(false, initial.progressBadges)
+
+      initial.eventSink(CollectionScreen.Event.SelectGridSize(GridSize.COMPACT))
+      val compact = awaitState { it.gridSize == GridSize.COMPACT }
+      assertEquals(GridSize.COMPACT, store.state.value.gridSize)
+
+      compact.eventSink(CollectionScreen.Event.SetProgressBadges(true))
+      val badges = awaitState { it.progressBadges }
+      assertEquals(true, store.state.value.progressBadges)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-89: *All* leaves completed works out until *Show completed* is tapped, the count says what
+   * the tab shows, and the *Completed* tab always shows them.
+   */
+  @Test
+  fun completedWorksAreHiddenInAllUntilShown() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    seedItem(id = "c1", title = "Gamma", status = Status.COMPLETED)
+    seedItem(id = "p1", title = "Paper", status = Status.PLANNING)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState {
+        it.loaded && it.entries.size == 2 && it.counts[CollectionTab.ALL] == 2
+      }
+
+      assertEquals(setOf("Alpha", "Paper"), initial.entries.map { it.title }.toSet())
+      assertEquals(2, initial.counts[CollectionTab.ALL])
+      assertEquals(1, initial.counts[CollectionTab.COMPLETED])
+      assertEquals(false, initial.showCompleted)
+
+      initial.eventSink(CollectionScreen.Event.SetShowCompleted(true))
+      val shown = awaitState { it.showCompleted && it.entries.size == 3 }
+      assertEquals(setOf("Alpha", "Gamma", "Paper"), shown.entries.map { it.title }.toSet())
+      assertEquals(3, shown.counts[CollectionTab.ALL])
+
+      shown.eventSink(CollectionScreen.Event.SelectTab(CollectionTab.COMPLETED))
+      val completed = awaitState { it.tab == CollectionTab.COMPLETED }
+      assertEquals(listOf("Gamma"), completed.entries.map { it.title })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-89: a search in *All* that only matches completed works says they exist and offers to show
+   * them, rather than claiming nothing was found.
+   */
+  @Test
+  fun aSearchMatchingOnlyCompletedWorksSaysSoAndOffersToShowThem() = runTest {
+    val repository = repository()
+    seedItem(id = "c1", title = "Finished Tale", status = Status.COMPLETED)
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val shelf = awaitState { it.entries.size == 1 }
+      shelf.eventSink(CollectionScreen.Event.Query("Finished"))
+
+      val empty = awaitState { it.query == "Finished" && it.entries.isEmpty() }
+      assertEquals(1, empty.hiddenCompletedMatches)
+
+      empty.eventSink(CollectionScreen.Event.SetShowCompleted(true))
+      val found = awaitState { it.entries.map { e -> e.id } == listOf("c1") }
+      assertEquals(0, found.hiddenCompletedMatches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-65: the search text leaves the tab counts alone; only the kind filter and *All*'s completed
+   * rule narrow them.
+   */
+  @Test
+  fun aSearchDoesNotChangeTheTabCounts() = runTest {
+    val repository = repository()
+    seedItem(id = "a1", title = "Alpha", status = Status.CURRENT)
+    seedItem(id = "b1", title = "Beta", status = Status.PLANNING)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState { it.loaded && it.entries.size == 2 }
+      val before = initial.counts
+      assertEquals(2, before[CollectionTab.ALL])
+
+      initial.eventSink(CollectionScreen.Event.Query("Alpha"))
+      val searched = awaitState { it.query == "Alpha" && it.entries.size == 1 }
+
+      assertEquals(listOf("a1"), searched.entries.map { it.id })
+      assertEquals(before, searched.counts)
+      cancelAndIgnoreRemainingEvents()
     }
   }
 

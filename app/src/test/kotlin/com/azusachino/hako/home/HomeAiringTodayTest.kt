@@ -459,9 +459,9 @@ class HomeAiringTodayTest {
     }
   }
 
-  /** AC-85: airing today never reorders the desk; cards stay ordered by `updatedAt` descending. */
+  /** AC-62 and AC-85: anime airing today leads the desk, and the rest keep their own order. */
   @Test
-  fun cardOrderDoesNotChangeWhenALowerCardAirsToday() = runTest {
+  fun anOlderCardThatAirsTodayComesFirst() = runTest {
     val repository = repository()
     seed(
       repository,
@@ -477,14 +477,15 @@ class HomeAiringTodayTest {
       links = listOf(Link(TrackerId.BANGUMI, "1003")),
       updatedAt = NOW.plusSeconds(1),
     )
+    seed(repository, "oldest", "Oldest Show", updatedAt = NOW)
     val week = mapOf(3 to listOf(Candidate("1003", "Older Airing Show")))
     val source = CountingTrending(calendarReply = { TrackerResult.Ok(week) })
     val calendar = ExploreCalendar(source, ExploreSessionCache())
 
     home(repository, calendar, fixedClock("2026-01-14T12:00:00Z")).test(timeout = 30.seconds) {
       val state = awaitState { it.cards.any { c -> c.airingToday } }
-      assertEquals(listOf("newer", "older-airing"), state.cards.map { it.id })
-      assertEquals(listOf(false, true), state.cards.map { it.airingToday })
+      assertEquals(listOf("older-airing", "newer", "oldest"), state.cards.map { it.id })
+      assertEquals(listOf(true, false, false), state.cards.map { it.airingToday })
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -538,7 +539,7 @@ class HomeAiringTodayTest {
             title = title,
             kind = kind,
             status = status,
-            progress = 0,
+            progress = 1,
             total = 12,
             statusChangedAt = NOW,
             updatedAt = updatedAt,
@@ -578,11 +579,20 @@ class HomeAiringTodayTest {
     override suspend fun trending(limit: Int, offset: Int) =
       TrackerResult.Ok(emptyList<Candidate>())
 
-    override suspend fun trendingAniList(page: Int, perPage: Int) =
-      TrackerResult.Ok(emptyList<Candidate>())
+    override suspend fun trendingAniList(
+      page: Int,
+      perPage: Int,
+      season: String?,
+      seasonYear: Int?,
+    ) = TrackerResult.Ok(emptyList<Candidate>())
 
-    override suspend fun tagged(tag: String, limit: Int, offset: Int) =
-      TrackerResult.Ok(emptyList<Candidate>())
+    override suspend fun tagged(
+      tag: String?,
+      limit: Int,
+      offset: Int,
+      airDateFrom: String?,
+      airDateTo: String?,
+    ) = TrackerResult.Ok(emptyList<Candidate>())
 
     override suspend fun calendar(): TrackerResult<Map<Int, List<Candidate>>> {
       calendarCalls += 1

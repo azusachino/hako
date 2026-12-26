@@ -1,6 +1,7 @@
 package com.azusachino.hako.settings.appearance
 
 import androidx.compose.ui.graphics.Color
+import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.ThemeMode
 import com.slack.circuit.runtime.CircuitUiEvent
 import com.slack.circuit.runtime.CircuitUiState
@@ -31,6 +32,8 @@ data object AppearanceScreen : Screen {
     val mode: ThemeMode,
     /** AC-45: whether the dark surfaces are drawn as `#000000`. */
     val pureBlack: Boolean,
+    /** AC-92: the tab the Collection opens on, moved here from the retired Collection section. */
+    val collectionTab: CollectionTab,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState {
     /**
@@ -52,6 +55,9 @@ data object AppearanceScreen : Screen {
 
     /** AC-45: the Pure black toggle was flipped. */
     data class SetPureBlack(val on: Boolean) : Event
+
+    /** AC-92: the tab the Collection opens on. */
+    data class SetCollectionTab(val collectionTab: CollectionTab) : Event
 
     data object Back : Event
   }

@@ -154,6 +154,38 @@ class AppearancePresenterTest {
   }
 
   /**
+   * AC-92: the Collection's opening tab lives on Appearance under its own key, `All` selectable
+   * from a stored non-default and any of the six stored back.
+   */
+  @Test
+  fun theCollectionOpeningTabIsReadAndStoredHere() = runBlocking {
+    val store = FakeSettingsStore(Settings(collectionTab = CollectionTab.COMPLETED))
+    presenter(store).test {
+      val stored = awaitState { it.collectionTab == CollectionTab.COMPLETED }
+      assertEquals(CollectionTab.COMPLETED, stored.collectionTab)
+
+      stored.eventSink(AppearanceScreen.Event.SetCollectionTab(CollectionTab.ALL))
+
+      val all = awaitState { it.collectionTab == CollectionTab.ALL }
+      assertEquals(CollectionTab.ALL, all.collectionTab)
+      cancelAndIgnoreRemainingEvents()
+    }
+    assertEquals(CollectionTab.ALL, store.settings.first().collectionTab)
+
+    presenter(store).test {
+      awaitState { it.collectionTab == CollectionTab.ALL }
+        .eventSink(AppearanceScreen.Event.SetCollectionTab(CollectionTab.PLANNING))
+
+      assertEquals(
+        CollectionTab.PLANNING,
+        awaitState { it.collectionTab == CollectionTab.PLANNING }.collectionTab,
+      )
+      cancelAndIgnoreRemainingEvents()
+    }
+    assertEquals(CollectionTab.PLANNING, store.settings.first().collectionTab)
+  }
+
+  /**
    * The state a write produces, awaited rather than assumed: the presenter's first state is the
    * model's defaults, and the stored value arrives through the store's `Flow` a beat later.
    */

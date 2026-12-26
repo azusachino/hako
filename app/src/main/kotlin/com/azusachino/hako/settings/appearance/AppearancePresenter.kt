@@ -47,6 +47,7 @@ class AppearancePresenter(
       dynamicAvailable = dynamicColorAvailable(),
       mode = settings.themeMode,
       pureBlack = settings.pureBlack,
+      collectionTab = settings.collectionTab,
       eventSink = { event ->
         when (event) {
           // AC-44: a preset and Dynamic are one choice, so picking a card turns Dynamic off.
@@ -60,6 +61,11 @@ class AppearancePresenter(
             scope.launch { settingsStore.update { it.copy(themeMode = event.mode) } }
           is AppearanceScreen.Event.SetPureBlack ->
             scope.launch { settingsStore.update { it.copy(pureBlack = event.on) } }
+          // AC-92: the Collection's opening tab lives here now, under its own stored key.
+          is AppearanceScreen.Event.SetCollectionTab ->
+            scope.launch {
+              settingsStore.update { it.copy(collectionTab = event.collectionTab) }
+            }
           AppearanceScreen.Event.Back -> navigator.pop()
         }
       },
