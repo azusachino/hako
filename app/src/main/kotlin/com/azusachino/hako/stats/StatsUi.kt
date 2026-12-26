@@ -438,7 +438,9 @@ private fun MonthBars(
                   contentAlignment = Alignment.BottomCenter,
                 ) {
                   Column(
-                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                    // 3dp leaves the bar and total clear of the 1.5dp stroke's inner edge, plus
+                    // the rounded corners' arc, and the same space whether or not selected.
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Bottom,
                   ) {

@@ -1,7 +1,9 @@
 package com.azusachino.hako.stats
 
 import android.content.res.Configuration
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -419,6 +421,68 @@ class StatsUiTest {
   }
 
   @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun theSelectedMonthOutlineClearsTheTallestBarAndTotalAt360dp412dpAnd200PercentFontScale() {
+    val width = mutableStateOf(412.dp)
+    val fontScale = mutableStateOf(1f)
+    compose.setContent {
+      val base = LocalDensity.current
+      CompositionLocalProvider(
+        LocalDensity provides Density(base.density, fontScale = fontScale.value),
+      ) {
+        Box(Modifier.width(width.value)) { StatsUi().Content(state(), Modifier) }
+      }
+    }
+    compose.waitForIdle()
+    // Month 1 has 2026's tallest total (2), so it is the bar and total that must still fit.
+    compose.onNodeWithTag("stats.monthBar.1").performClick()
+    compose.waitForIdle()
+    compose.onNodeWithTag("stats.monthBar.1").assertIsSelected()
+
+    for ((label, w, scale) in
+      listOf(
+        Triple("412dp", 412.dp, 1f),
+        Triple("360dp", 360.dp, 1f),
+        Triple("412dp at 200% font scale", 412.dp, 2f),
+      )) {
+      width.value = w
+      fontScale.value = scale
+      compose.waitForIdle()
+      compose.onNodeWithTag("stats.monthBar.1").assertIsSelected()
+      val context = "${label} (fontScale=$scale)"
+      val outline =
+        compose
+          .onNodeWithTag("stats.monthOutline.1", useUnmergedTree = true)
+          .getUnclippedBoundsInRoot()
+      val stack =
+        compose
+          .onNodeWithTag("stats.monthStack.1", useUnmergedTree = true)
+          .getUnclippedBoundsInRoot()
+      val total =
+        compose
+          .onNodeWithTag("stats.monthTotal.1", useUnmergedTree = true)
+          .getUnclippedBoundsInRoot()
+      for ((name, rect) in listOf("bar" to stack, "total" to total)) {
+        val corners =
+          listOf(
+            rect.left.value to rect.top.value,
+            rect.right.value to rect.top.value,
+            rect.left.value to rect.bottom.value,
+            rect.right.value to rect.bottom.value,
+          )
+        for ((x, y) in corners) {
+          val clearance = clearanceFromStrokeInnerEdge(x, y, outline)
+          assertTrue(
+            "$context: $name corner ($x,$y) keeps only $clearance dp from the stroke's inner" +
+              " edge; outline=$outline, $name=$rect",
+            clearance >= 1f,
+          )
+        }
+      }
+    }
+  }
+
+  @Test
   fun theThreeKindColorsKeepThreeToOneContrastOnTheCardInEveryPresetAndMode() {
     val threshold = 3.0
     val modes =
@@ -651,6 +715,30 @@ class StatsUiTest {
       "$label bottom moved: $before -> $after",
       abs((after.bottom - before.bottom).value) < 0.01f,
     )
+  }
+
+  /**
+   * Clearance inside the stroke's inner edge of a rounded border drawn inside [outline], positive
+   * inside: AC-93's 1.5dp stroke on a 4dp rounded box, measuring from the inner rounded edge.
+   */
+  private fun clearanceFromStrokeInnerEdge(x: Float, y: Float, outline: DpRect): Float {
+    val stroke = 1.5f
+    val outerRadius = 4f
+    val innerLeft = outline.left.value + stroke
+    val innerTop = outline.top.value + stroke
+    val innerRight = outline.right.value - stroke
+    val innerBottom = outline.bottom.value - stroke
+    val radius = (outerRadius - stroke).coerceAtLeast(0f)
+    val centerX = (innerLeft + innerRight) / 2f
+    val centerY = (innerTop + innerBottom) / 2f
+    val coreHalfWidth = ((innerRight - innerLeft) / 2f - radius).coerceAtLeast(0f)
+    val coreHalfHeight = ((innerBottom - innerTop) / 2f - radius).coerceAtLeast(0f)
+    val dx = abs(x - centerX) - coreHalfWidth
+    val dy = abs(y - centerY) - coreHalfHeight
+    val noX = maxOf(dx, 0f)
+    val noY = maxOf(dy, 0f)
+    val toCore = sqrt(noX * noX + noY * noY) + minOf(maxOf(dx, dy), 0f)
+    return radius - toCore
   }
 
   private fun assertColorClose(label: String, actual: Color, expected: Color) {

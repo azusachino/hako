@@ -667,7 +667,7 @@ recomputes totals only when the library, date or zone changed; a future month
 is an empty bar, not a missing one. Tapping a month marks it with a rounded
 `outline` border of at least 1.5dp in a theme color that keeps at least 3:1
 against the card in every preset and mode — no fill behind the bars, clear of
-each bar and its total, and moving nothing when toggled — shows its per-kind
+each bar and its total, corners included, and moving nothing when toggled — shows its per-kind
 counts as text and clears on a second tap, and each bar carries a content
 description naming its month and counts; the Recent log's times
 render in the device zone. By year lists one row per year, newest first, with the
