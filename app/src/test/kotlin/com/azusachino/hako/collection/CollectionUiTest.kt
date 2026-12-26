@@ -38,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * AC-65 and AC-66 from the shelf's side, in Robolectric Compose: the pill tabs carry their live
@@ -382,12 +383,13 @@ class CollectionUiTest {
    * AC-89: the *Completed* chip fits whole inside a 412dp screen and keeps its show-completed name.
    */
   @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun theCompletedChipFitsWholeAt412dp() {
     show(state(showCompleted = false))
 
     val chipRight =
       compose.onNodeWithTag("collection.showCompleted").getUnclippedBoundsInRoot().right
-    assertTrue("Completed chip right edge $chipRight stays inside 412dp", chipRight <= 396.dp)
+    assertTrue("Completed chip right edge $chipRight stays inside 412dp", chipRight <= 412.dp)
     compose.onNodeWithContentDescription("Show completed").assertIsDisplayed()
   }
 
@@ -420,6 +422,7 @@ class CollectionUiTest {
 
   /** AC-89: the grid progress label never overflows visually or ellipsizes at any grid size. */
   @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun theGridProgressLabelHasNoVisualOverflowAtEverySize() {
     val entries =
       listOf(

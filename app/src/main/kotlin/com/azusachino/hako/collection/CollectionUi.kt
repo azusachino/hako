@@ -318,7 +318,7 @@ private fun KindChips(state: CollectionScreen.State) {
       Modifier.fillMaxWidth()
         .horizontalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     FilterChip(
       selected = state.kind == null,
