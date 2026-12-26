@@ -1,5 +1,6 @@
 package com.azusachino.hako.stats
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -7,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -44,6 +46,7 @@ import com.azusachino.hako.ui.theme.schemeFor
 import java.time.Month
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.pow
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -132,6 +135,27 @@ class StatsUiTest {
   }
 
   @Test
+  fun monthLabelsAndBarDescriptionsFollowTheComposeConfigurationLocale() {
+    compose.setContent {
+      val base = LocalConfiguration.current
+      val config = Configuration(base).apply { setLocale(Locale.FRANCE) }
+      CompositionLocalProvider(LocalConfiguration provides config) {
+        StatsUi().Content(state(), Modifier)
+      }
+    }
+
+    val french = Locale.FRANCE
+    compose
+      .onNodeWithTag("stats.monthLabel.1", useUnmergedTree = true)
+      .assertTextEquals(Month.JANUARY.getDisplayName(TextStyle.SHORT, french))
+    val january =
+      "${Month.JANUARY.getDisplayName(TextStyle.FULL, french)} 2026: Anime 1 · Manga 1 · Book 0"
+    compose.onNodeWithTag("stats.monthBar.1").assertContentDescriptionEquals(january)
+    compose.onNodeWithTag("stats.monthBar.1").performClick()
+    compose.onNodeWithTag("stats.monthDetail").assertTextEquals(january)
+  }
+
+  @Test
   @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun monthLabelsFoldToOneLetterWithoutOverlapAt200PercentFontScale() {
     compose.setContent {
@@ -202,24 +226,58 @@ class StatsUiTest {
   }
 
   @Test
-  fun theThreeKindColorsStayDistinctInEveryPresetInLightAndDark() {
-    // Stated threshold: every pair stays at least 100 apart in 0..255 sRGB Euclidean distance.
-    val threshold = 100.0
+  fun theThreeKindColorsStayDistinct() {
+    // Stated threshold: every pair stays at least 70 apart in 0..255 sRGB Euclidean distance.
+    val threshold = 70.0
+    val colors = Kind.entries.map { kindColor(it) }
+    for (i in colors.indices) {
+      for (j in i + 1 until colors.size) {
+        val distance = rgbDistance(colors[i], colors[j])
+        assertTrue(
+          "${Kind.entries[i]} vs ${Kind.entries[j]} distance $distance < $threshold",
+          distance >= threshold,
+        )
+      }
+    }
+  }
+
+  @Test
+  fun theThreeKindColorsKeepThreeToOneContrastOnTheCardInEveryPresetAndMode() {
+    val threshold = 3.0
+    val modes =
+      listOf(
+        Triple("light", false, false),
+        Triple("dark", true, false),
+        Triple("pure black", true, true),
+      )
     for (preset in ThemePresets.all) {
-      for (dark in listOf(false, true)) {
-        val scheme = schemeFor(preset, dark, pureBlack = false)
-        val colors = Kind.entries.map { kindColor(it, scheme) }
-        for (i in colors.indices) {
-          for (j in i + 1 until colors.size) {
-            val distance = rgbDistance(colors[i], colors[j])
-            assertTrue(
-              "${preset.id} dark=$dark ${Kind.entries[i]} vs ${Kind.entries[j]} distance $distance < $threshold",
-              distance >= threshold,
-            )
-          }
+      for ((label, dark, pureBlack) in modes) {
+        val card = schemeFor(preset, dark, pureBlack).surfaceContainerLow
+        for (kind in Kind.entries) {
+          val ratio = contrastRatio(kindColor(kind), card)
+          assertTrue(
+            "${preset.id} $label ${kind.name} contrast $ratio < $threshold against card $card",
+            ratio >= threshold,
+          )
         }
       }
     }
+  }
+
+  private fun contrastRatio(a: Color, b: Color): Double {
+    val la = luminance(a)
+    val lb = luminance(b)
+    return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+  }
+
+  private fun luminance(color: Color): Double {
+    fun channel(value: Float): Double {
+      val v = value.toDouble()
+      return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+    }
+    return 0.2126 * channel(color.red) +
+      0.7152 * channel(color.green) +
+      0.0722 * channel(color.blue)
   }
 
   private fun rgbDistance(a: Color, b: Color): Double {

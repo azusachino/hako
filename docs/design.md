@@ -624,7 +624,7 @@ badge and press motion. Sections are 16dp `TonalCard`s
 primary number), this month and all time; a `COMPLETED` item finishes on the
 earlier of `statusChangedAt` and `updatedAt`, computed in `:core` on the
 device's zone. Finished by month is a stacked bar chart of the chosen year —
-twelve bars, one theme color per kind (Anime, Manga, Book), a legend giving
+twelve bars, one fixed color per kind independent of the theme (Anime `#0072B2`, Manga `#D55E00`, Book `#009E73`, each at least 3:1 against the card in every preset and mode), a legend giving
 each kind's count for the year, and a year control stepping between the first
 year with a finished work and the current one; a future month is an empty bar,
 not a missing one. Tapping a month shows its per-kind counts as text, and each
