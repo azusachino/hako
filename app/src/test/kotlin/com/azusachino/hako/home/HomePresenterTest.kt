@@ -423,43 +423,16 @@ class HomePresenterTest {
     }
   }
 
-  /** AC-14: the app opens on this screen, so opening it asks for one pull. */
-  @Test
-  fun appStartEnqueuesOnePull() = runTest {
-    presenter(repository()).test {
-      awaitItem()
-
-      assertEquals(1, pullsAfter(1))
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /**
-   * AC-48: *sync on app open* off, stored, means the app's opening pull never runs — the trigger
-   * reads the store's answer rather than the composition's copy of it.
-   */
-  @Test
-  fun syncOnOpenOffSkipsTheAppStartPull() = runTest {
-    presenter(repository(), FakeStore(Settings(syncOnOpen = false))).test {
-      awaitItem()
-
-      assertEquals(0, pullsAfter(1))
-      cancelAndIgnoreRemainingEvents()
-    }
-  }
-
-  /**
-   * AC-14 and AC-38: pull-to-refresh asks for a second one-shot pull, through the same scheduler.
-   */
+  /** AC-14 and AC-38: pull-to-refresh asks for a one-shot pull, through the scheduler. */
   @Test
   fun pullToRefreshEnqueuesOnePull() = runTest {
     presenter(repository()).test {
       val events = awaitItem().eventSink
-      assertEquals(1, pullsAfter(1))
+      assertEquals(0, scheduler.pullsNow)
 
       events(HomeScreen.Event.Refresh)
 
-      assertEquals(2, pullsAfter(2))
+      assertEquals(1, pullsAfter(1))
       cancelAndIgnoreRemainingEvents()
     }
   }
@@ -566,9 +539,7 @@ class HomePresenterTest {
     }
   }
 
-  /**
-   * The start effect and the refresh run off the composition, so the count is awaited, not assumed.
-   */
+  /** The refresh runs off the composition, so the count is awaited, not assumed. */
   private suspend fun pullsAfter(count: Int): Int {
     withTimeoutOrNull(1.seconds) {
       while (scheduler.pullsNow < count) delay(1)

@@ -13,14 +13,18 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.settings.SettingsStore
+import com.azusachino.hako.sync.SyncScheduler
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.foundation.Navigator as newNavigator
 import com.slack.circuit.foundation.navstack.rememberSaveableNavStack
+import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -33,12 +37,17 @@ import kotlinx.coroutines.launch
  * navigator (the one that pops on the system back press). This presenter's own navigator only
  * resets the root on a tab tap; a screen inside a tab reaches another tab through [switchTab], on
  * the same stack, so no screen is ever pushed above a tab it does not belong to.
+ *
+ * AC-14 and AC-48: the app-open pull is here because the shell is composed for as long as the
+ * activity is, whichever tab shows: one pull per app start, unless *sync on app open* is off.
  */
 @AssistedInject
 class ShellPresenter(
   private val repository: HakoRepository,
   private val tokenStore: TokenStore,
   private val accountSignIn: AccountSignIn,
+  private val scheduler: SyncScheduler,
+  private val store: SettingsStore,
 ) : Presenter<ShellScreen.State> {
   @Composable
   override fun present(): ShellScreen.State {
@@ -54,6 +63,16 @@ class ShellPresenter(
     val signInChanges by accountSignIn.changes.collectAsState()
     var signedIn by remember { mutableStateOf(emptySet<TrackerId>()) }
     LaunchedEffect(signInChanges) { signedIn = tokenStore.all().keys }
+
+    // AC-14: an app start is a new activity, which is what retained state lives as long as; a
+    // rotation keeps it. The flag is set only once the start has its answer, so a rotation during
+    // the settings read starts the read again instead of losing the pull.
+    var appOpenPulled by rememberRetained { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+      if (appOpenPulled) return@LaunchedEffect
+      if (store.settings.first().syncOnOpen) scheduler.enqueuePullNow()
+      appOpenPulled = true
+    }
 
     return ShellScreen.State(
       selected = selected,

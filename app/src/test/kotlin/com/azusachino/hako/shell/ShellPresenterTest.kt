@@ -13,6 +13,7 @@ import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
+import com.azusachino.hako.data.FakeSettingsStore
 import com.azusachino.hako.data.FakeTracker
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
@@ -25,6 +26,7 @@ import com.azusachino.hako.data.newTokenStore
 import com.azusachino.hako.explore.ExploreScreen
 import com.azusachino.hako.home.HomeScreen
 import com.azusachino.hako.item.ItemScreen
+import com.azusachino.hako.settings.Settings
 import com.azusachino.hako.settings.SettingsScreen
 import com.azusachino.hako.settings.SettingsSection
 import com.slack.circuit.foundation.Navigator as screenNavigator
@@ -35,8 +37,10 @@ import com.slack.circuit.test.test
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -84,10 +88,12 @@ class ShellPresenterTest {
   private fun presenterTest(
     repository: HakoRepository = repository(),
     tokens: TokenStore = newTokenStore(context),
+    settings: Settings = Settings(),
     block: suspend CircuitReceiveTurbine<ShellScreen.State>.() -> Unit,
   ) = runTest {
     val accountSignIn = AccountSignIn(emptyMap(), tokens, repository, aniListClientId = null)
-    ShellPresenter(repository, tokens, accountSignIn).test(
+    val store = FakeSettingsStore(settings)
+    ShellPresenter(repository, tokens, accountSignIn, scheduler, store).test(
       LocalCircuitSaver provides CircuitSaver.NoOp,
     ) {
       block()
@@ -135,6 +141,36 @@ class ShellPresenterTest {
     assertEquals(Destination.HOME, state.selected)
     assertEquals(HomeScreen, state.navStack.rootRecord?.screen)
     cancelAndIgnoreRemainingEvents()
+  }
+
+  /** AC-14: the shell is composed when the app starts, so starting it asks for one pull. */
+  @Test
+  fun appStartEnqueuesOnePull() = presenterTest {
+    awaitItem()
+
+    assertEquals(1, pullsAfter(1))
+    cancelAndIgnoreRemainingEvents()
+  }
+
+  /**
+   * AC-48: *sync on app open* off, stored, means the app's opening pull never runs — the trigger
+   * reads the store's answer rather than the composition's copy of it.
+   */
+  @Test
+  fun syncOnOpenOffSkipsTheAppStartPull() =
+    presenterTest(settings = Settings(syncOnOpen = false)) {
+      awaitItem()
+
+      assertEquals(0, pullsAfter(1))
+      cancelAndIgnoreRemainingEvents()
+    }
+
+  /** The start effect runs off the composition, so the count is awaited, not assumed. */
+  private suspend fun pullsAfter(count: Int): Int {
+    withTimeoutOrNull(1.seconds) {
+      while (scheduler.pullsNow < count) delay(1)
+    }
+    return scheduler.pullsNow
   }
 
   /** AC-57: a tab switch makes that tab's screen the stack's root. */
