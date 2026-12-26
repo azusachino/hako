@@ -87,12 +87,13 @@ object HakoConverters {
 
   private const val TITLE_FIELD_COUNT = 4
 
-  /** Rule 10's failure, stored as `Case` or `Case:retryAfterMillis` or `Case:reason`. */
+  /** Rule 10's failure, stored as `Case` or `Case:value` (wait, status, reason). */
   @ColumnTypeConverter
   fun failureOf(value: String): TrackerFailure {
     val (case, rest) = value.split(':', limit = 2).let { it[0] to it.getOrNull(1) }
     return when (case) {
       "Transient" -> TrackerFailure.Transient
+      "BadAnswer" -> TrackerFailure.BadAnswer((rest ?: "0").toInt())
       "Unauthorized" -> TrackerFailure.Unauthorized
       "RateLimited" -> TrackerFailure.RateLimited((rest ?: "0").toLong().milliseconds)
       "Rejected" -> TrackerFailure.Rejected(rest.orEmpty())
@@ -104,6 +105,7 @@ object HakoConverters {
   fun failureTo(value: TrackerFailure): String =
     when (value) {
       TrackerFailure.Transient -> "Transient"
+      is TrackerFailure.BadAnswer -> "BadAnswer:${value.status}"
       TrackerFailure.Unauthorized -> "Unauthorized"
       is TrackerFailure.RateLimited -> "RateLimited:${value.retryAfter.inWholeMilliseconds}"
       is TrackerFailure.Rejected -> "Rejected:${value.reason}"

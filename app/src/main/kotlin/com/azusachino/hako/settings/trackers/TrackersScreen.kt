@@ -56,7 +56,7 @@ data object TrackersScreen : Screen {
 
   /**
    * AC-49: a tracker's row. [name] is the account name its `viewer` returned, or `null` while that
-   * tracker is signed out and the row says *Sign in*.
+   * tracker is signed out or has not answered its name yet.
    */
   data class Row(
     val tracker: TrackerId,
@@ -75,13 +75,12 @@ data object TrackersScreen : Screen {
     val enabled: Boolean = true,
     /** AC-72 and AC-59: Global Search queries this plugin's catalogs. */
     val pinned: Boolean = true,
+    /** AC-49: a token is stored and the tracker has not refused it. */
+    val signedIn: Boolean = name != null,
   ) {
-    val signedIn: Boolean
-      get() = name != null
-
     /** AC-49: the row's supporting text: the account name, or *Sign in*. */
     val supporting: String
-      get() = name ?: "Sign in"
+      get() = name ?: if (signedIn) "Signed in" else "Sign in"
   }
 
   /** AC-49: what a row opens once it is tapped, drawn as a sheet over the list. */

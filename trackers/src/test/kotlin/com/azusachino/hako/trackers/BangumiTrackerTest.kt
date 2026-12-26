@@ -465,7 +465,7 @@ class BangumiTrackerTest {
       )
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(200)),
       runBlocking { fake.tracker.read(TOKEN, "1001") },
     )
   }
@@ -834,7 +834,7 @@ class BangumiTrackerTest {
       )
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(200)),
       runBlocking { fake.tracker.collected(TOKEN) },
     )
   }
@@ -967,7 +967,7 @@ class BangumiTrackerTest {
     val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(200)),
       runBlocking { fake.tracker.related(TOKEN, "1001") },
     )
   }
@@ -1068,7 +1068,7 @@ class BangumiTrackerTest {
     val fake = FakeBangumi(Reply.Http(HttpStatusCode.OK, body))
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(200)),
       runBlocking { fake.tracker.trending(limit = 24, offset = 0) },
     )
   }

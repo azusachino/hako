@@ -56,6 +56,20 @@ class TokenStoreTest {
     assertEquals(emptyMap<TrackerId, String>(), store.all())
   }
 
+  /** AC-49: the name lives as long as the token, and never without one. */
+  @Test
+  fun theAccountNameIsDeletedWithItsToken() {
+    store.save(TrackerId.ANILIST, "anilist-token")
+    store.saveAccountName(TrackerId.ANILIST, "test-owner")
+    assertEquals("test-owner", store.accountName(TrackerId.ANILIST))
+    assertEquals(mapOf(TrackerId.ANILIST to "anilist-token"), store.all())
+
+    store.delete(TrackerId.ANILIST)
+    store.saveAccountName(TrackerId.ANILIST, "late-answer")
+
+    assertNull(store.accountName(TrackerId.ANILIST))
+  }
+
   /** The backup rules name this exact directory, so the two cannot drift apart. */
   @Test
   fun theDirectoryNameIsTheOneTheBackupRulesExclude() {

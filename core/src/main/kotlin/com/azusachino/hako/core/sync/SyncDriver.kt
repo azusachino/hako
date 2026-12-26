@@ -341,7 +341,8 @@ class SyncDriver(private val trackers: Map<TrackerId, Tracker>) {
       when (failure) {
         is TrackerFailure.RateLimited ->
           receivedAt.plusMillis(failure.retryAfter.inWholeMilliseconds)
-        TrackerFailure.Transient ->
+        TrackerFailure.Transient,
+        is TrackerFailure.BadAnswer ->
           BACKOFF.getOrNull(attempts - 1)?.let { now.plusMillis(it.inWholeMilliseconds) }
         // 401 keeps the owed write for after a sign-in; a 4xx is never retried.
         TrackerFailure.Unauthorized,

@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.azusachino.hako.accounts.AccountSignIn
+import com.azusachino.hako.accounts.SavedAccount
 import com.azusachino.hako.accounts.SignInResult
 import com.azusachino.hako.accounts.browserSignInBlocked
 import com.azusachino.hako.accounts.initial
@@ -31,6 +32,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -70,8 +72,8 @@ class TrackersPresenter(
   @Composable
   override fun present(): TrackersScreen.State {
     var rows by remember { mutableStateOf(emptyList<TrackersScreen.Row>()) }
-    // The list's own first-load gate: nothing draws under the title until the account reads land,
-    // so the screen never flashes an empty list for the reads' first ~200ms.
+    // The list's own first-load gate: nothing draws under the title until the saved accounts are
+    // read, so the screen never flashes an empty list.
     var rowsLoaded by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<TrackersScreen.Sheet?>(null) }
     var offer by remember { mutableStateOf<TrackersScreen.Offer?>(null) }
@@ -87,27 +89,21 @@ class TrackersPresenter(
     // is
     // asked for on the same pass, so a browser sign-in that lands here is offered as readily as the
     // token sheet's is not.
+    // AC-49: the saved accounts draw first and the trackers are asked together afterwards, so a
+    // slow
+    // or unreachable tracker holds back neither the page nor another tracker's row.
     LaunchedEffect(changes) {
-      val loaded =
-        accountSignIn.accounts().map { account ->
-          val tracker = account.tracker
-          TrackersScreen.Row(
-            tracker = tracker,
-            name = account.name,
-            initial = tracker.initial(),
-            browserSignIn = tracker.signsInWithBrowser(),
-            takesToken = tracker.takesToken(),
-            browserSignInBlocked =
-              if (account.name == null && tracker.signsInWithBrowser() && !browserReady(tracker)) {
-                tracker.browserSignInBlocked()
-              } else {
-                null
-              },
-          )
-        }
-      rows = loaded
+      rows = accountSignIn.savedAccounts().map(::row)
       rowsLoaded = true
-      offer = offer ?: offerDue(loaded)
+      coroutineScope {
+        TrackerId.entries.forEach { tracker ->
+          launch {
+            val checked = row(accountSignIn.checkAccount(tracker))
+            rows = rows.map { if (it.tracker == tracker) checked else it }
+          }
+        }
+      }
+      offer = offer ?: offerDue(rows)
     }
 
     // AC-2: a redirect the viewer refused says the same thing a refused token does.
@@ -147,14 +143,12 @@ class TrackersPresenter(
               row == null -> Unit
               // AC-49: a signed-in row opens the sheet its sign-out lives behind.
               row.signedIn ->
-                row.name?.let { name ->
-                  sheet =
-                    TrackersScreen.Sheet.Account(
-                      tracker = row.tracker,
-                      name = name,
-                      canImport = ImportEntry.importsCollection(row.tracker),
-                    )
-                }
+                sheet =
+                  TrackersScreen.Sheet.Account(
+                    tracker = row.tracker,
+                    name = row.supporting,
+                    canImport = ImportEntry.importsCollection(row.tracker),
+                  )
               // AC-83 and AC-40: Hardcover's sheet offers browser OAuth as the main action and
               // keeps pasting a personal token as a secondary action until the owner's live check.
               row.takesToken -> {
@@ -266,6 +260,24 @@ class TrackersPresenter(
           TrackersScreen.Event.Back -> navigator.pop()
         }
       },
+    )
+  }
+
+  private fun row(account: SavedAccount): TrackersScreen.Row {
+    val tracker = account.tracker
+    return TrackersScreen.Row(
+      tracker = tracker,
+      name = account.name,
+      initial = tracker.initial(),
+      browserSignIn = tracker.signsInWithBrowser(),
+      takesToken = tracker.takesToken(),
+      browserSignInBlocked =
+        if (!account.signedIn && tracker.signsInWithBrowser() && !browserReady(tracker)) {
+          tracker.browserSignInBlocked()
+        } else {
+          null
+        },
+      signedIn = account.signedIn,
     )
   }
 

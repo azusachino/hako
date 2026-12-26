@@ -54,8 +54,8 @@ internal val hardcoverFailures: List<Pair<Reply, TrackerFailure>> =
     Reply.Http(HttpStatusCode.TooManyRequests, headers = headersOf(HttpHeaders.RetryAfter, "30")) to
       TrackerFailure.RateLimited(30.seconds),
     Reply.Http(HttpStatusCode.TooManyRequests) to TrackerFailure.RateLimited(60.seconds),
-    Reply.Http(HttpStatusCode.InternalServerError) to TrackerFailure.Transient,
-    Reply.Http(HttpStatusCode.ServiceUnavailable) to TrackerFailure.Transient,
+    Reply.Http(HttpStatusCode.InternalServerError) to TrackerFailure.BadAnswer(500),
+    Reply.Http(HttpStatusCode.ServiceUnavailable) to TrackerFailure.BadAnswer(503),
     Reply.NetworkDown() to TrackerFailure.Transient,
     Reply.Http(HttpStatusCode.BadRequest, fixtureHardcover("error-malformed.json")) to
       TrackerFailure.Rejected("Malformed request body"),

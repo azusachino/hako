@@ -160,11 +160,11 @@ class BangumiAuthTest {
       )
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(500)),
       runBlocking { fake.auth.exchange(CLIENT_ID, CLIENT_SECRET, CODE, REDIRECT_URI) },
     )
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(502)),
       runBlocking { fake.auth.refresh(CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN, REDIRECT_URI) },
     )
   }

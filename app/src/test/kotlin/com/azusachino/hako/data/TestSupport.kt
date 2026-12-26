@@ -22,6 +22,7 @@ import java.io.File
 import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -53,8 +54,12 @@ class FakeTracker(
   val searches = mutableListOf<Pair<TrackerId, String>>()
   val factsRead = mutableListOf<Pair<TrackerId, String>>()
 
+  /** While set, `viewer` answers only once this completes: a tracker that is slow to reply. */
+  var viewerGate: CompletableDeferred<Unit>? = null
+
   override suspend fun viewer(token: String): TrackerResult<Viewer> {
     calls += "viewer"
+    viewerGate?.await()
     return viewerResult
   }
 

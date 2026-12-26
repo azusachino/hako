@@ -66,7 +66,14 @@ data class RemoteEntry(
 
 /** Why a tracker call failed; the engine reacts to the case, not to a message. */
 sealed interface TrackerFailure {
+  /** No answer at all: offline, a timeout or a dropped connection. */
   data object Transient : TrackerFailure
+
+  /**
+   * The tracker answered with HTTP [status] and nothing usable: a 5xx, or a body the client cannot
+   * read. Retried exactly like [Transient]; kept apart so the owner is told which one happened.
+   */
+  data class BadAnswer(val status: Int) : TrackerFailure
 
   data class RateLimited(val retryAfter: Duration) : TrackerFailure
 

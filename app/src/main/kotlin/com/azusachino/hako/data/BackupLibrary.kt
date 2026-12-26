@@ -273,7 +273,9 @@ private fun BackupEntry.toModel(): RemoteEntry =
 /** Rule 10's failure as the document holds it: the retry delay in milliseconds, not a duration. */
 private fun TrackerFailure.toDocument(): BackupFailure =
   when (this) {
-    TrackerFailure.Transient -> BackupFailure.Transient
+    // The document format has no case for it, and a restored write is retried the same way.
+    TrackerFailure.Transient,
+    is TrackerFailure.BadAnswer -> BackupFailure.Transient
     TrackerFailure.Unauthorized -> BackupFailure.Unauthorized
     is TrackerFailure.RateLimited -> BackupFailure.RateLimited(retryAfter.inWholeMilliseconds)
     is TrackerFailure.Rejected -> BackupFailure.Rejected(reason)

@@ -192,7 +192,7 @@ class HardcoverAuthTest {
       )
 
     assertEquals(
-      TrackerResult.Failed(TrackerFailure.Transient),
+      TrackerResult.Failed(TrackerFailure.BadAnswer(500)),
       runBlocking { fake.auth.refresh(CLIENT_ID, REFRESH_TOKEN) },
     )
     assertEquals(

@@ -13,6 +13,7 @@ import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
+import com.azusachino.hako.data.problem
 import java.time.Instant
 import java.util.UUID
 
@@ -190,6 +191,7 @@ private fun com.azusachino.hako.core.model.TrackerFailure.describe(tracker: Trac
   when (this) {
     com.azusachino.hako.core.model.TrackerFailure.Transient ->
       "${tracker.label()} could not be reached."
+    is com.azusachino.hako.core.model.TrackerFailure.BadAnswer -> "${tracker.label()} ${problem()}."
     is com.azusachino.hako.core.model.TrackerFailure.RateLimited ->
       "${tracker.label()} asked to wait; try again shortly."
     com.azusachino.hako.core.model.TrackerFailure.Unauthorized ->

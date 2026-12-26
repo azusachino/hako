@@ -125,10 +125,16 @@ internal fun Link.sync(signedOut: Set<TrackerId>): LinkSync {
   }
 }
 
+/** What a tracker that answered did wrong, as the end of a sentence that names it. */
+internal fun TrackerFailure.BadAnswer.problem(): String =
+  if (status >= 500) "had a server error ($status)"
+  else "sent an answer hako could not read ($status)"
+
 /** Rule 10's failure as the owner reads it; the engine reacts to the case, not to this text. */
 private fun TrackerFailure.reason(): String =
   when (this) {
     TrackerFailure.Transient -> "the tracker could not be reached, retrying"
+    is TrackerFailure.BadAnswer -> "the tracker ${problem()}, retrying"
     is TrackerFailure.RateLimited -> "the tracker asked to wait ${retryAfter.inWholeSeconds}s"
     TrackerFailure.Unauthorized -> "the tracker rejected the token, sign in again"
     is TrackerFailure.Rejected -> reason
