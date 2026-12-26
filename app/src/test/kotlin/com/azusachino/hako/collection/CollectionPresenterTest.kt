@@ -3,12 +3,18 @@ package com.azusachino.hako.collection
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.PeriodFilter
+import com.azusachino.hako.core.model.ReleaseDate
+import com.azusachino.hako.core.model.RemoteEntry
+import com.azusachino.hako.core.model.Season
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
+import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.HakoDatabase
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.ItemEntity
+import com.azusachino.hako.data.LinkEntity
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
@@ -501,6 +507,93 @@ class CollectionPresenterTest {
   }
 
   /**
+   * AC-89 and AC-96: a hidden completed match outside the chosen period is not a hidden completed
+   * match for the shelf, and a completed match is still offered while inside the period.
+   */
+  @Test
+  fun hiddenCompletedMatchesFollowTheChosenPeriod() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "c1",
+      title = "Lantern Story",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2019),
+    )
+    seedItem(
+      id = "a1",
+      title = "Sea Voyage",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026),
+    )
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState {
+        it.loaded && it.entries.map { e -> e.title } == listOf("Sea Voyage")
+      }
+      initial.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026)))
+      val period = awaitState { it.period == PeriodFilter.Year(2026) }
+
+      period.eventSink(CollectionScreen.Event.Query("Lantern"))
+      val empty = awaitState { it.query == "Lantern" && it.entries.isEmpty() }
+      assertEquals(0, empty.hiddenCompletedMatches)
+      assertEquals(false, empty.emptyByPeriod)
+      assertEquals(true, empty.needsShowCompletedAndClearPeriod)
+
+      // Showing completed alone still finds nothing until the period is cleared too.
+      empty.eventSink(CollectionScreen.Event.SetShowCompleted(true))
+      val shown = awaitState { it.showCompleted && it.entries.isEmpty() }
+      assertEquals(0, shown.hiddenCompletedMatches)
+      assertEquals(true, shown.emptyByPeriod)
+      assertEquals(false, shown.needsShowCompletedAndClearPeriod)
+      shown.eventSink(CollectionScreen.Event.SelectPeriod(null))
+      val found = awaitState { it.entries.map { e -> e.title } == listOf("Lantern Story") }
+      assertEquals(0, found.hiddenCompletedMatches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-89 and AC-96: a hidden completed match inside the period still offers to show it. */
+  @Test
+  fun aHiddenCompletedMatchInsideThePeriodStillOffersToShowIt() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "c1",
+      title = "Lantern Story",
+      status = Status.COMPLETED,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026, 10),
+    )
+    seedItem(
+      id = "a1",
+      title = "Sea Voyage",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026),
+    )
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState {
+        it.loaded && it.entries.map { e -> e.title } == listOf("Sea Voyage")
+      }
+      initial.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026)))
+      val period = awaitState { it.period == PeriodFilter.Year(2026) }
+      period.eventSink(CollectionScreen.Event.Query("Lantern"))
+      val empty = awaitState { it.query == "Lantern" && it.entries.isEmpty() }
+
+      assertEquals(1, empty.hiddenCompletedMatches)
+      assertEquals(false, empty.emptyByPeriod)
+      assertEquals(false, empty.needsShowCompletedAndClearPeriod)
+
+      empty.eventSink(CollectionScreen.Event.SetShowCompleted(true))
+      val found = awaitState { it.entries.map { e -> e.title } == listOf("Lantern Story") }
+      assertEquals(0, found.hiddenCompletedMatches)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
    * AC-65: the search text leaves the tab counts alone; only the kind filter and *All*'s completed
    * rule narrow them.
    */
@@ -524,6 +617,204 @@ class CollectionPresenterTest {
     }
   }
 
+  /**
+   * AC-96: the period menu offers only the years that exist in the library under the chosen kind,
+   * newest first, and *No date* only when some work under that kind carries none.
+   */
+  @Test
+  fun thePeriodMenuOffersOnlyYearsInTheLibraryUnderTheChosenKindNewestFirstAndNoDateWhenSomeHaveNone() =
+    runTest {
+      val repository = repository()
+      seedItem(
+        id = "a1",
+        title = "Fall Anime",
+        status = Status.CURRENT,
+        kind = Kind.ANIME,
+        releaseDate = ReleaseDate(2026, 10, 5),
+      )
+      seedItem(
+        id = "a2",
+        title = "Year Anime",
+        status = Status.CURRENT,
+        kind = Kind.ANIME,
+        releaseDate = ReleaseDate(2026),
+      )
+      seedItem(
+        id = "a3",
+        title = "Spring Anime",
+        status = Status.CURRENT,
+        kind = Kind.ANIME,
+        releaseDate = ReleaseDate(2024, 4),
+      )
+      seedItem(
+        id = "m1",
+        title = "Manga",
+        status = Status.CURRENT,
+        kind = Kind.MANGA,
+        releaseDate = ReleaseDate(2025, 1),
+      )
+      seedItem(id = "u1", title = "Undated Anime", status = Status.CURRENT, kind = Kind.ANIME)
+      seedItem(id = "b1", title = "Undated Book", status = Status.CURRENT, kind = Kind.BOOK)
+
+      CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore())
+        .test {
+          val all = awaitState { it.loaded && it.entries.size == 6 }
+          assertEquals(null, all.period)
+          assertEquals(listOf(2026, 2025, 2024), all.years)
+          assertEquals(true, all.hasUndated)
+
+          all.eventSink(CollectionScreen.Event.SelectKind(Kind.ANIME))
+          val anime = awaitState { it.kind == Kind.ANIME }
+          assertEquals(listOf(2026, 2024), anime.years)
+          assertEquals(true, anime.hasUndated)
+
+          anime.eventSink(CollectionScreen.Event.SelectKind(Kind.MANGA))
+          val manga = awaitState { it.kind == Kind.MANGA && it.entries.size == 1 }
+          assertEquals(listOf(2025), manga.years)
+          assertEquals(false, manga.hasUndated)
+          cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+  /**
+   * AC-96: a year matches every date in it, however partial; a season matches only a date with a
+   * month, so a year-only work is found under the year and never under a season.
+   */
+  @Test
+  fun aYearMatchesAnyPartialDateAndASeasonOnlyADateWithAMonth() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "a1",
+      title = "Fall Anime",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026, 10, 5),
+    )
+    seedItem(
+      id = "a2",
+      title = "Year Anime",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026),
+    )
+    seedItem(
+      id = "a3",
+      title = "Spring Anime",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026, 4),
+    )
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState { it.entries.size == 3 }
+      initial.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026)))
+
+      val year = awaitState { it.period == PeriodFilter.Year(2026) }
+      assertEquals(setOf("a1", "a2", "a3"), year.entries.map { it.id }.toSet())
+
+      year.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026, Season.FALL)))
+      val fall = awaitState { it.period == PeriodFilter.Year(2026, Season.FALL) }
+      assertEquals(listOf("a1"), fall.entries.map { it.id })
+
+      fall.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026, Season.SPRING)))
+      val spring = awaitState { it.period == PeriodFilter.Year(2026, Season.SPRING) }
+      assertEquals(listOf("a3"), spring.entries.map { it.id })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /**
+   * AC-96: the period narrows the shelf and the tab counts, *No date* picks undated works, and an
+   * empty tab or search left empty by the period says so and offers to clear it.
+   */
+  @Test
+  fun aPeriodNarrowsTheShelfAndCountsAndAnEmptyResultOffersToClearIt() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "a1",
+      title = "Fall Anime",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026, 10, 5),
+    )
+    seedItem(
+      id = "a2",
+      title = "Old Anime",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2024, 4),
+    )
+    seedItem(id = "u1", title = "Undated Anime", status = Status.CURRENT, kind = Kind.ANIME)
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState { it.entries.size == 3 }
+      initial.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026, Season.FALL)))
+
+      val fall = awaitState { it.period == PeriodFilter.Year(2026, Season.FALL) }
+      assertEquals(listOf("a1"), fall.entries.map { it.id })
+      assertEquals(1, fall.counts[CollectionTab.ALL])
+      assertEquals(1, fall.counts[CollectionTab.CURRENT])
+      assertEquals(false, fall.emptyByPeriod)
+
+      // A search left empty by the period says so and offers to clear the period.
+      fall.eventSink(CollectionScreen.Event.Query("Old"))
+      val empty = awaitState { it.query == "Old" && it.entries.isEmpty() }
+      assertEquals(true, empty.emptyByPeriod)
+
+      empty.eventSink(CollectionScreen.Event.SelectPeriod(null))
+      val cleared = awaitState { it.period == null && it.query == "Old" }
+      assertEquals(listOf("a2"), cleared.entries.map { it.id })
+      assertEquals(false, cleared.emptyByPeriod)
+
+      // *No date* selects works with no date at all.
+      cleared.eventSink(CollectionScreen.Event.Query(""))
+      val searched = awaitState { it.query.isEmpty() }
+      searched.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.NoDate))
+      val noDate = awaitState { it.period == PeriodFilter.NoDate }
+      assertEquals(listOf("u1"), noDate.entries.map { it.id })
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-96: leaving *Anime* with a season chosen keeps its year, and the period clears by chip. */
+  @Test
+  fun leavingAnimeWithASeasonChosenKeepsItsYear() = runTest {
+    val repository = repository()
+    seedItem(
+      id = "a1",
+      title = "Fall Anime",
+      status = Status.CURRENT,
+      kind = Kind.ANIME,
+      releaseDate = ReleaseDate(2026, 10, 5),
+    )
+    seedItem(
+      id = "b1",
+      title = "Fall Book",
+      status = Status.CURRENT,
+      kind = Kind.BOOK,
+      releaseDate = ReleaseDate(2026),
+    )
+
+    CollectionPresenter(FakeNavigator(CollectionScreen), repository, scheduler, FakeStore()).test {
+      val initial = awaitState { it.entries.size == 2 }
+      assertEquals(null, initial.period)
+      initial.eventSink(CollectionScreen.Event.SelectKind(Kind.ANIME))
+      val anime = awaitState { it.kind == Kind.ANIME }
+      anime.eventSink(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026, Season.FALL)))
+      val fall = awaitState { it.period == PeriodFilter.Year(2026, Season.FALL) }
+
+      fall.eventSink(CollectionScreen.Event.SelectKind(Kind.BOOK))
+      val book = awaitState { it.kind == Kind.BOOK }
+      assertEquals(PeriodFilter.Year(2026), book.period)
+      assertEquals(listOf("b1"), book.entries.map { it.id })
+
+      book.eventSink(CollectionScreen.Event.SelectPeriod(null))
+      val cleared = awaitState { it.period == null }
+      assertEquals(true, cleared.entries.isNotEmpty())
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   /** One item row with everything app-owned under the test's control, straight into Room. */
   private suspend fun seedItem(
     id: String,
@@ -534,6 +825,7 @@ class CollectionPresenterTest {
     titles: Titles = Titles(),
     statusChangedAt: Instant = NOW,
     updatedAt: Instant = statusChangedAt,
+    releaseDate: ReleaseDate? = null,
   ) {
     database
       .hakoDao()
@@ -552,6 +844,29 @@ class CollectionPresenterTest {
           ),
         ),
       )
+    if (releaseDate != null) {
+      database
+        .hakoDao()
+        .insertLinks(
+          listOf(
+            LinkEntity(
+              itemId = id,
+              tracker = TrackerId.BANGUMI,
+              remoteId = "remote-$id",
+              offset = 0,
+              missing = false,
+              confirmed =
+                RemoteEntry(
+                  remoteId = "remote-$id",
+                  status = status,
+                  progress = progress,
+                  updatedAt = NOW,
+                  releaseDate = releaseDate,
+                ),
+            ),
+          ),
+        )
+    }
   }
 
   /** `Job.join` is suspend, and the round-trip's `finally` is not; `runBlocking` bridges it. */

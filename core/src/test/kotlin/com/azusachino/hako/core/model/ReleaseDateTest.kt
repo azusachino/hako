@@ -2,7 +2,9 @@ package com.azusachino.hako.core.model
 
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** AC-95: partial release dates, the work's derived date and its season. */
@@ -98,5 +100,21 @@ class ReleaseDateTest {
     assertEquals(Season.FALL, ReleaseDate(2026, 10).season())
     assertEquals(Season.FALL, ReleaseDate(2026, 12, 1).season())
     assertNull(ReleaseDate(2026).season())
+  }
+
+  @Test
+  fun aPeriodMatchesAYearHoweverPartialASeasonOnlyWithAMonthAndNoDateOnlyWithoutOne() {
+    val yearOnly = ReleaseDate(2026)
+    assertTrue(PeriodFilter.Year(2026).matches(yearOnly))
+    assertTrue(PeriodFilter.Year(2026).matches(ReleaseDate(2026, 10, 5)))
+    assertFalse(PeriodFilter.Year(2026).matches(ReleaseDate(2025, 10)))
+    assertFalse(PeriodFilter.Year(2026, Season.FALL).matches(yearOnly))
+    assertTrue(PeriodFilter.Year(2026, Season.FALL).matches(ReleaseDate(2026, 10)))
+    assertFalse(PeriodFilter.Year(2026, Season.FALL).matches(ReleaseDate(2026, 4)))
+    assertTrue(PeriodFilter.NoDate.matches(null))
+    assertFalse(PeriodFilter.NoDate.matches(yearOnly))
+    assertEquals("2026", PeriodFilter.Year(2026).label)
+    assertEquals("Fall 2026", PeriodFilter.Year(2026, Season.FALL).label)
+    assertEquals("No date", PeriodFilter.NoDate.label)
   }
 }

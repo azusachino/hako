@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -24,6 +25,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.PeriodFilter
+import com.azusachino.hako.core.model.Season
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
@@ -97,6 +100,8 @@ class CollectionUiTest {
         is CollectionScreen.Event.SetProgressBadges ->
           current.value.copy(progressBadges = event.enabled)
         is CollectionScreen.Event.SetShowCompleted -> current.value.copy(showCompleted = event.show)
+        is CollectionScreen.Event.SelectPeriod -> current.value.copy(period = event.period)
+        is CollectionScreen.Event.SelectKind -> current.value.copy(kind = event.kind)
         else -> current.value
       }
   }
@@ -109,17 +114,29 @@ class CollectionUiTest {
     showCompleted: Boolean = false,
     entries: List<CollectionScreen.Entry> = listOf(covered, uncovered),
     hiddenCompletedMatches: Int = 0,
+    needsShowCompletedAndClearPeriod: Boolean = false,
+    query: String = "",
+    kind: Kind? = null,
+    period: PeriodFilter? = null,
+    years: List<Int> = listOf(2026, 2024),
+    hasUndated: Boolean = false,
+    emptyByPeriod: Boolean = false,
   ): CollectionScreen.State =
     CollectionScreen.State(
       tab = tab,
-      kind = null,
-      query = "",
+      kind = kind,
+      query = query,
       sort = SortOrder.LAST_UPDATED,
       viewMode = viewMode,
       gridSize = gridSize,
       progressBadges = progressBadges,
       showCompleted = showCompleted,
       hiddenCompletedMatches = hiddenCompletedMatches,
+      needsShowCompletedAndClearPeriod = needsShowCompletedAndClearPeriod,
+      period = period,
+      years = years,
+      hasUndated = hasUndated,
+      emptyByPeriod = emptyByPeriod,
       counts =
         mapOf(
           CollectionTab.ALL to 2,
@@ -499,6 +516,7 @@ class CollectionUiTest {
         showCompleted = false,
         entries = emptyList(),
         hiddenCompletedMatches = 2,
+        query = "Lantern",
       ),
     )
     compose.onNodeWithText("Only completed works match this search").assertIsDisplayed()
@@ -506,6 +524,34 @@ class CollectionUiTest {
     assertEquals(
       listOf(CollectionScreen.Event.SetShowCompleted(true)),
       events.filterIsInstance<CollectionScreen.Event.SetShowCompleted>(),
+    )
+  }
+
+  /**
+   * AC-96: when completed works match only outside the period, one message says so and its action
+   * both shows completed works and clears the period.
+   */
+  @Test
+  fun aSearchEmptyForCompletedWorksOutsideThePeriodDoesBoth() {
+    show(
+      state(
+        showCompleted = false,
+        entries = emptyList(),
+        needsShowCompletedAndClearPeriod = true,
+        query = "Lantern",
+        period = PeriodFilter.Year(2026),
+      ),
+    )
+    compose.onNodeWithText("Completed works outside 2026 match this search").assertIsDisplayed()
+    compose.onNodeWithText("Show completed works and clear period").performClick()
+    assertEquals(
+      listOf(
+        CollectionScreen.Event.SetShowCompleted(true),
+        CollectionScreen.Event.SelectPeriod(null),
+      ),
+      events.filter {
+        it is CollectionScreen.Event.SetShowCompleted || it is CollectionScreen.Event.SelectPeriod
+      },
     )
   }
 
@@ -602,9 +648,10 @@ class CollectionUiTest {
     assertTrue("touch target width ${options.width} >= $target", options.width >= target)
     assertTrue("touch target height ${options.height} >= $target", options.height >= target)
 
-    val countLeft =
-      compose.onNodeWithText("2 titles", useUnmergedTree = true).getUnclippedBoundsInRoot().left
-    assertTrue("count starts at the 16dp gutter: $countLeft", countLeft >= 16.dp)
+    val periodLeft =
+      compose.onNodeWithContentDescription("Release period").getUnclippedBoundsInRoot().left
+    assertTrue("period button starts at the 16dp gutter: $periodLeft", periodLeft >= 16.dp)
+    compose.onNodeWithText("2 titles", useUnmergedTree = true).assertDoesNotExist()
     val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
     val nodes =
       listOf(
@@ -623,6 +670,116 @@ class CollectionUiTest {
       )
       assertTrue("node has visible width: $bounds", bounds.width > 0f)
     }
+  }
+
+  /**
+   * AC-96: the 48dp calendar button replaces the count, and the sort button reads only the order
+   * while its content description keeps *Sort:*.
+   */
+  @Test
+  fun thePeriodButtonReplacesTheCountAndTheSortReadsOnlyTheOrder() {
+    show(state())
+
+    val period =
+      compose.onNodeWithContentDescription("Release period").fetchSemanticsNode().boundsInRoot
+    val target = with(density) { 48.dp.toPx() }
+    assertTrue("period button width ${period.width} >= $target", period.width >= target)
+    assertTrue("period button height ${period.height} >= $target", period.height >= target)
+    compose.onNodeWithText("2 titles", useUnmergedTree = true).assertDoesNotExist()
+    compose.onNodeWithText("Last updated", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("Sort: Last updated", useUnmergedTree = true).assertDoesNotExist()
+    compose.onNodeWithContentDescription("Sort: Last updated").assertIsDisplayed()
+  }
+
+  /**
+   * AC-96: the menu offers *Any time*, only the library's years under the chosen kind, newest
+   * first, and *No date*; with a non-Anime kind a year applies at once.
+   */
+  @Test
+  fun thePeriodMenuOffersTheLibraryYearsThenNoDateAndAppliesAtOnceForOtherKinds() {
+    show(state(kind = Kind.MANGA, years = listOf(2026, 2024), hasUndated = true))
+
+    compose.onNodeWithContentDescription("Release period").performClick()
+    compose.onNodeWithText("Any time").assertIsDisplayed()
+    compose.onNodeWithTag("collection.period.year.2026").assertIsDisplayed()
+    compose.onNodeWithTag("collection.period.year.2024").assertIsDisplayed()
+    compose.onNodeWithTag("collection.period.year.2025").assertDoesNotExist()
+    compose.onNodeWithTag("collection.period.noDate").assertIsDisplayed()
+
+    compose.onNodeWithTag("collection.period.year.2026").performClick()
+
+    assertEquals(
+      listOf(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026))),
+      events.filterIsInstance<CollectionScreen.Event.SelectPeriod>(),
+    )
+    compose.onNodeWithTag("collection.periodChip").assertIsDisplayed()
+    compose.onNodeWithText("2026").assertIsDisplayed()
+  }
+
+  /** AC-96: with *Anime* chosen, picking a year offers *All year* and the four seasons. */
+  @Test
+  fun withAnimeChosenAYearOffersAllYearAndTheSeasons() {
+    show(state(kind = Kind.ANIME, years = listOf(2026)))
+
+    compose.onNodeWithContentDescription("Release period").performClick()
+    compose.onNodeWithTag("collection.period.year.2026").performClick()
+
+    compose.onNodeWithTag("collection.period.allYear").assertIsDisplayed()
+    Season.entries.forEach { season ->
+      compose.onNodeWithTag("collection.period.season.${season.name}").assertIsDisplayed()
+    }
+    compose.onNodeWithTag("collection.period.season.FALL").performClick()
+    assertEquals(
+      listOf(CollectionScreen.Event.SelectPeriod(PeriodFilter.Year(2026, Season.FALL))),
+      events.filterIsInstance<CollectionScreen.Event.SelectPeriod>(),
+    )
+  }
+
+  /**
+   * AC-96: a set period leads the chip row naming it with a clear mark, and tapping it clears the
+   * period.
+   */
+  @Test
+  fun thePeriodChipComesFirstNamesThePeriodAndClearsIt() {
+    show(state(period = PeriodFilter.Year(2026, Season.FALL)))
+
+    val chip = compose.onNodeWithTag("collection.periodChip")
+    chip.assertIsDisplayed()
+    compose.onNodeWithText("Fall 2026").assertIsDisplayed()
+    val chipLeft = chip.getUnclippedBoundsInRoot().left
+    val allLeft = compose.onNodeWithText("All").getUnclippedBoundsInRoot().left
+    assertTrue("period chip leads the row: $chipLeft vs $allLeft", chipLeft < allLeft)
+    compose.onNodeWithContentDescription("Clear period").assertIsDisplayed()
+
+    chip.performClick()
+    assertEquals(
+      listOf(CollectionScreen.Event.SelectPeriod(null)),
+      events.filterIsInstance<CollectionScreen.Event.SelectPeriod>(),
+    )
+  }
+
+  /** AC-96: an empty tab or search left empty by the period says so and offers to clear it. */
+  @Test
+  fun anEmptyPeriodSaysSoAndOffersToClearIt() {
+    show(state(entries = emptyList(), period = PeriodFilter.Year(2026), emptyByPeriod = true))
+
+    compose.onNodeWithText("Nothing in 2026").assertIsDisplayed()
+    compose.onNodeWithText("Clear period").performClick()
+    assertEquals(
+      listOf(CollectionScreen.Event.SelectPeriod(null)),
+      events.filterIsInstance<CollectionScreen.Event.SelectPeriod>(),
+    )
+  }
+
+  /** AC-96: opening the shelf's search focuses its field so typing starts at once. */
+  @Test
+  fun openingSearchFocusesTheField() {
+    show(state())
+
+    compose.onNodeWithTag("collection.searchField").assertDoesNotExist()
+    compose.onNodeWithContentDescription("Search").performClick()
+    compose.onNodeWithTag("collection.searchField").assertIsDisplayed()
+    compose.onNodeWithTag("collection.searchField").assertIsFocused()
   }
 
   /** Every node that draws text — the titles, the metadata lines, the chips and pills. */

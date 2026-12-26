@@ -34,7 +34,10 @@ data class Library(
   /** AC-88: works marked current that already stand at their known total. */
   fun finished(): List<Item> = items.filter { it.looksFinished() }
 
-  fun item(itemId: String): Item? = items.firstOrNull { it.id == itemId }
+  /** One lookup index per library, so building a shelf never rescans the whole list per entry. */
+  private val byId: Map<String, Item> by lazy { items.associateBy { it.id } }
+
+  fun item(itemId: String): Item? = byId[itemId]
 
   /**
    * AC-29: the cover the screens draw for one item — the first non-blank cover any of its links

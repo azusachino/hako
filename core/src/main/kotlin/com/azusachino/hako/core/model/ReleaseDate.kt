@@ -94,3 +94,37 @@ enum class Season(val label: String) {
   SUMMER("Summer"),
   FALL("Fall"),
 }
+
+/**
+ * AC-91 and AC-96's chosen release period: a whole year ([Year], or one [Season] of it), or
+ * [NoDate] for works that carry no release date at all. A year matches any date in it, however
+ * partial; a season matches only a date with a month, so a year-only work is found under its year
+ * and never under a season.
+ */
+@Serializable
+sealed interface PeriodFilter {
+  val label: String
+
+  fun matches(date: ReleaseDate?): Boolean
+
+  /** A whole year, or one of its seasons (`2026` or `Fall 2026`). */
+  @Serializable
+  data class Year(val year: Int, val season: Season? = null) : PeriodFilter {
+    override val label: String
+      get() = season?.let { "${it.label} $year" } ?: year.toString()
+
+    override fun matches(date: ReleaseDate?): Boolean {
+      if (date == null || date.year != year) return false
+      val chosen = season ?: return true
+      return date.season() == chosen
+    }
+  }
+
+  /** AC-96: works with no date at all. */
+  @Serializable
+  data object NoDate : PeriodFilter {
+    override val label: String = "No date"
+
+    override fun matches(date: ReleaseDate?): Boolean = date == null
+  }
+}

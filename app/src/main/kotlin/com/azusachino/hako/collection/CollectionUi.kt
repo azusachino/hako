@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -81,6 +86,7 @@ import com.azusachino.hako.shell.CollectionScreen.Event
 import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.components.PeriodDropdownMenu
 import com.azusachino.hako.ui.components.PillTab
 import com.azusachino.hako.ui.components.TabBar
 import com.azusachino.hako.ui.components.TonalCard
@@ -149,13 +155,7 @@ private fun FilterRow(
       Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 0.dp, bottom = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(
-      "${state.entries.size} ${if (state.entries.size == 1) "title" else "titles"}",
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+    PeriodMenuButton(state)
     SortMenu(state, Modifier.weight(1f))
     IconButton(
       onClick = { onSearching(!searching) },
@@ -168,6 +168,37 @@ private fun FilterRow(
     }
     ViewToggle(state)
     DisplayOptionsMenu(state)
+  }
+}
+
+/**
+ * AC-96: the calendar period menu replacing the *N titles* count at the start of the filter row.
+ * The tabs already carry the counts; this 48dp button opens the shared period menu with only the
+ * years in the library under the chosen kind, plus *No date* when some work has none.
+ */
+@Composable
+private fun PeriodMenuButton(state: CollectionScreen.State) {
+  var expanded by remember { mutableStateOf(false) }
+  Box {
+    IconButton(
+      onClick = { expanded = true },
+      modifier = Modifier.testTag("collection.periodMenu").size(48.dp),
+    ) {
+      Icon(Icons.Filled.DateRange, contentDescription = "Release period")
+    }
+    PeriodDropdownMenu(
+      expanded = expanded,
+      period = state.period,
+      years = state.years,
+      offerSeasons = state.kind == Kind.ANIME,
+      offerNoDate = state.hasUndated,
+      tagPrefix = "collection.period",
+      onDismiss = { expanded = false },
+      onSelect = {
+        expanded = false
+        state.eventSink(Event.SelectPeriod(it))
+      },
+    )
   }
 }
 
@@ -226,9 +257,12 @@ private fun SortMenu(state: CollectionScreen.State, modifier: Modifier = Modifie
     TextButton(
       onClick = { open = true },
       contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-      modifier = Modifier.testTag("collection.sort"),
+      modifier =
+        Modifier.testTag("collection.sort").semantics {
+          contentDescription = sortLabel(state.sort)
+        },
     ) {
-      Text(sortLabel(state.sort), maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(sortTitle(state.sort), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       SortOrder.entries.forEach { order ->
@@ -300,11 +334,26 @@ private fun gridSizeLabel(size: GridSize): String =
 /** AC-65: the expandable inline search's field; closing it from here clears the query. */
 @Composable
 private fun SearchField(state: CollectionScreen.State) {
+  val focusRequester = remember { FocusRequester() }
+  val keyboard = LocalSoftwareKeyboardController.current
+  // AC-96: focus lands in the field and the keyboard opens once when the search first opens; a
+  // saved flag keeps a rotation, a tab change or Back from stealing focus again.
+  var autoFocused by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    if (!autoFocused) {
+      autoFocused = true
+      focusRequester.requestFocus()
+      keyboard?.show()
+    }
+  }
   OutlinedTextField(
     value = state.query,
     onValueChange = { state.eventSink(Event.Query(it)) },
     modifier =
-      Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("collection.searchField"),
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .focusRequester(focusRequester)
+        .testTag("collection.searchField"),
     placeholder = { Text("Search titles in any language") },
     singleLine = true,
   )
@@ -321,6 +370,22 @@ private fun KindChips(state: CollectionScreen.State) {
         .padding(horizontal = 16.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
+    // AC-96: the chosen period comes first with its clear mark; tapping the chip clears it.
+    state.period?.let { period ->
+      FilterChip(
+        selected = true,
+        onClick = { state.eventSink(Event.SelectPeriod(null)) },
+        label = { Text(period.label) },
+        trailingIcon = {
+          Icon(
+            Icons.Filled.Close,
+            contentDescription = "Clear period",
+            modifier = Modifier.size(18.dp),
+          )
+        },
+        modifier = Modifier.testTag("collection.periodChip"),
+      )
+    }
     FilterChip(
       selected = state.kind == null,
       onClick = { state.eventSink(Event.SelectKind(null)) },
@@ -641,13 +706,44 @@ private fun Empty(state: CollectionScreen.State) {
       tint = MaterialTheme.colorScheme.primary,
     )
     if (state.hiddenCompletedMatches > 0) {
-      // AC-89: a search that only matches completed works says so and offers to show them.
+      // AC-89: a search that only matches completed works inside the period says so and offers to
+      // show them.
       Text(
-        text = "Only completed works match this search",
+        text =
+          if (state.query.isBlank()) "Completed works are hidden"
+          else "Only completed works match this search",
         style = MaterialTheme.typography.bodyLarge,
       )
       TextButton(onClick = { state.eventSink(Event.SetShowCompleted(true)) }) {
         Text("Show completed works")
+      }
+    } else if (state.needsShowCompletedAndClearPeriod && state.period != null) {
+      // AC-96: completed works match only outside the period, so the empty shelf says so and its
+      // one action does both things it takes to draw them.
+      Text(
+        text =
+          if (state.query.isBlank()) "Completed works outside ${state.period.label} are hidden"
+          else "Completed works outside ${state.period.label} match this search",
+        style = MaterialTheme.typography.bodyLarge,
+      )
+      TextButton(
+        onClick = {
+          state.eventSink(Event.SetShowCompleted(true))
+          state.eventSink(Event.SelectPeriod(null))
+        },
+      ) {
+        Text("Show completed works and clear period")
+      }
+    } else if (state.emptyByPeriod && state.period != null) {
+      // AC-96: a search or tab left empty by the period says so and offers to clear it.
+      Text(
+        text =
+          if (state.query.isBlank()) "Nothing in ${state.period.label}"
+          else "Nothing in ${state.period.label} matches this search",
+        style = MaterialTheme.typography.bodyLarge,
+      )
+      TextButton(onClick = { state.eventSink(Event.SelectPeriod(null)) }) {
+        Text("Clear period")
       }
     } else {
       Text(
@@ -695,10 +791,13 @@ private fun Status.label(): String =
     Status.DROPPED -> "Dropped"
   }
 
-/** AC-65: the sort menu's names for the three orders. */
-private fun sortLabel(order: SortOrder): String =
+/** AC-65 and AC-96: the sort button's visible order alone. */
+private fun sortTitle(order: SortOrder): String =
   when (order) {
-    SortOrder.LAST_UPDATED -> "Sort: Last updated"
-    SortOrder.TITLE -> "Sort: Title"
-    SortOrder.PROGRESS -> "Sort: Progress"
+    SortOrder.LAST_UPDATED -> "Last updated"
+    SortOrder.TITLE -> "Title"
+    SortOrder.PROGRESS -> "Progress"
   }
+
+/** AC-96: the sort button's content description keeps the *Sort:* prefix. */
+private fun sortLabel(order: SortOrder): String = "Sort: ${sortTitle(order)}"

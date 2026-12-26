@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import com.azusachino.hako.collection.CollectionUi
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.PeriodFilter
+import com.azusachino.hako.core.model.Season
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
 import com.azusachino.hako.core.model.TrackerId
@@ -131,6 +133,32 @@ class ScreenScreenshotsTest {
   fun collectionListDark() =
     capture("collection_list_dark", dark = true) {
       CollectionUi().Content(collectionState(CollectionViewMode.LIST), Modifier.fillMaxSize())
+    }
+
+  @Test
+  fun collectionSeasonLight() =
+    capture("collection_season_light", dark = false) {
+      CollectionUi()
+        .Content(
+          collectionState(
+            CollectionViewMode.GRID,
+            period = PeriodFilter.Year(2026, Season.FALL),
+          ),
+          Modifier.fillMaxSize(),
+        )
+    }
+
+  @Test
+  fun collectionSeasonDark() =
+    capture("collection_season_dark", dark = true) {
+      CollectionUi()
+        .Content(
+          collectionState(
+            CollectionViewMode.GRID,
+            period = PeriodFilter.Year(2026, Season.FALL),
+          ),
+          Modifier.fillMaxSize(),
+        )
     }
 
   @Test
@@ -309,13 +337,19 @@ private fun finishedState(): FinishedScreen.State =
     eventSink = {},
   )
 
-private fun collectionState(viewMode: CollectionViewMode): CollectionScreen.State =
+private fun collectionState(
+  viewMode: CollectionViewMode,
+  period: PeriodFilter? = null,
+): CollectionScreen.State =
   CollectionScreen.State(
     tab = CollectionTab.ALL,
     kind = null,
     query = "",
     sort = SortOrder.LAST_UPDATED,
     viewMode = viewMode,
+    period = period,
+    years = listOf(2026, 2025, 2024),
+    hasUndated = true,
     counts =
       mapOf(
         CollectionTab.ALL to 6,

@@ -70,7 +70,9 @@ import com.azusachino.hako.search.SearchScreen
 import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.components.PeriodDropdownMenu
 import com.azusachino.hako.ui.components.TonalCard
+import com.azusachino.hako.ui.components.selectedColor
 import com.slack.circuit.codegen.annotations.CircuitInject
 import com.slack.circuit.runtime.ui.Ui
 import dev.zacsweers.metro.AppScope
@@ -243,9 +245,8 @@ private fun SourceSwitch(
 
 /**
  * AC-91's period menu beside the tag menu: one button reading *Any time*, `2026` or `Fall 2026`
- * that opens a stock [DropdownMenu] of *Any time* and the years newest first from next year back to
- * 1990; choosing a year shows that year's *All year* and four seasons, and picking one closes the
- * menu with that period. A change restarts the presenter's paging and retitles the section.
+ * that opens the shared [PeriodDropdownMenu]. A change restarts the presenter's paging and retitles
+ * the section.
  */
 @Composable
 private fun PeriodMenu(
@@ -254,13 +255,9 @@ private fun PeriodMenu(
   onSelect: (ExploreScreen.Period?) -> Unit,
 ) {
   var expanded by remember { mutableStateOf(false) }
-  var chosenYear by remember { mutableStateOf<Int?>(null) }
   Box {
     FilledTonalButton(
-      onClick = {
-        chosenYear = null
-        expanded = true
-      },
+      onClick = { expanded = true },
       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
       modifier = Modifier.testTag("explore.periodMenu"),
     ) {
@@ -271,69 +268,19 @@ private fun PeriodMenu(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    DropdownMenu(
+    PeriodDropdownMenu(
       expanded = expanded,
-      onDismissRequest = {
+      period = period,
+      years = years,
+      offerSeasons = true,
+      offerNoDate = false,
+      tagPrefix = "explore.period",
+      onDismiss = { expanded = false },
+      onSelect = {
         expanded = false
-        chosenYear = null
+        onSelect(it as? ExploreScreen.Period)
       },
-    ) {
-      val year = chosenYear
-      if (year == null) {
-        DropdownMenuItem(
-          text = {
-            Text(
-              text = "Any time",
-              color = selectedColor(period == null),
-            )
-          },
-          onClick = {
-            expanded = false
-            onSelect(null)
-          },
-          modifier = Modifier.testTag("explore.period.anyTime"),
-        )
-        years.forEach { option ->
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = option.toString(),
-                color = selectedColor(period?.year == option),
-              )
-            },
-            onClick = { chosenYear = option },
-            modifier = Modifier.testTag("explore.period.year.$option"),
-          )
-        }
-      } else {
-        DropdownMenuItem(
-          text = { Text("All year", color = selectedColor(period == ExploreScreen.Period(year))) },
-          onClick = {
-            expanded = false
-            chosenYear = null
-            onSelect(ExploreScreen.Period(year))
-          },
-          modifier = Modifier.testTag("explore.period.allYear"),
-        )
-        ExploreScreen.Season.entries.forEach { season ->
-          val option = ExploreScreen.Period(year, season)
-          DropdownMenuItem(
-            text = { Text(season.label, color = selectedColor(period == option)) },
-            onClick = {
-              expanded = false
-              chosenYear = null
-              onSelect(option)
-            },
-            modifier = Modifier.testTag("explore.period.season.${season.name}"),
-          )
-        }
-        DropdownMenuItem(
-          text = { Text("Years") },
-          onClick = { chosenYear = null },
-          modifier = Modifier.testTag("explore.period.years"),
-        )
-      }
-    }
+    )
   }
 }
 
@@ -375,11 +322,6 @@ private fun TagMenu(selectedTag: String?, onSelect: (String?) -> Unit) {
     }
   }
 }
-
-/** Kazumi's selected menu item: `primary` text, everyone else the theme's own. */
-@Composable
-private fun selectedColor(selected: Boolean): Color =
-  if (selected) MaterialTheme.colorScheme.primary else Color.Unspecified
 
 /**
  * The whole tab as one scroll (§5.2's lead placement): the calendar section rides on top of the
