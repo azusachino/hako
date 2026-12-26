@@ -4,6 +4,7 @@ import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
@@ -83,6 +84,37 @@ class ItemMergeTest {
     val readings = whole.links.map { PullReading(whole.id, it.tracker, it.confirmed) }
     assertEquals(state, SyncEngine.mergePull(state, readings, NOW.plusSeconds(60)))
   }
+
+  /** AC-95: a merge and its undo keep each link's confirmed release date. */
+  @Test
+  fun rule15_aMergeAndItsSplitKeepEachLinksReleaseDate() {
+    val kept = dated(bangumi("Frieren"), ReleaseDate(2020, 1, 1))
+    val dropped = dated(aniList("Frieren"), ReleaseDate(2020, 4))
+
+    val whole = ItemMerge.merged(kept, dropped, NOW)!!
+    assertEquals(
+      mapOf(
+        TrackerId.BANGUMI to ReleaseDate(2020, 1, 1),
+        TrackerId.ANILIST to ReleaseDate(2020, 4),
+      ),
+      whole.links.associate { it.tracker to it.confirmed!!.releaseDate },
+    )
+    val (stays, returns) = ItemMerge.split(whole, kept, dropped)
+    assertEquals(ReleaseDate(2020, 1, 1), stays.links.single().confirmed!!.releaseDate)
+    assertEquals(ReleaseDate(2020, 4), returns.links.single().confirmed!!.releaseDate)
+    // AC-95's derived work date follows the most exact link (the full one), and its season the
+    // date.
+    assertEquals(ReleaseDate(2020, 1, 1), ReleaseDate.of(whole.links))
+    assertEquals(
+      com.azusachino.hako.core.model.Season.WINTER,
+      ReleaseDate.of(whole.links)?.season(),
+    )
+  }
+
+  private fun dated(item: Item, date: ReleaseDate): Item =
+    item.copy(
+      links = item.links.map { it.copy(confirmed = it.confirmed!!.copy(releaseDate = date)) },
+    )
 
   @Test
   fun rule15_differentWorksAreNeitherOfferedNorLinkedByRule14() {

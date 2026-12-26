@@ -62,6 +62,12 @@ data class RemoteEntry(
   val isbn: String? = null,
   /** Episodes, chapters or pages, when the tracker's entry says (Rule 14's guard 4). */
   val total: Int? = null,
+  /**
+   * AC-95: the work's release date, display data on the same terms as [coverUrl] — no sync, match
+   * or merge rule reads it. It can be partial (year, year-month or full date), is never padded with
+   * an invented month or day, and an unreadable or empty one is absent.
+   */
+  val releaseDate: ReleaseDate? = null,
 )
 
 /** Why a tracker call failed; the engine reacts to the case, not to a message. */

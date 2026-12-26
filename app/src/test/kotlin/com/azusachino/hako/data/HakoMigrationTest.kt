@@ -209,6 +209,86 @@ class HakoMigrationTest {
     }
   }
 
+  /**
+   * v8 → v9 (AC-95): a link's confirmed entry gains a nullable release date and every row in every
+   * table survives with its value unchanged.
+   */
+  @Test
+  fun v8GivesEveryConfirmationRoomForItsReleaseDate() = runTest {
+    helper.createDatabase(8).use { connection ->
+      connection.execSQL(
+        "INSERT INTO items (id, title, kind, status, progress, total, statusChangedAt, updatedAt) " +
+          "VALUES ('a1', 'A', 'ANIME', 'CURRENT', 3, NULL, 0, 0)",
+      )
+      connection.execSQL(
+        "INSERT INTO links (itemId, tracker, remoteId, `offset`, missing, confirmed_remoteId, " +
+          "confirmed_status, confirmed_progress, confirmed_updatedAt) " +
+          "VALUES ('a1', 'BANGUMI', '1', 0, 0, '1', 'CURRENT', 3, 0)",
+      )
+      connection.execSQL(
+        "INSERT INTO owed_writes (itemId, tracker, status, progress, exact, attempts) " +
+          "VALUES ('a1', 'BANGUMI', 'CURRENT', 3, 0, 0)",
+      )
+      connection.execSQL(
+        "INSERT INTO inbox (tracker, remoteId, title, kind, status, progress, updatedAt, ignored) " +
+          "VALUES ('ANILIST', '2', 'B', 'ANIME', 'PLANNING', 0, 0, 0)",
+      )
+      connection.execSQL(
+        "INSERT INTO sign_in_state (tracker, signedOut) VALUES ('HARDCOVER', 1)",
+      )
+      connection.execSQL(
+        "INSERT INTO activity_log (timestamp, itemId, itemTitles, kind, source, previousStatus, " +
+          "previousProgress, newStatus, newProgress, delta) " +
+          "VALUES (0, 'a1', '|||', 'ANIME', 'LOCAL', 'CURRENT', 2, 'CURRENT', 3, 1)",
+      )
+      connection.execSQL(
+        "INSERT INTO merges (droppedId, keptId, record) VALUES ('d1', 'a1', '{}')",
+      )
+      connection.execSQL(
+        "INSERT INTO different_works (tracker, remoteId, otherTracker, otherRemoteId) " +
+          "VALUES ('BANGUMI', '1', 'ANILIST', '2')",
+      )
+    }
+
+    helper.runMigrationsAndValidate(9, listOf(HakoMigrations.MIGRATION_8_9)).use { migrated ->
+      val tables =
+        listOf(
+          "items",
+          "links",
+          "owed_writes",
+          "inbox",
+          "sign_in_state",
+          "activity_log",
+          "merges",
+          "different_works",
+        )
+      for (table in tables) {
+        migrated.prepare("SELECT COUNT(*) FROM $table").use { row ->
+          assertTrue(row.step())
+          assertEquals("$table kept its row", 1L, row.getLong(0))
+        }
+      }
+      migrated
+        .prepare(
+          "SELECT confirmed_remoteId, confirmed_progress, confirmed_releaseDate FROM links",
+        )
+        .use { row ->
+          assertTrue(row.step())
+          assertEquals("1", row.getText(0))
+          assertEquals(3L, row.getLong(1))
+          assertTrue(row.isNull(2))
+        }
+      migrated.execSQL("UPDATE links SET confirmed_releaseDate = '2020-04-02'")
+      migrated.prepare("SELECT confirmed_releaseDate FROM links").use { row ->
+        assertTrue(row.step())
+        assertEquals(
+          com.azusachino.hako.core.model.ReleaseDate(2020, 4, 2),
+          HakoConverters.releaseDateOf(row.getText(0)),
+        )
+      }
+    }
+  }
+
   private companion object {
     /** The helper deletes and recreates this file per test. */
     const val TEST_DATABASE: String = "hako-migration-test.db"

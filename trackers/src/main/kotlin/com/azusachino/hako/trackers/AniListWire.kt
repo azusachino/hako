@@ -48,7 +48,12 @@ internal data class AniListMedia(
 )
 
 /** `FuzzyDate`: any part can be missing (<https://docs.anilist.co/reference/object/fuzzydate>). */
-@Serializable internal data class AniListFuzzyDate(val year: Int? = null)
+@Serializable
+internal data class AniListFuzzyDate(
+  val year: Int? = null,
+  val month: Int? = null,
+  val day: Int? = null,
+)
 
 /**
  * `MediaCoverImage`: the cover at each size. Its own description says `extraLarge` is the largest

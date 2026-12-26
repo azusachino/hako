@@ -107,6 +107,7 @@ class BackupLibraryTest {
     val confirmed = captured.data.links.single().confirmed
     assertEquals("9780000000002", confirmed?.isbn)
     assertEquals(12, confirmed?.total)
+    assertEquals(com.azusachino.hako.core.model.ReleaseDate(2020, 4, 2), confirmed?.releaseDate)
     val inboxEntry = captured.data.inbox.single()
     assertEquals("https://example.test/inbox.jpg", inboxEntry.coverUrl)
     assertEquals(BackupTitles(romaji = "Romaji Name"), inboxEntry.titles)
@@ -136,6 +137,7 @@ class BackupLibraryTest {
     assertEquals("the v2 file has no ISBN, so none is restored", null, anime.isbn)
     assertEquals(null, captured.data.links.single().confirmed?.isbn)
     assertEquals(null, captured.data.links.single().confirmed?.total)
+    assertEquals(null, captured.data.links.single().confirmed?.releaseDate)
     assertEquals(BackupTitles(), captured.data.inbox.single().titles)
     assertEquals(0, captured.data.activityLog.size)
     assertEquals(2, library().itemCount())
@@ -337,7 +339,9 @@ private fun String.toV2Json(): String {
                         if (confirmed == null) JsonObject(obj)
                         else
                           JsonObject(
-                            obj + ("confirmed" to JsonObject(confirmed - "isbn" - "total")),
+                            obj +
+                              ("confirmed" to
+                                JsonObject(confirmed - "isbn" - "total" - "releaseDate")),
                           )
                       },
                     ),

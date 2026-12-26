@@ -6,6 +6,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Relation
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -457,6 +458,8 @@ class BangumiTracker(
       // subject never carries, so an entry's count a page-count item cannot match reads as
       // incompatible there and goes to triage, never to a wrong merge (docs/spec.md, Rule 14).
       total = subject?.let { it.eps.takeIf { eps -> eps > 0 } ?: it.volumes.takeIf { v -> v > 0 } },
+      // AC-95: `SlimSubject.date`, a `YYYY-MM-DD` string, optional; unreadable or empty is absent.
+      releaseDate = ReleaseDate.parse(subject?.date),
     )
   }
 

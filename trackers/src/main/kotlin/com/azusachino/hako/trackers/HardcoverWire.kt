@@ -85,6 +85,11 @@ internal data class HardcoverBook(
   val id: Int = 0,
   val title: String? = null,
   @SerialName("release_year") val releaseYear: Int? = null,
+  /**
+   * `books.release_date`, read as leniently as `subject` reads it (AC-95): kept as the raw JSON
+   * value so a field Hardcover sends in another type reads as absent instead of failing the list.
+   */
+  @SerialName("release_date") val releaseDate: JsonElement? = null,
   val pages: Int? = null,
   val contributions: List<HardcoverContribution> = emptyList(),
   val image: HardcoverImage? = null,

@@ -37,14 +37,10 @@ data object ExploreScreen : Screen {
 
   /**
    * The season of a year, on both sources: Winter January–March, Spring April–June, Summer
-   * July–September, Fall October–December (`MediaSeason` on AniList uses the same months).
+   * July–September, Fall October–December (`MediaSeason` on AniList uses the same months). AC-95
+   * moves the type to `:core` so a work's release date reads its season through the same enum.
    */
-  enum class Season(val label: String) {
-    WINTER("Winter"),
-    SPRING("Spring"),
-    SUMMER("Summer"),
-    FALL("Fall"),
-  }
+  typealias Season = com.azusachino.hako.core.model.Season
 
   /**
    * One chosen period: a whole [year], or one [season] of it; its label reads `2026` or `Fall 2026`

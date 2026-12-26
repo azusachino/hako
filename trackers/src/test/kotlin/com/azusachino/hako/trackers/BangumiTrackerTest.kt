@@ -4,6 +4,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Relation
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -1312,6 +1313,41 @@ class BangumiTrackerTest {
       )
       assertEquals("https://next.bgm.tv/p1/calendar", fake.requests.single().url)
     }
+  }
+
+  /**
+   * AC-95: the collection carries `SlimSubject.date` as a partial release date; a missing or
+   * unreadable date is absent and never fails the rest of the list.
+   */
+  @Test
+  fun collectionCarriesEachWorksReleaseDateAndIgnoresABadOne() {
+    val body =
+      """
+      {"total": 4, "limit": 50, "offset": 0, "data": [
+        {"subject_id": 1, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 1, "name": "A", "name_cn": "", "date": "2020-04-02"}},
+        {"subject_id": 2, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 2, "name": "B", "name_cn": ""}},
+        {"subject_id": 3, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 3, "name": "C", "name_cn": "", "date": "not-a-date"}},
+        {"subject_id": 4, "type": 2, "ep_status": 1, "updated_at": "2026-01-01T00:00:00Z",
+         "subject": {"id": 4, "name": "D", "name_cn": "", "date": "2021"}}
+      ]}
+      """
+        .trimIndent()
+    val fake =
+      FakeBangumi(
+        Reply.Http(HttpStatusCode.OK, fixture("me.json")),
+        Reply.Http(HttpStatusCode.OK, body),
+      )
+
+    val entries = ok(runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) })
+
+    assertEquals(listOf("1", "2", "3", "4"), entries.map { it.remoteId })
+    assertEquals(ReleaseDate(2020, 4, 2), entries[0].releaseDate)
+    assertEquals(null, entries[1].releaseDate)
+    assertEquals(null, entries[2].releaseDate)
+    assertEquals(ReleaseDate(2021), entries[3].releaseDate)
   }
 
   private fun json(text: String): JsonElement = Json.parseToJsonElement(text)

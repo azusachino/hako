@@ -100,6 +100,11 @@ internal data class BangumiSlimSubject(
   val eps: Int = 0,
   val volumes: Int = 0,
   val images: BangumiImages? = null,
+  /**
+   * `SlimSubject.date`: the release date, `YYYY-MM-DD`, optional
+   * (<https://bangumi.github.io/api/>).
+   */
+  val date: String? = null,
 )
 
 /**
