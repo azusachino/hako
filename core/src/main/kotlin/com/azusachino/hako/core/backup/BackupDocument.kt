@@ -2,6 +2,7 @@ package com.azusachino.hako.core.backup
 
 import com.azusachino.hako.core.activity.ActivitySource
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import java.time.Instant
@@ -173,6 +174,8 @@ data class BackupEntry(
   val isbn: String? = null,
   /** Episodes, chapters or pages, when the tracker's entry says (Rule 14's guard 4). */
   val total: Int? = null,
+  /** AC-95's partial release date; a backup written before it arrived reads as absent. */
+  val releaseDate: ReleaseDate? = null,
 )
 
 /** AC-26's names per language, copied rather than shared so the document stays its own model. */

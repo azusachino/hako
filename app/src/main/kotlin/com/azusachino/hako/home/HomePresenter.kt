@@ -16,7 +16,6 @@ import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.Library
 import com.azusachino.hako.data.LinkSync
-import com.azusachino.hako.data.canContinue
 import com.azusachino.hako.data.progressLabel
 import com.azusachino.hako.duplicates.DuplicatesScreen
 import com.azusachino.hako.explore.ExploreCalendar
@@ -120,8 +119,8 @@ class HomePresenter(
     var calendarDays by remember(calendar) { mutableStateOf(calendar.cached()) }
     var today by remember(clock) { mutableStateOf(LocalDate.now(clock).dayOfWeek.value) }
     val hasEligibleAnime =
-      library?.items?.any {
-        it.canContinue() && it.kind == Kind.ANIME && it.link(TrackerId.BANGUMI) != null
+      library?.inProgress()?.any {
+        it.kind == Kind.ANIME && it.link(TrackerId.BANGUMI) != null
       } == true
     val shouldReadCalendar = bangumiEnabled == true && hasEligibleAnime
     val isActive = LocalRecordLifecycle.current.isActive
@@ -201,8 +200,7 @@ class HomePresenter(
  * to the title, so the desk never reorders itself between two reads of the same library.
  */
 private fun Library.desk(airingTodayIds: Set<String>): List<HomeScreen.Card> =
-  items
-    .filter { it.canContinue() }
+  inProgress()
     .sortedWith(
       compareByDescending<Item> { it.airsToday(airingTodayIds) }
         .thenByDescending { it.updatedAt }

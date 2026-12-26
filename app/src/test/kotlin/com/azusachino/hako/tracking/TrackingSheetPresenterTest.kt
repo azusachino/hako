@@ -7,6 +7,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerFailure
@@ -398,6 +399,72 @@ class TrackingSheetPresenterTest {
       cancelAndIgnoreRemainingEvents()
     }
   }
+
+  /** AC-95: an undated re-bind to the same remote work keeps the date already confirmed. */
+  @Test
+  fun anUndatedReBindToTheSameEntryKeepsTheKnownDate() = runTest {
+    val repository = repository()
+    addItem(repository)
+    val date = ReleaseDate(2020, 4, 2)
+    repository.save(datingBangumi(repository, date))
+    bangumi.entry = RemoteEntry(REMOTE_ID, Status.CURRENT, 6, NOW)
+
+    presenter(repository).test {
+      val state = awaitState {
+        it.rows.firstOrNull { it.tracker == TrackerId.BANGUMI }?.progress == 5
+      }
+
+      state.eventSink(TrackingSheet.Event.Bind(TrackerId.BANGUMI, REMOTE_ID))
+      awaitState { it.rows.firstOrNull { it.tracker == TrackerId.BANGUMI }?.progress == 6 }
+
+      val link = repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!
+      assertEquals(REMOTE_ID, link.remoteId)
+      assertEquals(date, link.confirmed!!.releaseDate)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  /** AC-95: a re-bind to another remote work must not keep the old work's date. */
+  @Test
+  fun aReBindToADifferentEntryDoesNotKeepTheOldWorksDate() = runTest {
+    val repository = repository()
+    addItem(repository)
+    repository.save(datingBangumi(repository, ReleaseDate(2020, 4, 2)))
+    bangumi.entry = RemoteEntry("bangumi-2", Status.CURRENT, 6, NOW)
+
+    presenter(repository).test {
+      val state = awaitState {
+        it.rows.firstOrNull { it.tracker == TrackerId.BANGUMI }?.progress == 5
+      }
+
+      state.eventSink(TrackingSheet.Event.Bind(TrackerId.BANGUMI, "bangumi-2"))
+      awaitState {
+        it.rows.firstOrNull { it.tracker == TrackerId.BANGUMI }?.remoteId == "bangumi-2"
+      }
+
+      val link = repository.state().item(ITEM_ID)!!.link(TrackerId.BANGUMI)!!
+      assertEquals("bangumi-2", link.remoteId)
+      assertNull(link.confirmed!!.releaseDate)
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
+  private suspend fun datingBangumi(repository: HakoRepository, date: ReleaseDate) =
+    repository.state().let { state ->
+      val item = state.item(ITEM_ID)!!
+      state.withItem(
+        item.copy(
+          links =
+            item.links.map {
+              if (it.tracker == TrackerId.BANGUMI) {
+                it.copy(confirmed = it.confirmed!!.copy(releaseDate = date))
+              } else {
+                it
+              }
+            },
+        ),
+      )
+    }
 
   /** Rule 11 and AC-64: `Unlink` removes the link and no tracker hears about it. */
   @Test

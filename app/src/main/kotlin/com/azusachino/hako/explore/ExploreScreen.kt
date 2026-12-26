@@ -37,23 +37,17 @@ data object ExploreScreen : Screen {
 
   /**
    * The season of a year, on both sources: Winter January–March, Spring April–June, Summer
-   * July–September, Fall October–December (`MediaSeason` on AniList uses the same months).
+   * July–September, Fall October–December (`MediaSeason` on AniList uses the same months). AC-95
+   * moves the type to `:core` so a work's release date reads its season through the same enum.
    */
-  enum class Season(val label: String) {
-    WINTER("Winter"),
-    SPRING("Spring"),
-    SUMMER("Summer"),
-    FALL("Fall"),
-  }
+  typealias Season = com.azusachino.hako.core.model.Season
 
   /**
    * One chosen period: a whole [year], or one [season] of it; its label reads `2026` or `Fall 2026`
-   * on the menu button and in the section title.
+   * on the menu button and in the section title. AC-96 moves the type to `:core` so Collection and
+   * Explore share it.
    */
-  data class Period(val year: Int, val season: Season? = null) {
-    val label: String
-      get() = season?.let { "${it.label} $year" } ?: year.toString()
-  }
+  typealias Period = com.azusachino.hako.core.model.PeriodFilter.Year
 
   data class State(
     /** The loaded cards, in the tracker's ranked order, one page after another. */

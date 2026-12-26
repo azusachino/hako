@@ -1,6 +1,7 @@
 package com.azusachino.hako.shell
 
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.PeriodFilter
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.settings.CollectionTab
 import com.azusachino.hako.settings.CollectionViewMode
@@ -41,10 +42,29 @@ data object CollectionScreen : Screen {
     /** AC-89: whether the *All* tab lets completed works back in for this visit. */
     val showCompleted: Boolean = false,
     /**
-     * AC-89: completed works that match the current *All* search while they are hidden, so an empty
-     * result can say they exist and offer to show them.
+     * AC-96: the release period chosen on the shelf, or `null` for *Any time* — a year, one of its
+     * seasons, or *No date*. It lasts for the visit only.
+     */
+    val period: PeriodFilter? = null,
+    /** AC-96: the years that exist in the library under the chosen kind, newest first. */
+    val years: List<Int> = emptyList(),
+    /** AC-96: some work under the chosen kind carries no release date, so *No date* is offered. */
+    val hasUndated: Boolean = false,
+    /**
+     * AC-96: the shelf is empty only because of [period] — clearing it would draw works in the
+     * current tab, kind and search — so the empty state says so and offers to clear the period.
+     */
+    val emptyByPeriod: Boolean = false,
+    /**
+     * AC-89 and AC-96: completed works inside the chosen [period] that match the current *All*
+     * search while they are hidden, so an empty result can say they exist and offer to show them.
      */
     val hiddenCompletedMatches: Int = 0,
+    /**
+     * AC-96: the shelf is empty, and only showing completed works *and* clearing [period] would
+     * draw a work, so the empty state says so and offers both actions.
+     */
+    val needsShowCompletedAndClearPeriod: Boolean = false,
     /**
      * AC-65: how many items each pill tab holds under the current [kind], so a count is never a
      * promise the tab does not keep once tapped.
@@ -106,6 +126,12 @@ data object CollectionScreen : Screen {
 
     /** AC-89: *Show completed* was toggled on the shelf for this visit. */
     data class SetShowCompleted(val show: Boolean) : Event
+
+    /**
+     * AC-96: the period menu chose a year, a season or *No date*, or `null` for *Any time*; the
+     * period chip's clear emits `null` too. The choice lasts for the visit only.
+     */
+    data class SelectPeriod(val period: PeriodFilter?) : Event
 
     /** AC-57 and AC-63: an entry opens the item's own screen. */
     data class OpenItem(val itemId: String) : Event
