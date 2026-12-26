@@ -85,6 +85,9 @@ class CollectionPresenter(
     var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var chosenSort by rememberSaveable { mutableStateOf<SortOrder?>(null) }
+    // AC-89: completed works are hidden in *All* until *Show completed* is tapped, and the choice
+    // lasts for the visit only (never stored).
+    var showCompleted by rememberSaveable { mutableStateOf(false) }
     val tab = chosenTab ?: settings.collectionTab
     val sort = chosenSort ?: settings.sortOrder
     val settled = library ?: Library()
@@ -104,8 +107,12 @@ class CollectionPresenter(
       query = query,
       sort = sort,
       viewMode = settings.collectionViewMode,
-      counts = settled.counts(kind),
-      entries = settled.shelf(tab, kind, query, sort),
+      gridSize = settings.gridSize,
+      progressBadges = settings.progressBadges,
+      showCompleted = showCompleted,
+      hiddenCompletedMatches = settled.hiddenCompletedMatches(tab, kind, query, showCompleted),
+      counts = settled.counts(kind, showCompleted),
+      entries = settled.shelf(tab, kind, query, sort, showCompleted),
       refreshing = refreshing,
       loaded = library != null,
       eventSink = { event ->
@@ -118,6 +125,12 @@ class CollectionPresenter(
             // AC-66: the view mode is the owner's, not this visit's — it is written where the
             // settings sections write, so a cold start opens on what was chosen.
             scope.launch { store.update { it.copy(collectionViewMode = event.mode) } }
+          is CollectionScreen.Event.SelectGridSize ->
+            // AC-47 and AC-89: written where Settings -> Collection writes, so both agree.
+            scope.launch { store.update { it.copy(gridSize = event.gridSize) } }
+          is CollectionScreen.Event.SetProgressBadges ->
+            scope.launch { store.update { it.copy(progressBadges = event.enabled) } }
+          is CollectionScreen.Event.SetShowCompleted -> showCompleted = event.show
           is CollectionScreen.Event.OpenItem -> navigator.goTo(ItemScreen(event.itemId))
           is CollectionScreen.Event.SetStatus ->
             scope.launch { repository.log(event.itemId, status = event.status) }
@@ -136,24 +149,44 @@ class CollectionPresenter(
 }
 
 /**
- * AC-65: the tab counts, each the number of items that tab would show under [kind], so the counts
- * narrow live with the kind filter and a count is never a promise the tab does not keep.
+ * AC-65 and AC-89: the tab counts, each the number of items that tab would show under [kind], so
+ * the counts narrow live with the kind filter and *All* counts only what it shows — completed works
+ * included only while [showCompleted] is on. The search text does not change the counts.
  */
-private fun Library.counts(kind: Kind?): Map<CollectionTab, Int> =
-  CollectionTab.entries.associateWith { tab -> items.count { tab.holds(it) && it.holds(kind) } }
+private fun Library.counts(kind: Kind?, showCompleted: Boolean): Map<CollectionTab, Int> =
+  CollectionTab.entries.associateWith { tab ->
+    items.count { tab.holds(it, showCompleted) && it.holds(kind) }
+  }
 
 /**
- * AC-65: the selected tab's entries, narrowed by the kind filter and the inline search, ordered by
- * the chosen sort.
+ * AC-89: completed works that match the current *All* search while completed works are hidden, so
+ * an empty result can say they exist and offer to show them instead of claiming nothing matched.
+ */
+private fun Library.hiddenCompletedMatches(
+  tab: CollectionTab,
+  kind: Kind?,
+  query: String,
+  showCompleted: Boolean,
+): Int {
+  if (tab != CollectionTab.ALL || showCompleted || query.isBlank()) return 0
+  return items.count {
+    it.status == Status.COMPLETED && it.holds(kind) && it.matches(this, query)
+  }
+}
+
+/**
+ * AC-65 and AC-89: the selected tab's entries, narrowed by the kind filter and the inline search,
+ * ordered by the chosen sort; *All* leaves out completed works unless [showCompleted] is on.
  */
 private fun Library.shelf(
   tab: CollectionTab,
   kind: Kind?,
   query: String,
   order: SortOrder,
+  showCompleted: Boolean,
 ): List<CollectionScreen.Entry> =
   items
-    .filter { tab.holds(it) && it.holds(kind) && it.matches(this, query) }
+    .filter { tab.holds(it, showCompleted) && it.holds(kind) && it.matches(this, query) }
     .sortedWith(order.order(this))
     .map { item ->
       CollectionScreen.Entry(
@@ -167,10 +200,13 @@ private fun Library.shelf(
       )
     }
 
-/** AC-65: `All` holds everything; a status tab holds its own status only. */
-private fun CollectionTab.holds(item: Item): Boolean =
+/**
+ * AC-65 and AC-89: `All` holds everything except completed works while they are hidden; the
+ * *Completed* tab always holds its own status; every other status tab holds its status only.
+ */
+private fun CollectionTab.holds(item: Item, showCompleted: Boolean): Boolean =
   when (this) {
-    CollectionTab.ALL -> true
+    CollectionTab.ALL -> showCompleted || item.status != Status.COMPLETED
     CollectionTab.CURRENT -> item.status == Status.CURRENT
     CollectionTab.PLANNING -> item.status == Status.PLANNING
     CollectionTab.COMPLETED -> item.status == Status.COMPLETED
