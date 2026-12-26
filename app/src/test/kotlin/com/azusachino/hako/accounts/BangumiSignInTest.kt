@@ -6,6 +6,7 @@ import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Relation
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
+import com.azusachino.hako.core.model.SyncState
 import com.azusachino.hako.core.model.Tracker
 import com.azusachino.hako.core.model.TrackerFailure
 import com.azusachino.hako.core.model.TrackerId
@@ -13,11 +14,13 @@ import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.core.model.Viewer
 import com.azusachino.hako.data.FakeScheduler
 import com.azusachino.hako.data.HakoDatabase
+import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.NOW
 import com.azusachino.hako.data.TokenGrant
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.data.newDatabase
 import com.azusachino.hako.data.newRepository
+import com.azusachino.hako.sync.SyncScheduler
 import com.azusachino.hako.trackers.BangumiAuth
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -34,6 +37,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -56,6 +61,7 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class BangumiSignInTest {
   private lateinit var database: HakoDatabase
+  private lateinit var directory: File
   private lateinit var tokens: TokenStore
   private lateinit var endpoint: FakeTokenEndpoint
 
@@ -63,7 +69,8 @@ class BangumiSignInTest {
   fun setUp() {
     val context = RuntimeEnvironment.getApplication()
     database = newDatabase(context)
-    tokens = TokenStore(File(context.filesDir, "tokens-${UUID.randomUUID()}"))
+    directory = File(context.filesDir, "tokens-${UUID.randomUUID()}")
+    tokens = TokenStore(directory)
     endpoint = FakeTokenEndpoint()
   }
 
@@ -81,11 +88,15 @@ class BangumiSignInTest {
       clock = clock,
     )
 
-  private fun accountSignIn(bangumi: Tracker, session: BangumiSession = session()): AccountSignIn =
+  private fun accountSignIn(
+    bangumi: Tracker,
+    session: BangumiSession = session(),
+    repository: HakoRepository = newRepository(database, FakeScheduler(), tokens = tokens),
+  ): AccountSignIn =
     AccountSignIn(
       trackers = mapOf(TrackerId.BANGUMI to bangumi),
       tokenStore = tokens,
-      repository = newRepository(database, FakeScheduler(), tokens = tokens),
+      repository = repository,
       aniListClientId = null,
       bangumi = session,
     )
@@ -182,7 +193,7 @@ class BangumiSignInTest {
     endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
     val viewer = RecordingBangumi(TrackerResult.Ok(Viewer("test-viewer")))
 
-    val result = RefreshingBangumi(viewer, session()).viewer(ACCESS_TOKEN)
+    val result = RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
 
     assertEquals(TrackerResult.Ok(Viewer("test-viewer")), result)
     assertEquals(listOf(NEW_ACCESS_TOKEN), viewer.tokens)
@@ -203,7 +214,7 @@ class BangumiSignInTest {
     endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
     val viewer = RecordingBangumi(TrackerResult.Ok(Viewer("test-viewer")))
 
-    RefreshingBangumi(viewer, session()).viewer(ACCESS_TOKEN)
+    RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
 
     assertEquals(listOf(ACCESS_TOKEN), viewer.tokens)
     assertTrue(endpoint.forms.isEmpty())
@@ -224,7 +235,7 @@ class BangumiSignInTest {
         TrackerResult.Ok(Viewer("test-viewer")),
       )
 
-    val result = RefreshingBangumi(viewer, session()).viewer(ACCESS_TOKEN)
+    val result = RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
 
     assertEquals(TrackerResult.Ok(Viewer("test-viewer")), result)
     assertEquals(listOf(ACCESS_TOKEN, NEW_ACCESS_TOKEN), viewer.tokens)
@@ -242,9 +253,9 @@ class BangumiSignInTest {
     tokens.saveGrant(TrackerId.BANGUMI, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
     endpoint.answer("", HttpStatusCode.Unauthorized)
     val viewer = RecordingBangumi(TrackerResult.Failed(TrackerFailure.Unauthorized))
-    val signIn = accountSignIn(RefreshingBangumi(viewer, session()))
+    val signIn = accountSignIn(RefreshingTracker(viewer, session()))
 
-    val result = RefreshingBangumi(viewer, session()).viewer(ACCESS_TOKEN)
+    val result = RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
 
     assertEquals(TrackerResult.Failed(TrackerFailure.Unauthorized), result)
     assertNull(tokens.grant(TrackerId.BANGUMI))
@@ -312,6 +323,164 @@ class BangumiSignInTest {
     assertEquals(listOf(ACCESS_TOKEN, NEW_ACCESS_TOKEN), second.tokens)
   }
 
+  @Test
+  fun signOutDuringInFlightRefreshLeavesNothingStored() = runBlocking {
+    tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.BANGUMI, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
+    val session = session()
+    val viewer = RecordingBangumi()
+    val signIn = accountSignIn(RefreshingTracker(viewer, session), session)
+
+    endpoint.hold()
+    val refreshCall =
+      async(start = CoroutineStart.UNDISPATCHED) {
+        RefreshingTracker(viewer, session).viewer(ACCESS_TOKEN)
+      }
+    endpoint.awaitFirstRequest()
+    // Sign-out does not wait for the held refresh.
+    signIn.signOut(TrackerId.BANGUMI)
+    endpoint.release()
+
+    assertEquals(TrackerResult.Failed(TrackerFailure.Unauthorized), refreshCall.await())
+    assertNull(tokens.token(TrackerId.BANGUMI))
+    assertNull(tokens.grant(TrackerId.BANGUMI))
+    assertTrue("a deleted account must not be called", viewer.tokens.isEmpty())
+  }
+
+  @Test
+  fun browserSignInOverAnOldGrantReplacesThePairBeforeDrainStarts() = runTest {
+    tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.BANGUMI, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
+
+    var tokenAtDrain: String? = null
+    var grantAtDrain: TokenGrant? = null
+    val observingScheduler =
+      object : SyncScheduler {
+        override fun enqueueDrain() {
+          tokenAtDrain = tokens.token(TrackerId.BANGUMI)
+          grantAtDrain = tokens.grant(TrackerId.BANGUMI)
+        }
+
+        override fun enqueueDrain(delay: kotlin.time.Duration) = Unit
+
+        override fun enqueuePullNow() = Unit
+
+        override fun ensurePeriodicPull() = Unit
+      }
+    val session = session()
+    val wrapped = RefreshingTracker(RecordingBangumi(), session)
+    val repo =
+      newRepository(
+        database = database,
+        scheduler = observingScheduler,
+        trackers = mapOf(TrackerId.BANGUMI to wrapped),
+        tokens = tokens,
+      )
+    repo.save(SyncState(signedOut = setOf(TrackerId.BANGUMI)))
+    val signIn = accountSignIn(wrapped, session, repo)
+
+    val authorizeUrl = checkNotNull(signIn.beginBangumiSignIn())
+    val result = signIn.signInWithBangumiRedirect("code=$CODE&state=${stateOf(authorizeUrl)}")
+
+    assertEquals(SignInResult.SignedIn("test-viewer"), result)
+    assertEquals(NEW_ACCESS_TOKEN, tokenAtDrain)
+    assertEquals(NEW_REFRESH_TOKEN, grantAtDrain?.refreshToken)
+  }
+
+  @Test
+  fun refusedNewTokenIsRejectedEvenWhenAValidTokenIsStored() = runTest {
+    val originalGrant = TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofDays(3)))
+    tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.BANGUMI, originalGrant)
+    endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
+    val session = session()
+    // Only the stored token is accepted: the candidate the exchange returns is refused.
+    val viewer =
+      RecordingBangumi(
+        TrackerResult.Failed(TrackerFailure.Unauthorized),
+        TrackerResult.Ok(Viewer("stored-viewer")),
+      )
+    val signIn = accountSignIn(RefreshingTracker(viewer, session), session)
+
+    val authorizeUrl = checkNotNull(signIn.beginBangumiSignIn())
+    val result = signIn.signInWithBangumiRedirect("code=$CODE&state=${stateOf(authorizeUrl)}")
+
+    assertEquals(SignInResult.Rejected, result)
+    assertEquals(listOf(NEW_ACCESS_TOKEN), viewer.tokens)
+    assertEquals(ACCESS_TOKEN, tokens.token(TrackerId.BANGUMI))
+    assertEquals(originalGrant, tokens.grant(TrackerId.BANGUMI))
+  }
+
+  @Test
+  fun cancellationDuringRefreshStillStoresThePair() = runBlocking {
+    tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.BANGUMI, TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1))))
+    endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
+    val session = session()
+
+    endpoint.hold()
+    val job =
+      launch(start = CoroutineStart.UNDISPATCHED) {
+        RefreshingTracker(RecordingBangumi(), session).viewer(ACCESS_TOKEN)
+      }
+    endpoint.awaitFirstRequest()
+    // Cancel the caller while the answer is still in flight, then let it arrive.
+    val cancelTask = launch { job.cancelAndJoin() }
+    endpoint.release()
+    cancelTask.join()
+
+    assertEquals(NEW_ACCESS_TOKEN, tokens.token(TrackerId.BANGUMI))
+    assertEquals(
+      TokenGrant(NEW_REFRESH_TOKEN, NOW.plusSeconds(EXPIRES_IN)),
+      tokens.grant(TrackerId.BANGUMI),
+    )
+  }
+
+  @Test
+  fun newRefreshTokenReachesDiskBeforeNewAccessTokenIsUsed() = runTest {
+    val originalGrant = TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofHours(1)))
+    tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.BANGUMI, originalGrant)
+    endpoint.answer(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN))
+
+    // A grant that cannot be written (its temporary file is a directory) must stop the refresh
+    // before the new access token is stored.
+    val blocker = File(directory, "bangumi.grant.tmp")
+    assertTrue(blocker.mkdirs())
+    val failed = runCatching {
+      RefreshingTracker(RecordingBangumi(), session()).viewer(ACCESS_TOKEN)
+    }
+    assertTrue(failed.isFailure)
+    assertEquals(ACCESS_TOKEN, tokens.token(TrackerId.BANGUMI))
+    assertEquals(originalGrant, tokens.grant(TrackerId.BANGUMI))
+    assertTrue(blocker.delete())
+
+    val viewer = RecordingBangumi()
+    RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
+
+    assertEquals(listOf(NEW_ACCESS_TOKEN), viewer.tokens)
+    assertEquals(NEW_REFRESH_TOKEN, tokens.grant(TrackerId.BANGUMI)?.refreshToken)
+  }
+
+  @Test
+  fun transientRefreshAfterUnauthorizedDoesNotSignOut() = runTest {
+    val originalGrant = TokenGrant(REFRESH_TOKEN, NOW.plus(Duration.ofDays(3)))
+    tokens.save(TrackerId.BANGUMI, ACCESS_TOKEN)
+    tokens.saveGrant(TrackerId.BANGUMI, originalGrant)
+    endpoint.answer("", HttpStatusCode.ServiceUnavailable)
+    val viewer = RecordingBangumi(TrackerResult.Failed(TrackerFailure.Unauthorized))
+
+    val result = RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
+
+    // Rule 10 signs a tracker out on Unauthorized only.
+    assertEquals(TrackerResult.Failed(TrackerFailure.Transient), result)
+    assertEquals(listOf(ACCESS_TOKEN), viewer.tokens)
+    assertEquals(ACCESS_TOKEN, tokens.token(TrackerId.BANGUMI))
+    assertEquals(originalGrant, tokens.grant(TrackerId.BANGUMI))
+  }
+
   /**
    * hako#32: starts the first caller undispatched so it acquires the refresh mutex immediately,
    * waits until its HTTP request reaches the mock endpoint and parks on the gate, then starts the
@@ -327,12 +496,12 @@ class BangumiSignInTest {
       endpoint.hold()
       val firstCall =
         async(start = CoroutineStart.UNDISPATCHED) {
-          RefreshingBangumi(first, session).viewer(ACCESS_TOKEN)
+          RefreshingTracker(first, session).viewer(ACCESS_TOKEN)
         }
       endpoint.awaitFirstRequest()
       val secondCall =
         async(start = CoroutineStart.UNDISPATCHED) {
-          RefreshingBangumi(second, session).viewer(ACCESS_TOKEN)
+          RefreshingTracker(second, session).viewer(ACCESS_TOKEN)
         }
       endpoint.release()
       awaitAll(firstCall, secondCall)

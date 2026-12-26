@@ -9,7 +9,6 @@ import com.azusachino.hako.core.model.TrackerResult
 import com.azusachino.hako.data.HakoRepository
 import com.azusachino.hako.data.TokenStore
 import com.azusachino.hako.trackers.HardcoverAuth
-import com.azusachino.hako.trackers.HardcoverTokens
 import java.security.SecureRandom
 import java.util.Base64
 import kotlinx.coroutines.NonCancellable
@@ -102,35 +101,26 @@ class AccountSignIn(
    * too, because the app could not check the token rather than knowing it is bad.
    */
   suspend fun signIn(tracker: TrackerId, token: String): SignInResult =
-    signIn(tracker, token, hardcoverTokens = null)
+    signIn(tracker, token, issued = null)
 
   private suspend fun signIn(
     tracker: TrackerId,
     token: String,
-    hardcoverTokens: HardcoverTokens?,
+    issued: IssuedTokens?,
   ): SignInResult {
     val pasted = token.trim()
     if (pasted.isEmpty()) return SignInResult.Rejected
     val client = trackers[tracker] ?: return SignInResult.Unchecked
     val viewer =
-      if (client is RefreshingHardcover) client.validateViewer(pasted) else client.viewer(pasted)
+      if (client is RefreshingTracker) client.validateViewer(pasted) else client.viewer(pasted)
     return when (viewer) {
-      is TrackerResult.Failed ->
-        when (viewer.failure) {
-          TrackerFailure.Unauthorized,
-          is TrackerFailure.Rejected -> SignInResult.Rejected
-          TrackerFailure.Transient,
-          is TrackerFailure.RateLimited -> SignInResult.Unchecked
-        }
+      is TrackerResult.Failed -> viewer.failure.signInResult()
       is TrackerResult.Ok -> {
-        if (tracker == TrackerId.HARDCOVER) {
-          if (hardcover != null) {
-            hardcover.replace(pasted, hardcoverTokens)
-          } else {
-            tokenStore.deleteGrant(TrackerId.HARDCOVER)
-            tokenStore.save(TrackerId.HARDCOVER, pasted)
-          }
+        val grant = grantOf(tracker)
+        if (grant != null) {
+          grant.replace(pasted, issued)
         } else {
+          tokenStore.deleteGrant(tracker)
           tokenStore.save(tracker, pasted)
         }
         // AC-4: a tracker a 401 marked signed out now gets its owed writes retried.
@@ -140,6 +130,21 @@ class AccountSignIn(
       }
     }
   }
+
+  private fun grantOf(tracker: TrackerId): RotatingGrant? =
+    when (tracker) {
+      TrackerId.BANGUMI -> bangumi?.grant
+      TrackerId.HARDCOVER -> hardcover?.grant
+      TrackerId.ANILIST -> null
+    }
+
+  private fun TrackerFailure.signInResult(): SignInResult =
+    when (this) {
+      TrackerFailure.Unauthorized,
+      is TrackerFailure.Rejected -> SignInResult.Rejected
+      TrackerFailure.Transient,
+      is TrackerFailure.RateLimited -> SignInResult.Unchecked
+    }
 
   /** AC-3: the browser's redirect fragment, validated with `viewer` exactly like a pasted token. */
   suspend fun signInWithRedirect(fragment: String?): SignInResult {
@@ -178,7 +183,7 @@ class AccountSignIn(
         is BangumiRedirect.Redirect.Code ->
           when {
             session == null || state == null || redirect.state != state -> SignInResult.Mismatched
-            else -> signInWithCode(session, redirect.code)
+            else -> signInWithExchange(TrackerId.BANGUMI, session.exchange(redirect.code))
           }
         is BangumiRedirect.Redirect.Denied -> SignInResult.Rejected
         BangumiRedirect.Redirect.Missing -> SignInResult.Mismatched
@@ -188,23 +193,16 @@ class AccountSignIn(
   }
 
   /**
-   * AC-39: the exchange, then `viewer` on the access token it returned, then storage — the refresh
-   * token and expiry only for a token `viewer` accepted, so a refused exchange leaves nothing.
+   * AC-39 and AC-83: the exchange, then `viewer` on the access token it returned, then storage — so
+   * a refused exchange or token leaves nothing.
    */
-  private suspend fun signInWithCode(session: BangumiSession, code: String): SignInResult =
-    when (val exchange = session.exchange(code)) {
-      is TrackerResult.Failed ->
-        when (exchange.failure) {
-          TrackerFailure.Unauthorized,
-          is TrackerFailure.Rejected -> SignInResult.Rejected
-          TrackerFailure.Transient,
-          is TrackerFailure.RateLimited -> SignInResult.Unchecked
-        }
-      is TrackerResult.Ok -> {
-        val signedIn = signIn(TrackerId.BANGUMI, exchange.value.accessToken)
-        if (signedIn is SignInResult.SignedIn) session.remember(exchange.value)
-        signedIn
-      }
+  private suspend fun signInWithExchange(
+    tracker: TrackerId,
+    exchange: TrackerResult<IssuedTokens>,
+  ): SignInResult =
+    when (exchange) {
+      is TrackerResult.Failed -> exchange.failure.signInResult()
+      is TrackerResult.Ok -> signIn(tracker, exchange.value.accessToken, exchange.value)
     }
 
   /**
@@ -237,7 +235,11 @@ class AccountSignIn(
               attempt == null ||
               redirect.state != attempt.state ||
               redirect.iss != HardcoverAuth.ISSUER -> SignInResult.Mismatched
-            else -> signInWithHardcoverCode(session, redirect.code, attempt.codeVerifier)
+            else ->
+              signInWithExchange(
+                TrackerId.HARDCOVER,
+                session.exchange(redirect.code, attempt.codeVerifier),
+              )
           }
         is HardcoverRedirect.Redirect.Denied -> SignInResult.Rejected
         HardcoverRedirect.Redirect.Missing -> SignInResult.Mismatched
@@ -246,46 +248,25 @@ class AccountSignIn(
     return result
   }
 
-  private suspend fun signInWithHardcoverCode(
-    session: HardcoverSession,
-    code: String,
-    codeVerifier: String,
-  ): SignInResult =
-    when (val exchange = session.exchange(code, codeVerifier)) {
-      is TrackerResult.Failed ->
-        when (exchange.failure) {
-          TrackerFailure.Unauthorized,
-          is TrackerFailure.Rejected -> SignInResult.Rejected
-          TrackerFailure.Transient,
-          is TrackerFailure.RateLimited -> SignInResult.Unchecked
-        }
-      is TrackerResult.Ok ->
-        signIn(
-          tracker = TrackerId.HARDCOVER,
-          token = exchange.value.accessToken,
-          hardcoverTokens = exchange.value,
-        )
-    }
-
   /**
-   * AC-4 and AC-83: signing out deletes local tokens and clears the signed-out flag first under
-   * [NonCancellable] (so leaving the screen cannot abort local cleanup), then revokes Hardcover's
-   * OAuth grant best-effort with a bounded timeout.
+   * AC-4, AC-39 and AC-83: signing out of Bangumi or Hardcover deletes local tokens and clears the
+   * signed-out flag first under [NonCancellable] (so leaving the screen cannot abort local
+   * cleanup), then revokes Hardcover's OAuth grant best-effort with a bounded timeout.
    */
   suspend fun signOut(tracker: TrackerId) {
-    if (tracker == TrackerId.HARDCOVER) {
-      val refreshToken =
-        withContext(NonCancellable) {
-          val token = hardcover?.clearLocal()
-          repository.signOut(tracker)
-          _changes.value += 1
-          token
-        }
-      hardcover?.revokeToken(refreshToken)
-    } else {
+    if (tracker == TrackerId.ANILIST) {
       repository.signOut(tracker)
       _changes.value += 1
+      return
     }
+    val refreshToken =
+      withContext(NonCancellable) {
+        val token = grantOf(tracker)?.clearLocal()
+        repository.signOut(tracker)
+        _changes.value += 1
+        token
+      }
+    if (tracker == TrackerId.HARDCOVER) hardcover?.revokeToken(refreshToken)
   }
 
   private suspend fun name(tracker: TrackerId): String? {

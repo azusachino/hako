@@ -233,12 +233,12 @@ class HardcoverSignInTest {
     endpoint.hold()
     val firstCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(first, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(first, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
     val secondCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(second, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(second, session).viewer(ACCESS_TOKEN)
       }
     endpoint.release()
 
@@ -263,12 +263,12 @@ class HardcoverSignInTest {
     endpoint.hold()
     val firstCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(first, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(first, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
     val secondCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(second, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(second, session).viewer(ACCESS_TOKEN)
       }
     endpoint.release()
 
@@ -286,7 +286,7 @@ class HardcoverSignInTest {
     endpoint.enqueue(
       HardcoverReply.Http("""{"error":"invalid_grant"}""", HttpStatusCode.BadRequest),
     )
-    val hardcover = RefreshingHardcover(RecordingHardcover(), session())
+    val hardcover = RefreshingTracker(RecordingHardcover(), session())
     val repo = repository(hardcover)
     val owed = OwedWrite(status = Status.CURRENT, progress = 42)
     repo.save(
@@ -340,7 +340,7 @@ class HardcoverSignInTest {
       HardcoverReply.Http(tokenAnswer(NEW_ACCESS_TOKEN, NEW_REFRESH_TOKEN)),
     )
     val viewer = RecordingHardcover()
-    val wrapped = RefreshingHardcover(viewer, session())
+    val wrapped = RefreshingTracker(viewer, session())
 
     // Offline, 503, 429: each leaves grant and token untouched and still uses the current token.
     repeat(3) {
@@ -369,7 +369,7 @@ class HardcoverSignInTest {
     endpoint.hold()
     val job =
       launch(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(viewer, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(viewer, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
     // Cancel the caller while Hardcover's response is still in flight, then let the response
@@ -400,7 +400,7 @@ class HardcoverSignInTest {
         },
       )
 
-    val result = RefreshingHardcover(viewer, session()).viewer(ACCESS_TOKEN)
+    val result = RefreshingTracker(viewer, session()).viewer(ACCESS_TOKEN)
 
     assertEquals(TrackerResult.Ok(Viewer("test-reader")), result)
     assertEquals(listOf(NEW_ACCESS_TOKEN), viewer.tokens)
@@ -444,7 +444,7 @@ class HardcoverSignInTest {
         TrackerResult.Ok(Viewer("test-reader")),
         TrackerResult.Failed(TrackerFailure.Unauthorized),
       )
-    val wrapped = RefreshingHardcover(viewer, session())
+    val wrapped = RefreshingTracker(viewer, session())
 
     assertEquals(TrackerResult.Ok(Viewer("test-reader")), wrapped.viewer("pasted-pat-token"))
     assertEquals(
@@ -467,12 +467,12 @@ class HardcoverSignInTest {
     )
     val session = session()
     val viewer = RecordingHardcover(TrackerResult.Ok(Viewer("test-reader")))
-    val signIn = accountSignIn(RefreshingHardcover(viewer, session), session = session)
+    val signIn = accountSignIn(RefreshingTracker(viewer, session), session = session)
 
     endpoint.hold(HardcoverAuth.TOKEN_URL)
     val refreshCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(viewer, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(viewer, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
 
@@ -527,7 +527,7 @@ class HardcoverSignInTest {
         TrackerResult.Ok(Viewer("pasted-reader")),
         TrackerResult.Ok(Viewer("pasted-reader")),
       )
-    val wrapped = RefreshingHardcover(viewer, session)
+    val wrapped = RefreshingTracker(viewer, session)
     val signIn = accountSignIn(wrapped, session = session)
 
     assertEquals(
@@ -565,7 +565,7 @@ class HardcoverSignInTest {
       }
     val session = session()
     val viewer = RecordingHardcover(TrackerResult.Ok(Viewer("new-reader")))
-    val wrapped = RefreshingHardcover(viewer, session)
+    val wrapped = RefreshingTracker(viewer, session)
     val repo =
       newRepository(
         database = database,
@@ -622,7 +622,7 @@ class HardcoverSignInTest {
 
         override suspend fun collection(token: String, kind: Kind) = error("not used")
       }
-    val signIn = accountSignIn(RefreshingHardcover(viewer, session), session = session)
+    val signIn = accountSignIn(RefreshingTracker(viewer, session), session = session)
 
     val result = signIn.signIn(TrackerId.HARDCOVER, "bad-new-token")
 
@@ -681,7 +681,7 @@ class HardcoverSignInTest {
           )
         }
       }
-    val wrapped = RefreshingHardcover(tracker, session)
+    val wrapped = RefreshingTracker(tracker, session)
     val repo = repository(wrapped)
     repo.save(
       SyncState(
@@ -837,12 +837,12 @@ class HardcoverSignInTest {
     )
     val session = session()
     val viewer = RecordingHardcover(TrackerResult.Ok(Viewer("test-reader")))
-    val signIn = accountSignIn(RefreshingHardcover(viewer, session), session = session)
+    val signIn = accountSignIn(RefreshingTracker(viewer, session), session = session)
 
     endpoint.hold(HardcoverAuth.TOKEN_URL)
     val preRefreshCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(viewer, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(viewer, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
     signIn.signOut(TrackerId.HARDCOVER)
@@ -867,7 +867,7 @@ class HardcoverSignInTest {
     endpoint.hold(HardcoverAuth.TOKEN_URL)
     val renewCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(renewViewer, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(renewViewer, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
     signIn.signOut(TrackerId.HARDCOVER)
@@ -886,11 +886,11 @@ class HardcoverSignInTest {
         TrackerResult.Ok(Viewer("newer-reader")),
         TrackerResult.Ok(Viewer("newer-reader")),
       )
-    val newerSignIn = accountSignIn(RefreshingHardcover(newerViewer, session), session = session)
+    val newerSignIn = accountSignIn(RefreshingTracker(newerViewer, session), session = session)
     endpoint.hold(HardcoverAuth.TOKEN_URL)
     val replacedCall =
       async(start = CoroutineStart.UNDISPATCHED) {
-        RefreshingHardcover(newerViewer, session).viewer(ACCESS_TOKEN)
+        RefreshingTracker(newerViewer, session).viewer(ACCESS_TOKEN)
       }
     endpoint.awaitFirstRequest()
     assertEquals(
