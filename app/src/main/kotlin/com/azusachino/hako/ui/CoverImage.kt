@@ -18,7 +18,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import coil3.compose.SubcomposeAsyncImage
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.azusachino.hako.shell.sharedCover
@@ -102,18 +104,39 @@ fun cardCoverUrl(url: String?, cardWidthPx: Int): String? {
     (uri.rawFragment?.let { "#$it" } ?: "")
 }
 
-/** The memory-cache key a card's cover bitmap lives under, the same at every card width. */
-fun cardCoverMemoryKey(url: String): String = "card:$url"
+/**
+ * AC-97: the memory-cache key a card's cover bitmap lives under, following the address the card
+ * loads. Bangumi then has one key for the 400 image and one for the 800, and every other address
+ * has one key at every card width.
+ */
+fun cardCoverMemoryKey(url: String, cardWidthPx: Int): String =
+  "card:${cardCoverUrl(url, cardWidthPx)}"
 
 /** The memory-cache key the detail page's full cover lives under, never the card's key. */
 fun fullCoverMemoryKey(url: String): String = "full:$url"
+
+/**
+ * AC-97: the card image memory holds for [url], wider first, or null when it holds neither. The
+ * detail page uses this as its placeholder key so opening a work from any screen at any grid size
+ * starts from the cached card image, without sharing the full cover's key.
+ */
+fun cardCoverPlaceholderMemoryKey(memoryCache: MemoryCache?, url: String): String? {
+  if (memoryCache == null) return null
+  val wide = cardCoverMemoryKey(url, CARD_WIDE_PX + 1)
+  val narrow = cardCoverMemoryKey(url, CARD_WIDE_PX)
+  return listOf(wide, narrow).distinct().firstOrNull { key ->
+    memoryCache.get(MemoryCache.Key(key)) != null
+  }
+}
 
 /** The one card request builder: the card address, the card memory key and the crossfade. */
 fun cardCoverRequest(context: Context, url: String, cardWidthPx: Int): ImageRequest =
   ImageRequest.Builder(context)
     .data(cardCoverUrl(url, cardWidthPx))
-    .memoryCacheKey(cardCoverMemoryKey(url))
-    .placeholderMemoryCacheKey(cardCoverMemoryKey(url))
+    .memoryCacheKey(cardCoverMemoryKey(url, cardWidthPx))
+    .placeholderMemoryCacheKey(
+      cardCoverPlaceholderMemoryKey(SingletonImageLoader.get(context).memoryCache, url),
+    )
     .crossfade(true)
     .build()
 

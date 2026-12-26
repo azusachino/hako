@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -99,7 +100,7 @@ import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.tracking.TrackingSheet
 import com.azusachino.hako.ui.CoverImage
-import com.azusachino.hako.ui.cardCoverMemoryKey
+import com.azusachino.hako.ui.cardCoverPlaceholderMemoryKey
 import com.azusachino.hako.ui.fullCoverMemoryKey
 
 /**
@@ -200,6 +201,15 @@ internal fun DetailPage(model: DetailPageModel, modifier: Modifier = Modifier) {
       label = "item-toolbar-bar",
     )
   val item = model.item
+  val context = LocalContext.current
+  // AC-97: read memory once per opened work, not on every recomposition, to pick the card image
+  // already cached as the poster's placeholder.
+  val coverPlaceholderKey =
+    remember(model.coverUrl) {
+      model.coverUrl?.let {
+        cardCoverPlaceholderMemoryKey(SingletonImageLoader.get(context).memoryCache, it)
+      }
+    }
 
   Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
@@ -210,7 +220,7 @@ internal fun DetailPage(model: DetailPageModel, modifier: Modifier = Modifier) {
           .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
       contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-      item(key = "header") { Header(model) }
+      item(key = "header") { Header(model, coverPlaceholderKey) }
       if (model.loaded && model.gone) {
         item(key = "gone") { Gone() }
       } else if (model.loaded) {
@@ -295,7 +305,7 @@ internal fun DetailPage(model: DetailPageModel, modifier: Modifier = Modifier) {
  * phone review of 2026-12-20, round 3).
  */
 @Composable
-private fun Header(model: DetailPageModel) {
+private fun Header(model: DetailPageModel, coverPlaceholderKey: String?) {
   // Mihon hoists the gradient colors out of the draw lambda: a `drawWithContent` block is not a
   // composable context, so the background color is read here, once per draw pass.
   val backdropGradientColors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
@@ -305,7 +315,7 @@ private fun Header(model: DetailPageModel) {
         model =
           ImageRequest.Builder(LocalContext.current)
             .data(model.coverUrl)
-            .placeholderMemoryCacheKey(cardCoverMemoryKey(model.coverUrl))
+            .placeholderMemoryCacheKey(coverPlaceholderKey)
             .crossfade(true)
             .build(),
         contentDescription = null,
@@ -330,7 +340,11 @@ private fun Header(model: DetailPageModel) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.Bottom,
       ) {
-        Cover(coverUrl = model.coverUrl, title = model.title)
+        Cover(
+          coverUrl = model.coverUrl,
+          title = model.title,
+          placeholderKey = coverPlaceholderKey,
+        )
         Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
           Text(
             text = model.title,
@@ -406,7 +420,7 @@ private fun InfoRow(icon: @Composable () -> Unit, text: String) {
  * title's first letter when no cover is known.
  */
 @Composable
-private fun Cover(coverUrl: String?, title: String) {
+private fun Cover(coverUrl: String?, title: String, placeholderKey: String?) {
   val coverShape = MaterialTheme.shapes.medium
   val coverKey = LocalCoverTransition.current?.activeKey
   Box(
@@ -431,7 +445,7 @@ private fun Cover(coverUrl: String?, title: String) {
           ImageRequest.Builder(LocalContext.current)
             .data(coverUrl)
             .memoryCacheKey(fullCoverMemoryKey(coverUrl))
-            .placeholderMemoryCacheKey(cardCoverMemoryKey(coverUrl))
+            .placeholderMemoryCacheKey(placeholderKey)
             .crossfade(true)
             .build(),
         contentDescription = title,
