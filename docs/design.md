@@ -144,9 +144,18 @@ moving screens draw in a fixed stack-depth z-order
 element below, §14 slice 5) is deliberately absent here: shared axis carries
 no scale and no shared-element coupling, so the later `SharedTransitionLayout`
 wraps this content without fighting the spec. `CoverImage` uses Coil's
-`crossfade(true)` (`ui/CoverImage.kt`), and there is
-no shared-element yet: the detail page loads the same cover fresh
-(`item/ItemUi.kt:282-288`).
+`crossfade(true)` (`ui/CoverImage.kt`), and since AC-97 cards load Bangumi's
+own card-sized address (`common` `/r/400/`, or `medium` `/r/800/` for cards
+drawn wider than 400 px) through one pure address function and one shared
+request builder, while each card's memory key follows the address it loads
+(`"card:" + cardCoverUrl(url, width)` — one for Bangumi's 400 image and one for
+its 800, one at every width for other addresses). The detail page keeps the
+full stored address for its poster and backdrop, its full-image key never
+shares a card key, and it reads memory once per opened work to point its
+placeholder at whichever card bitmap is cached, wider first, so the
+shared-element flight starts from the cached card image. One `HakoApplication`
+image loader keeps a 500 MB disk cache at Coil's default
+`cacheDir/coil3_disk_cache` for the cover library.
 
 **hako will.** The cover becomes a shared element: a `SharedTransitionLayout`
 wraps the shell's navigable content, every poster/list/home/search card's
@@ -836,7 +845,9 @@ spec text in the same commit per the project rule.
    shell (one for both widths), `LocalCoverTransition` and
    `Modifier.sharedCover` over Collection/Home/Search/Explore cards ↔ detail
    poster, one flight at a time keyed to the tapped card slot, Coil memory cache
-   continuity, and "Remove animations" respected.
+   continuity (AC-97's address-following card key and distinct full key keep
+   the cached card bitmap as the poster's placeholder, wider first), and
+   "Remove animations" respected.
 6. **Pill `TabRow` + stock `ConnectedButtonGroup`.** *(Done.)*
    `ui/components/TabBar.kt` already draws the stock `PrimaryScrollableTabRow`
    with bare unselected labels; `ConnectedButtonGroup.kt` is deleted and Stats

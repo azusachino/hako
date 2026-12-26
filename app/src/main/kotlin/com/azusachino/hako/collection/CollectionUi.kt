@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -71,8 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.azusachino.hako.R
 import com.azusachino.hako.add.label
 import com.azusachino.hako.core.model.Kind
@@ -86,6 +85,7 @@ import com.azusachino.hako.shell.CollectionScreen.Event
 import com.azusachino.hako.shell.LocalCoverTransition
 import com.azusachino.hako.shell.sharedCover
 import com.azusachino.hako.ui.CoverImagePlaceholderTag
+import com.azusachino.hako.ui.cardCoverRequest
 import com.azusachino.hako.ui.components.PeriodDropdownMenu
 import com.azusachino.hako.ui.components.PillTab
 import com.azusachino.hako.ui.components.TabBar
@@ -488,7 +488,7 @@ private fun PosterCard(
   val hasCover = !entry.coverUrl.isNullOrBlank()
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.posterCard")) {
     Column(Modifier.clickable(onClick = onOpen)) {
-      Box(
+      BoxWithConstraints(
         modifier =
           Modifier.fillMaxWidth()
             .aspectRatio(0.65f)
@@ -499,7 +499,7 @@ private fun PosterCard(
         contentAlignment = Alignment.Center,
       ) {
         if (hasCover) {
-          Cover(entry)
+          Cover(entry, constraints.maxWidth)
         } else {
           // AC-94: a tile with no cover names the work in its art area instead of drawing the
           // placeholder icon; the footer gives the title's space to keep the row one height.
@@ -575,7 +575,7 @@ private fun ListTile(
   TonalCard(modifier = Modifier.fillMaxWidth().testTag("collection.listTile")) {
     Row(Modifier.clickable(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.Top) {
       if (!entry.coverUrl.isNullOrBlank()) {
-        Box(
+        BoxWithConstraints(
           modifier =
             Modifier.size(width = 80.dp, height = 120.dp)
               .sharedCover(coverKey, coverShape)
@@ -583,7 +583,7 @@ private fun ListTile(
               .background(MaterialTheme.colorScheme.surfaceVariant)
               .testTag("collection.cover"),
         ) {
-          Cover(entry)
+          Cover(entry, constraints.maxWidth)
         }
         Spacer(Modifier.width(12.dp))
       }
@@ -619,19 +619,13 @@ private fun ListTile(
 
 /** The cover art, or one small media icon on the tonal surface where none was confirmed (AC-29). */
 @Composable
-private fun Cover(entry: CollectionScreen.Entry) {
+private fun Cover(entry: CollectionScreen.Entry, cardWidthPx: Int) {
   val context = LocalContext.current
   if (entry.coverUrl.isNullOrBlank()) {
     Placeholder()
   } else {
     SubcomposeAsyncImage(
-      model =
-        ImageRequest.Builder(context)
-          .data(entry.coverUrl)
-          .memoryCacheKey(entry.coverUrl)
-          .placeholderMemoryCacheKey(entry.coverUrl)
-          .crossfade(true)
-          .build(),
+      model = cardCoverRequest(context, entry.coverUrl, cardWidthPx),
       contentDescription = null,
       contentScale = ContentScale.Crop,
       modifier = Modifier.fillMaxSize(),
