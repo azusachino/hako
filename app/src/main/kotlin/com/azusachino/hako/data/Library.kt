@@ -24,8 +24,12 @@ data class Library(
 ) {
   fun title(itemId: String): String = titles[itemId] ?: UNTITLED
 
-  /** AC-9: the *in progress* list is the `current` items; a completion leaves it (AC-11). */
-  fun inProgress(): List<Item> = items.filter { it.status == Status.CURRENT }
+  /**
+   * AC-62 and AC-88's *in progress* list: works started and not finished — `CURRENT`, progress
+   * above zero, and below the known total when one is known. Home's desk and Stats' In progress
+   * both read this one rule (AC-93), so the two counts cannot drift.
+   */
+  fun inProgress(): List<Item> = items.filter { it.canContinue() }
 
   /** AC-88: works marked current that already stand at their known total. */
   fun finished(): List<Item> = items.filter { it.looksFinished() }
