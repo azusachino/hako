@@ -4,6 +4,7 @@ import com.azusachino.hako.core.mapping.AniListStatus
 import com.azusachino.hako.core.mapping.StatusMapping
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -148,7 +149,7 @@ class AniListTracker(
       coverUrl = coverUrl(),
       titles = titles.perLanguage(),
       format = format?.let(::formatName),
-      year = startDate?.year,
+      year = startDate.fuzzyDatePart("year"),
     )
   }
 
@@ -242,6 +243,15 @@ class AniListTracker(
       total =
         entry.media?.let { media ->
           listOfNotNull(media.episodes, media.chapters, media.volumes).firstOrNull { it > 0 }
+        },
+      // AC-95: `Media.startDate { year month day }`, each part nullable; never padded.
+      releaseDate =
+        entry.media?.startDate?.let {
+          ReleaseDate.of(
+            it.fuzzyDatePart("year"),
+            it.fuzzyDatePart("month"),
+            it.fuzzyDatePart("day"),
+          )
         },
     )
   }
@@ -550,6 +560,11 @@ class AniListTracker(
               english
               native
             }
+            startDate {
+              year
+              month
+              day
+            }
             coverImage {
               extraLarge
               large
@@ -589,6 +604,11 @@ class AniListTracker(
                   romaji
                   english
                   native
+                }
+                startDate {
+                  year
+                  month
+                  day
                 }
                 coverImage {
                   extraLarge

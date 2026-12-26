@@ -13,6 +13,7 @@ import com.azusachino.hako.core.backup.BackupLink
 import com.azusachino.hako.core.backup.BackupOwedWrite
 import com.azusachino.hako.core.backup.BackupTitles
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.settings.PreferencesSettingsStore
@@ -139,6 +140,8 @@ fun backupLinks(): List<BackupLink> =
             ),
           isbn = "9780000000002",
           total = 12,
+          // AC-95: the release date travels in the backup.
+          releaseDate = ReleaseDate(2020, 4, 2),
         ),
     ),
   )

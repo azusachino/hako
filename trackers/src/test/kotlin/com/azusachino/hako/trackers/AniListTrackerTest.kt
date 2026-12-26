@@ -4,6 +4,7 @@ import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Relation
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -750,6 +751,104 @@ class AniListTrackerTest {
   }
 
   /**
+   * AC-95: `Media.startDate` is carried part by part; a partial date is never padded, and a missing
+   * or unreadable one is absent while the rest of the list survives.
+   */
+  @Test
+  fun collectionCarriesEachWorksReleaseDateAsPartialAsItComes() {
+    val body =
+      """
+      {"data": {"MediaListCollection": {"lists": [{"entries": [
+        {"mediaId": 1, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 1, "title": {"romaji": "A", "native": "A"},
+           "startDate": {"year": 2020, "month": 4, "day": 2}}},
+        {"mediaId": 2, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 2, "title": {"romaji": "B", "native": "B"},
+           "startDate": {"year": 2021, "month": 7, "day": null}}},
+        {"mediaId": 3, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 3, "title": {"romaji": "C", "native": "C"},
+           "startDate": {"year": 2019, "month": null, "day": null}}},
+        {"mediaId": 4, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 4, "title": {"romaji": "D", "native": "D"},
+           "startDate": {"year": null, "month": 4, "day": 2}}},
+        {"mediaId": 5, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 5, "title": {"romaji": "E", "native": "E"},
+           "startDate": {"year": 2020, "month": 13, "day": 40}}}
+      ]}]}}}
+      """
+        .trimIndent()
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, body),
+      )
+
+    val entries = ok(runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) })
+
+    assertEquals(listOf("1", "2", "3", "4", "5"), entries.map { it.remoteId })
+    assertEquals(ReleaseDate(2020, 4, 2), entries[0].releaseDate)
+    assertEquals(ReleaseDate(2021, 7), entries[1].releaseDate)
+    assertEquals(ReleaseDate(2019), entries[2].releaseDate)
+    assertEquals(null, entries[3].releaseDate)
+    assertEquals(ReleaseDate(2020), entries[4].releaseDate)
+  }
+
+  /**
+   * AC-95: a `startDate` or any of its parts sent as another JSON type reads as absent — never a
+   * failed collection list — and the valid entries beside it survive.
+   */
+  @Test
+  fun collectionReadsWrongJsonStartDateTypesLeniently() {
+    val body =
+      """
+      {"data": {"MediaListCollection": {"lists": [{"entries": [
+        {"mediaId": 1, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 1, "title": {"romaji": "A", "native": "A"},
+           "startDate": {"year": 2020, "month": 4, "day": 2}}},
+        {"mediaId": 2, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 2, "title": {"romaji": "B", "native": "B"},
+           "startDate": 20200402}},
+        {"mediaId": 3, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 3, "title": {"romaji": "C", "native": "C"},
+           "startDate": "2020-04-02"}},
+        {"mediaId": 4, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 4, "title": {"romaji": "D", "native": "D"},
+           "startDate": [2020]}},
+        {"mediaId": 5, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 5, "title": {"romaji": "E", "native": "E"},
+           "startDate": true}},
+        {"mediaId": 6, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 6, "title": {"romaji": "F", "native": "F"},
+           "startDate": {"year": true, "month": "4", "day": {"value": 2}}}},
+        {"mediaId": 7, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 7, "title": {"romaji": "G", "native": "G"},
+           "startDate": {"year": 2021, "month": false, "day": [2]}}},
+        {"mediaId": 8, "status": "CURRENT", "progress": 1, "updatedAt": 1767225600,
+         "media": {"id": 8, "title": {"romaji": "H", "native": "H"},
+           "startDate": {"year": 2022, "month": 9, "day": "3"}}}
+      ]}]}}}
+      """
+        .trimIndent()
+    val fake =
+      FakeAniList(
+        Reply.Http(HttpStatusCode.OK, fixtureAniList("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, body),
+      )
+
+    val entries = ok(runBlocking { fake.tracker.collection(TOKEN, Kind.ANIME) })
+
+    assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8"), entries.map { it.remoteId })
+    assertEquals(ReleaseDate(2020, 4, 2), entries[0].releaseDate)
+    assertEquals(null, entries[1].releaseDate)
+    assertEquals(null, entries[2].releaseDate)
+    assertEquals(null, entries[3].releaseDate)
+    assertEquals(null, entries[4].releaseDate)
+    assertEquals(null, entries[5].releaseDate)
+    assertEquals(ReleaseDate(2021), entries[6].releaseDate)
+    assertEquals(ReleaseDate(2022, 9), entries[7].releaseDate)
+  }
+
+  /**
    * The questions every request answers: a `POST` to the GraphQL endpoint, the token, JSON, a
    * User-Agent without personal data, and the query text and variables the operation documents.
    */
@@ -830,8 +929,8 @@ private val TRENDING_YEAR_QUERY =
 private val ENTRY_QUERY =
   "query (\$userId: Int!, \$mediaId: Int!) { " +
     "MediaList(userId: \$userId, mediaId: \$mediaId) { mediaId status progress updatedAt " +
-    "media { id title { romaji english native } coverImage { extraLarge large } " +
-    "episodes chapters volumes } } }"
+    "media { id title { romaji english native } startDate { year month day } " +
+    "coverImage { extraLarge large } episodes chapters volumes } } } "
 
 /** `SaveMediaListEntry`: the write, sending only the fields the engine owed (rule 6). */
 private val SAVE_MUTATION =
@@ -843,8 +942,8 @@ private val COLLECTION_QUERY =
   "query (\$userId: Int!, \$type: MediaType!) { " +
     "MediaListCollection(userId: \$userId, type: \$type) { " +
     "lists { entries { mediaId status progress updatedAt " +
-    "media { id title { romaji english native } coverImage { extraLarge large } " +
-    "episodes chapters volumes } } } } }"
+    "media { id title { romaji english native } startDate { year month day } " +
+    "coverImage { extraLarge large } episodes chapters volumes } } } } }"
 
 /** The covers the fixtures send; the tests compare URLs, never fetch them. */
 private const val FRIEREN_COVER_XL =

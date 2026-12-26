@@ -3,6 +3,7 @@ package com.azusachino.hako.trackers
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -853,6 +854,42 @@ class HardcoverTrackerTest {
   }
 
   /**
+   * AC-95: `books.release_date` reaches the collection entry, read as leniently as `subject` reads
+   * it — a mistyped, malformed or absent date is absent and the list survives.
+   */
+  @Test
+  fun collectionCarriesEachBooksReleaseDateLeniently() {
+    val body =
+      """
+      {"data": {"user_books": [
+        {"id": 1, "book_id": 1, "status_id": 3, "updated_at": "2026-01-02T03:04:05+00:00",
+         "book": {"title": "A", "release_date": "2020-04-02"}, "user_book_reads": []},
+        {"id": 2, "book_id": 2, "status_id": 3, "updated_at": "2026-01-02T03:04:05+00:00",
+         "book": {"title": "B", "release_date": 20200402}, "user_book_reads": []},
+        {"id": 3, "book_id": 3, "status_id": 3, "updated_at": "2026-01-02T03:04:05+00:00",
+         "book": {"title": "C", "release_date": "not-a-date"}, "user_book_reads": []},
+        {"id": 4, "book_id": 4, "status_id": 3, "updated_at": "2026-01-02T03:04:05+00:00",
+         "book": {"title": "D"}, "user_book_reads": []}
+      ]}}
+      """
+        .trimIndent()
+    val fake =
+      FakeHardcover(
+        Reply.Http(HttpStatusCode.OK, fixtureHardcover("viewer.json")),
+        Reply.Http(HttpStatusCode.OK, body),
+      )
+
+    val result = runBlocking { fake.tracker.collection(TOKEN, Kind.BOOK) }
+    val entries = (result as TrackerResult.Ok<List<RemoteEntry>>).value
+
+    assertEquals(listOf("1", "2", "3", "4"), entries.map { it.remoteId })
+    assertEquals(ReleaseDate(2020, 4, 2), entries[0].releaseDate)
+    assertEquals(null, entries[1].releaseDate)
+    assertEquals(null, entries[2].releaseDate)
+    assertEquals(null, entries[3].releaseDate)
+  }
+
+  /**
    * The questions every request answers: a `POST` to the GraphQL endpoint, the token, JSON, a
    * User-Agent without personal data, and the query text and variables the operation documents.
    */
@@ -959,7 +996,7 @@ private val FACTS_QUERY =
 private val USER_BOOK_QUERY =
   "query UserBook(\$userId: Int!, \$bookId: Int!) { user_books(where: {user_id: {_eq: \$userId}, " +
     "book_id: {_eq: \$bookId}}, limit: 1) { id book_id status_id updated_at " +
-    "book { title pages image { url } editions(order_by: {id: asc}, limit: 1) " +
+    "book { title release_date pages image { url } editions(order_by: {id: asc}, limit: 1) " +
     "{ isbn_13 isbn_10 } } user_book_reads(order_by: {id: desc}, limit: 1) " +
     "{ id progress_pages } } }"
 
@@ -967,7 +1004,7 @@ private val USER_BOOK_QUERY =
 private val COLLECTION_QUERY =
   "query Collection(\$userId: Int!, \$limit: Int!, \$offset: Int!) { user_books(" +
     "where: {user_id: {_eq: \$userId}}, order_by: {id: asc}, limit: \$limit, offset: \$offset) { " +
-    "id book_id status_id updated_at book { title pages image { url } " +
+    "id book_id status_id updated_at book { title release_date pages image { url } " +
     "editions(order_by: {id: asc}, limit: 1) { isbn_13 isbn_10 } } " +
     "user_book_reads(order_by: {id: desc}, limit: 1) { id progress_pages } } }"
 
@@ -975,7 +1012,7 @@ private val COLLECTION_QUERY =
 private val INSERT_USER_BOOK =
   "mutation InsertUserBook(\$bookId: Int!, \$statusId: Int) { insert_user_book(" +
     "object: {book_id: \$bookId, status_id: \$statusId}) { id error user_book { id book_id " +
-    "status_id updated_at book { title pages image { url } editions(order_by: {id: asc}, " +
+    "status_id updated_at book { title release_date pages image { url } editions(order_by: {id: asc}, " +
     "limit: 1) { isbn_13 isbn_10 } } user_book_reads(order_by: {id: desc}, limit: 1) " +
     "{ id progress_pages } } } }"
 
@@ -983,7 +1020,7 @@ private val INSERT_USER_BOOK =
 private val UPDATE_USER_BOOK =
   "mutation UpdateUserBook(\$id: Int!, \$statusId: Int!) { update_user_book(id: \$id, " +
     "object: {status_id: \$statusId}) { id error user_book { id book_id status_id updated_at " +
-    "book { title pages image { url } editions(order_by: {id: asc}, limit: 1) " +
+    "book { title release_date pages image { url } editions(order_by: {id: asc}, limit: 1) " +
     "{ isbn_13 isbn_10 } } user_book_reads(order_by: {id: desc}, limit: 1) " +
     "{ id progress_pages } } } }"
 

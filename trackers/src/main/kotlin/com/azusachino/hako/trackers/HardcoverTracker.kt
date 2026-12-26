@@ -5,6 +5,7 @@ import com.azusachino.hako.core.mapping.StatusMapping
 import com.azusachino.hako.core.model.Candidate
 import com.azusachino.hako.core.model.CandidateFacts
 import com.azusachino.hako.core.model.Kind
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.Titles
@@ -291,6 +292,12 @@ class HardcoverTracker(
       // Rule 14's guard 4 reads the entry's ISBN and total (docs/spec.md, Rule 14): the work's own
       // `pages`, and the ISBN of its first edition, the same field `facts` reads.
       total = book?.pages?.takeIf { it > 0 },
+      // AC-95: `books.release_date`, read as leniently as `subject` reads it — a value sent in
+      // another JSON type than the schema names is absent, never a failed list.
+      releaseDate =
+        ReleaseDate.parse(
+          (book?.releaseDate as? JsonPrimitive)?.takeIf { it.isString }?.content,
+        ),
       isbn =
         book
           ?.editions
@@ -708,6 +715,7 @@ class HardcoverTracker(
       updated_at
       book {
         title
+        release_date
         pages
         image {
           url

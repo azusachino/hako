@@ -249,6 +249,7 @@ private fun RemoteEntry.toDocument(): BackupEntry =
       ),
     isbn = isbn,
     total = total,
+    releaseDate = releaseDate,
   )
 
 /** ... and back, as the engine and the Library read it. */
@@ -269,6 +270,7 @@ private fun BackupEntry.toModel(): RemoteEntry =
       ),
     isbn = isbn,
     total = total,
+    releaseDate = releaseDate,
   )
 
 /** Rule 10's failure as the document holds it: the retry delay in milliseconds, not a duration. */

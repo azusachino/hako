@@ -24,6 +24,7 @@ import com.azusachino.hako.core.model.Item
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.model.Link
 import com.azusachino.hako.core.model.OwedWrite
+import com.azusachino.hako.core.model.ReleaseDate
 import com.azusachino.hako.core.model.RemoteEntry
 import com.azusachino.hako.core.model.Status
 import com.azusachino.hako.core.model.SyncState
@@ -62,6 +63,11 @@ object HakoConverters {
   @ColumnTypeConverter fun instantOf(value: Long): Instant = Instant.ofEpochMilli(value)
 
   @ColumnTypeConverter fun instantTo(value: Instant): Long = value.toEpochMilli()
+
+  /** AC-95's partial release date as its ISO text (`2020`, `2020-04`, `2020-04-01`). */
+  @ColumnTypeConverter fun releaseDateOf(value: String?): ReleaseDate? = ReleaseDate.parse(value)
+
+  @ColumnTypeConverter fun releaseDateTo(value: ReleaseDate): String = value.text
 
   /**
    * AC-26's titles in one column: the four fields percent-encoded and joined by `|`, so a title
@@ -164,6 +170,21 @@ data class LinkEntity(
   val missing: Boolean,
   @Embedded(prefix = "confirmed_") val confirmed: RemoteEntry?,
 )
+
+/**
+ * AC-95: one confirmed entry being stored keeps the release date already known for the same remote
+ * work when the new one carries none. A link moved to another remote work keeps nothing from the
+ * old work, and an entry with its own date always wins.
+ */
+private fun RemoteEntry.keepingKnownReleaseDateOf(
+  before: LinkEntity?,
+  remoteId: String,
+): RemoteEntry {
+  if (releaseDate != null) return this
+  val stored = before?.takeIf { it.remoteId == remoteId }?.confirmed
+  val known = stored?.takeIf { it.remoteId == remoteId }?.releaseDate ?: return this
+  return copy(releaseDate = known)
+}
 
 /** Rule 2's outbox: at most one owed write per (item, tracker), with rule 10's bookkeeping. */
 @Entity(
@@ -318,6 +339,7 @@ interface HakoDao {
       "links.confirmed_titles AS link_confirmed_titles, " +
       "links.confirmed_isbn AS link_confirmed_isbn, " +
       "links.confirmed_total AS link_confirmed_total, " +
+      "links.confirmed_releaseDate AS link_confirmed_releaseDate, " +
       "owed.itemId AS owed_itemId, owed.tracker AS owed_tracker, " +
       "owed.status AS owed_status, owed.progress AS owed_progress, " +
       "owed.exact AS owed_exact, owed.attempts AS owed_attempts, " +
@@ -526,7 +548,10 @@ interface HakoDao {
             link.remoteId,
             link.offset,
             link.missing,
-            link.confirmed,
+            link.confirmed?.keepingKnownReleaseDateOf(
+              storedLinks[item.id to link.tracker],
+              link.remoteId,
+            ),
           )
         }
       }
@@ -736,6 +761,17 @@ object HakoMigrations {
       }
     }
 
+  /**
+   * v9: AC-95 gives a link's confirmed entry the work's release date. Existing links keep a null
+   * date (the `RemoteEntry.releaseDate` default), no existing value changes, and nothing syncs it.
+   */
+  val MIGRATION_8_9: Migration =
+    object : Migration(8, 9) {
+      override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE links ADD COLUMN confirmed_releaseDate TEXT")
+      }
+    }
+
   /** Every migration an existing install may need, oldest first. */
   val ALL: List<Migration> =
     listOf(
@@ -746,6 +782,7 @@ object HakoMigrations {
       MIGRATION_5_6,
       MIGRATION_6_7,
       MIGRATION_7_8,
+      MIGRATION_8_9,
     )
 }
 
@@ -761,7 +798,7 @@ object HakoMigrations {
       MergeEntity::class,
       DifferentEntity::class,
     ],
-  version = 8,
+  version = 9,
 )
 @ColumnTypeConverters(HakoConverters::class)
 abstract class HakoDatabase : RoomDatabase() {
@@ -801,6 +838,7 @@ data class LinkRow(
   @ColumnInfo(name = "confirmed_titles") val confirmedTitles: Titles?,
   @ColumnInfo(name = "confirmed_isbn") val confirmedIsbn: String?,
   @ColumnInfo(name = "confirmed_total") val confirmedTotal: Int?,
+  @ColumnInfo(name = "confirmed_releaseDate") val confirmedReleaseDate: ReleaseDate?,
 ) {
   /** The link as the model holds it, owed write beside it; the confirmation whole or absent. */
   fun toLink(owed: OwedWrite?): Link? {
@@ -827,6 +865,7 @@ data class LinkRow(
             titles = confirmedTitles ?: Titles(),
             isbn = confirmedIsbn,
             total = confirmedTotal,
+            releaseDate = confirmedReleaseDate,
           )
         },
     )

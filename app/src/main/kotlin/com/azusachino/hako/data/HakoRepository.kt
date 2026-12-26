@@ -1212,6 +1212,8 @@ private fun RemoteEntry.keepingDisplayDataOf(stored: RemoteEntry?): RemoteEntry 
     copy(
       coverUrl = coverUrl ?: stored.coverUrl,
       titles = titles.keepingDisplayDataOf(stored.titles),
+      // AC-95: a later entry without a date keeps the known one; a reading that has a date wins.
+      releaseDate = releaseDate ?: stored.releaseDate,
     )
   } ?: this
 
