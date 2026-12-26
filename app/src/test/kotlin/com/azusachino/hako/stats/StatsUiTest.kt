@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -35,6 +37,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import com.azusachino.hako.core.model.Kind
 import com.azusachino.hako.core.stats.FinishedMonth
@@ -320,6 +323,102 @@ class StatsUiTest {
   }
 
   @Test
+  fun theSelectedMonthOutlineKeepsThreeToOneContrastOnTheCardInEveryPresetAndMode() {
+    val threshold = 3.0
+    val modes =
+      listOf(
+        Triple("light", false, false),
+        Triple("dark", true, false),
+        Triple("pure black", true, true),
+      )
+    for (preset in ThemePresets.all) {
+      for ((label, dark, pureBlack) in modes) {
+        val scheme = schemeFor(preset, dark, pureBlack)
+        val ratio = contrastRatio(selectedMonthOutlineColor(scheme), scheme.surfaceContainerLow)
+        assertTrue(
+          "${preset.id} $label outline contrast $ratio < $threshold against card" +
+            " ${scheme.surfaceContainerLow}",
+          ratio >= threshold,
+        )
+      }
+    }
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun markingAMonthDrawsNoFillBehindItsBarsAndMovesNothing() {
+    compose.setContent {
+      HakoTheme(appearance = Appearance(mode = ThemeMode.LIGHT), systemDark = false) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+          StatsUi().Content(state(), Modifier.fillMaxSize())
+        }
+      }
+    }
+    compose.waitForIdle()
+    val totalBefore =
+      compose.onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val stackBefore =
+      compose.onNodeWithTag("stats.monthStack.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val labelBefore =
+      compose.onNodeWithTag("stats.monthLabel.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    compose.onNodeWithTag("stats.monthBar.3").performClick()
+    compose.waitForIdle()
+    compose.onNodeWithTag("stats.monthBar.3").assertIsSelected()
+
+    assertSameBounds(
+      "total",
+      totalBefore,
+      compose
+        .onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot(),
+    )
+    assertSameBounds(
+      "bar",
+      stackBefore,
+      compose
+        .onNodeWithTag("stats.monthStack.3", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot(),
+    )
+    assertSameBounds(
+      "month label",
+      labelBefore,
+      compose
+        .onNodeWithTag("stats.monthLabel.3", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot(),
+    )
+
+    val outline =
+      compose
+        .onNodeWithTag("stats.monthOutline.3", useUnmergedTree = true)
+        .getUnclippedBoundsInRoot()
+    val stack =
+      compose.onNodeWithTag("stats.monthStack.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val total =
+      compose.onNodeWithTag("stats.monthTotal.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+    val clearance = 1.5.dp
+    assertTrue("bar clears the outline left", stack.left - outline.left >= clearance)
+    assertTrue("bar clears the outline right", outline.right - stack.right >= clearance)
+    assertTrue("bar clears the outline bottom", outline.bottom - stack.bottom >= clearance)
+    assertTrue("total clears the outline top", total.top - outline.top >= clearance)
+    assertTrue("total clears the outline left", total.left - outline.left >= clearance)
+    assertTrue("total clears the outline right", outline.right - total.right >= clearance)
+
+    // At 412dp the surfaceContainerLow card shows through above the tapped month's bar stack.
+    val density = compose.density.density
+    val pixelMap = compose.onRoot().captureToImage().toPixelMap()
+    val x = (((outline.left + outline.right).value / 2f) * density).toInt()
+    val y = ((outline.top.value + 8f) * density).toInt()
+    val pixel = pixelMap[x, y]
+    val scheme = schemeFor(ThemePresets.green, dark = false, pureBlack = false)
+    assertColorClose("no fill: card shows through", pixel, scheme.surfaceContainerLow)
+    assertTrue(
+      "the tapped month draws no surfaceContainerHighest fill: $pixel",
+      !colorClose(pixel, scheme.surfaceContainerHighest, 0.02f),
+    )
+  }
+
+  @Test
   fun theThreeKindColorsKeepThreeToOneContrastOnTheCardInEveryPresetAndMode() {
     val threshold = 3.0
     val modes =
@@ -537,6 +636,32 @@ class StatsUiTest {
       TimeZone.setDefault(original)
     }
   }
+
+  private fun assertSameBounds(label: String, before: DpRect, after: DpRect) {
+    assertTrue("$label top moved: $before -> $after", abs((after.top - before.top).value) < 0.01f)
+    assertTrue(
+      "$label left moved: $before -> $after",
+      abs((after.left - before.left).value) < 0.01f,
+    )
+    assertTrue(
+      "$label right moved: $before -> $after",
+      abs((after.right - before.right).value) < 0.01f,
+    )
+    assertTrue(
+      "$label bottom moved: $before -> $after",
+      abs((after.bottom - before.bottom).value) < 0.01f,
+    )
+  }
+
+  private fun assertColorClose(label: String, actual: Color, expected: Color) {
+    assertTrue("$label: expected $expected, got $actual", colorClose(actual, expected, 0.02f))
+  }
+
+  private fun colorClose(actual: Color, expected: Color, tolerance: Float): Boolean =
+    abs(actual.red - expected.red) <= tolerance &&
+      abs(actual.green - expected.green) <= tolerance &&
+      abs(actual.blue - expected.blue) <= tolerance &&
+      abs(actual.alpha - expected.alpha) <= tolerance
 
   private fun boundsOfMonth(month: Int) =
     compose.onNodeWithTag("stats.monthBar.$month").getUnclippedBoundsInRoot()

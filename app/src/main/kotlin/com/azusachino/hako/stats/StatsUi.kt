@@ -1,6 +1,7 @@
 package com.azusachino.hako.stats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -363,7 +365,9 @@ private fun Legend(byKind: Map<Kind, Int>) {
  * of twelve where the width allows 48dp each, sharing one height scale so bars compare across rows;
  * each bar has its short month name (or one narrow letter where it does not fit), its total above
  * it, a 2dp gap between stacked parts, a content description naming its month and counts, and the
- * selected month marked visually and exposed as selected to accessibility.
+ * selected month marked by a rounded outline of at least 1.5dp in a theme color with 3:1 against
+ * the card in every preset and mode — no fill behind its bars — exposed as selected to
+ * accessibility, clear of the bar and total and moving nothing when toggled.
  */
 @Composable
 private fun MonthBars(
@@ -417,20 +421,24 @@ private fun MonthBars(
               ) {
                 Box(
                   modifier =
-                    Modifier.padding(horizontal = 2.dp)
-                      .fillMaxWidth()
+                    Modifier.fillMaxWidth()
                       .height(132.dp)
-                      .background(
+                      .testTag("stats.monthOutline.${month.month.value}")
+                      .then(
                         if (selected) {
-                          MaterialTheme.colorScheme.surfaceContainerHighest
+                          Modifier.border(
+                            width = MONTH_OUTLINE_WIDTH,
+                            color = selectedMonthOutlineColor(MaterialTheme.colorScheme),
+                            shape = RoundedCornerShape(4.dp),
+                          )
                         } else {
-                          Color.Transparent
+                          Modifier
                         },
-                        RoundedCornerShape(4.dp),
                       ),
                   contentAlignment = Alignment.BottomCenter,
                 ) {
                   Column(
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Bottom,
                   ) {
@@ -487,6 +495,15 @@ private fun MonthBars(
 
 /** AC-93's minimum touch width for one month bar. */
 private val MIN_TOUCH_WIDTH = 48.dp
+
+/**
+ * AC-93's selected-month outline width and color: the theme's `outline` role, which keeps at least
+ * 3:1 against the card's `surfaceContainerLow` in every preset, light, dark and pure black. The
+ * tapped month draws no fill, so the bars stay on the card's own color.
+ */
+private val MONTH_OUTLINE_WIDTH = 1.5.dp
+
+internal fun selectedMonthOutlineColor(scheme: ColorScheme): Color = scheme.outline
 
 /**
  * AC-93's By-year rows: one per year, newest first, total and per-kind counts; tap chooses year.

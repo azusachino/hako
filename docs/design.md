@@ -664,9 +664,12 @@ stepping between the first year with a finished work and the current one,
 following the current year until the owner picks one and then keeping the
 picked year; the page re-reads the clock and zone once a minute while open and
 recomputes totals only when the library, date or zone changed; a future month
-is an empty bar, not a missing one. Tapping a month marks it, shows its
-per-kind counts as text and clears on a second tap, and each bar carries a
-content description naming its month and counts; the Recent log's times
+is an empty bar, not a missing one. Tapping a month marks it with a rounded
+`outline` border of at least 1.5dp in a theme color that keeps at least 3:1
+against the card in every preset and mode — no fill behind the bars, clear of
+each bar and its total, and moving nothing when toggled — shows its per-kind
+counts as text and clears on a second tap, and each bar carries a content
+description naming its month and counts; the Recent log's times
 render in the device zone. By year lists one row per year, newest first, with the
 total and each kind's count; tapping a row chooses that year in the chart. One
 line under the chart reads *Imported works count on the date their tracker
