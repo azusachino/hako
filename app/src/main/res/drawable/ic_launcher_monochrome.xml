@@ -1,14 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Launcher icon monochrome layer for themed icons (API 33+): the same cat-eared bookmark mark as
+  Launcher icon monochrome layer for themed icons (API 33+): the same shapes as
   drawable/ic_launcher_foreground.xml in a single colour, which the launcher tints from the user's
-  wallpaper. One even-odd path: the silhouette is the exact union outline of body and ears — each
-  ear edge runs from its tip down to its true intersection with the rounded head top,
-  (37.936,31.647) and (70.064,31.647), then follows the remaining corner arc — so the outline
-  matches the foreground exactly (same ear tips, same ear-edge lines, same corner arcs). The
-  closed-eye arcs are 2.455-wide lens holes and the play-mark nose is a triangle hole. Rescaled by
-  0.93 about (54,54) together with the foreground (0.82 total from the concept); measured max
-  radius over every path point is 32.94 at the ear tips, inside the 33 radius safe zone. Source:
+  wallpaper. Source:
   https://developer.android.com/develop/ui/views/launch/icon_design_adaptive#design-adaptive-icons
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -16,8 +10,19 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+  <!-- The open box: a tray with two flaps. -->
+  <path
+      android:fillColor="#00000000"
+      android:pathData="M33,48V72Q33,77 38,77H70Q75,77 75,72V48M33,48L26.5,41M75,48L81.5,41"
+      android:strokeColor="#FFFFFFFF"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:strokeWidth="4.4" />
+  <!-- The character, thickened by a 0.8 stroke so it holds at small sizes. -->
   <path
       android:fillColor="#FFFFFFFF"
-      android:fillType="evenOdd"
-      android:pathData="M36.814,34.358Q36.814,32.442 37.936,31.647L39.269,24.538L46.471,31.085L61.529,31.085L68.731,24.538L70.064,31.647Q71.186,32.442 71.186,34.358V80.189L54,68.731L36.814,80.189zM43.361,46.225q4.092,-4.91 8.184,0l0,2.455q-4.092,-4.91 -8.184,0zM56.455,46.225q4.092,-4.91 8.184,0l0,2.455q-4.092,-4.91 -8.184,0zM50.726,52.363l7.366,4.092l-7.366,4.092z" />
+      android:pathData="M68.85 44.79Q68.81 45.19 68.55 45.41Q68.28 45.62 68.28 46.11Q67.1 45.93 66.25 46Q65.39 46.06 64.52 46.15Q64.39 46.19 64.26 46.22Q64.13 46.24 63.99 46.24Q63.42 46.28 62.99 46.3Q62.55 46.32 62.2 46.41Q61.8 46.54 61.61 46.87Q61.41 47.2 61.32 48.03Q61.15 49.17 61.3 50.48Q61.45 51.8 61.63 53.07Q61.72 53.68 61.8 54.25Q61.89 54.82 61.94 55.34Q62.07 56.7 62 57.95Q61.94 59.2 61.85 60.16Q61.85 60.38 61.83 60.57Q61.8 60.77 61.8 60.95Q63.34 62 64.61 63.31Q65.88 64.62 67.23 65.81Q67.1 65.98 67.15 66.09Q67.19 66.2 67.28 66.29Q67.36 66.37 67.43 66.53Q67.5 66.68 67.41 66.99Q67.28 67.16 67.01 67.08Q66.88 67.03 66.75 67.03Q66.62 67.03 66.53 67.25Q66.58 67.34 66.75 67.25Q66.88 67.21 66.95 67.23Q67.01 67.25 66.97 67.56Q66.88 67.6 66.62 67.56Q66.4 67.56 66.16 67.6Q65.92 67.64 65.79 67.99Q65.48 68.04 65.42 67.73Q65.35 67.43 65.35 67.43Q65.31 67.6 65.07 67.6Q64.83 67.6 64.74 67.43Q63.64 67.51 62.88 66.94Q62.11 66.37 61.32 65.59Q60.97 65.24 60.58 64.86Q60.19 64.49 59.75 64.19Q59.27 64.58 58.63 64.91Q58 65.24 57.38 65.19Q57.34 65.37 57.65 65.37Q57.78 65.37 57.82 65.37Q57.78 65.63 57.47 65.63Q57.16 65.63 57.12 65.94Q56.64 65.76 56.07 65.81Q55.5 65.85 54.89 65.94Q54.23 66.07 53.57 66.11Q52.92 66.16 52.26 65.94Q51.87 65.81 51.45 65.26Q51.04 64.71 50.77 64.49Q50.55 64.27 50.31 64.1Q50.07 63.92 49.81 63.79Q49.07 63.22 48.54 62.61Q48.01 62 48.15 60.64Q48.93 59.55 50.55 59.09Q52.17 58.63 53.92 58.63Q56.25 58.63 58.26 59.33Q58.65 58.41 58.81 57.44Q58.96 56.48 58.96 55.47Q58.96 53.59 58.65 51.58Q58.35 49.56 58.26 47.29Q57.78 47.29 56.29 47.48Q54.8 47.68 53.07 47.99Q51.34 48.29 50.03 48.73Q49.77 48.82 49.53 48.95Q49.28 49.08 49.02 49.21Q48.54 49.48 48.04 49.65Q47.53 49.83 46.96 49.61Q47.31 48.08 48.74 47.24Q50.16 46.41 51.65 45.8Q53.18 45.14 54.84 44.57Q56.51 44 58.13 43.61Q58.57 42.34 58.83 41.03Q59.09 39.71 59.66 38.62Q60.23 37.53 61.5 37Q62.46 37.7 62.81 38.77Q63.16 39.85 63.73 40.68Q64.08 41.16 64.89 41.53Q65.7 41.9 66.23 42.43Q66.4 42.6 66.45 42.91Q66.49 43.22 66.66 43.3Q67.06 43.57 67.52 43.68Q67.98 43.79 68.37 43.98Q68.77 44.18 68.85 44.79ZM44.16 43.17Q43.46 45.58 43.13 47.73Q42.81 49.87 42.72 52.85Q42.67 53.94 42.67 55.61Q42.67 57.27 42.76 59.15Q42.85 61.03 42.98 62.87Q43.07 63.84 43.27 64.6Q43.46 65.37 43.59 66.11Q43.59 66.24 43.51 66.48Q43.42 66.72 43.24 66.99Q43.2 67.12 43.11 67.27Q43.02 67.43 42.98 67.56Q41.97 67.51 41.38 67.05Q40.79 66.59 40.33 66Q39.87 65.41 39.3 64.93Q39.08 63.57 39.17 62.22Q39.26 60.86 39.39 59.55Q39.48 58.76 39.54 57.97Q39.61 57.18 39.61 56.39Q39.65 53.64 39.7 50.86Q39.74 48.08 40.05 45.23Q40.09 44.84 40.16 44.46Q40.22 44.09 40.31 43.7Q40.44 42.87 40.55 41.97Q40.66 41.07 40.49 39.93Q40.62 39.54 40.97 39.32Q41.32 39.1 41.36 38.62Q42.28 39.54 42.94 40.72Q43.59 41.9 44.16 43.17ZM56.64 62Q56.03 61.65 54.98 61.49Q53.92 61.34 52.9 61.43Q51.87 61.52 51.21 62Q51.69 63.18 53.14 63.18Q54.36 63.18 55.3 62.81Q56.25 62.43 56.64 62Z"
+      android:strokeColor="#FFFFFFFF"
+      android:strokeLineJoin="round"
+      android:strokeWidth="0.8" />
 </vector>
