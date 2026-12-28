@@ -100,7 +100,8 @@ private fun Shell(
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     bottomBar = { if (!wide) ShellNavigationBar(state) },
   ) { innerPadding ->
-    Row(Modifier.fillMaxSize().padding(innerPadding)) {
+    // Consumed, so a screen's `imePadding()` does not count the bar's height again.
+    Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
       if (wide) ShellNavigationRail(state)
       Box(
         modifier =

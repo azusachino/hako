@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -137,6 +138,7 @@ private fun SearchField(state: SearchScreen.State) {
   val barState = rememberSearchBarState()
   val fieldState = remember { TextFieldState(state.query) }
   val fieldFocus = remember { FocusRequester() }
+  val keyboard = LocalSoftwareKeyboardController.current
   // Search opens ready to type: focus, and the keyboard with it, once; the saved flag keeps Back
   // from a result or a rotation from raising the keyboard over the results again.
   var autoFocused by rememberSaveable { mutableStateOf(false) }
@@ -165,7 +167,11 @@ private fun SearchField(state: SearchScreen.State) {
       SearchBarDefaults.InputField(
         textFieldState = fieldState,
         searchBarState = barState,
-        onSearch = { state.eventSink(SearchScreen.Event.Search) },
+        onSearch = {
+          state.eventSink(SearchScreen.Event.Search)
+          // Compose leaves the keyboard up on the Search key; the results are under it.
+          keyboard?.hide()
+        },
         placeholder = { Text("Search titles or ISBNs") },
         leadingIcon = {
           Icon(painterResource(R.drawable.ic_nav_search), contentDescription = "Search")

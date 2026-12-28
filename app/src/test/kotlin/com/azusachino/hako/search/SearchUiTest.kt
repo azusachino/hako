@@ -4,6 +4,7 @@ import android.view.View
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,7 +12,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import com.azusachino.hako.core.model.Kind
 import kotlinx.coroutines.awaitCancellation
@@ -199,6 +203,32 @@ class SearchUiTest {
 
     compose.onNodeWithTag("search.field").assertIsFocused()
     assertTrue("a tap never asked for the keyboard", keyboardRequests > 0)
+  }
+
+  /** AC-59: the keyboard's Search key searches and puts the keyboard away, off the results. */
+  @Test
+  fun theSearchKeySearchesAndHidesTheKeyboard() {
+    val events = mutableListOf<SearchScreen.Event>()
+    var hides = 0
+    val keyboard =
+      object : SoftwareKeyboardController {
+        override fun show() = Unit
+
+        override fun hide() {
+          hides++
+        }
+      }
+    compose.setContent {
+      CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+        SearchUi().Content(state(query = "frieren", onEvent = events::add), Modifier)
+      }
+    }
+
+    compose.onNodeWithTag("search.field").performImeAction()
+    compose.waitForIdle()
+
+    assertTrue(events.contains(SearchScreen.Event.Search))
+    assertEquals(1, hides)
   }
 
   @OptIn(ExperimentalComposeUiApi::class)
