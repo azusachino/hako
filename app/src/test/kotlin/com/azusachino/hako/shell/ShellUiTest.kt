@@ -1,15 +1,21 @@
 package com.azusachino.hako.shell
 
+import android.view.View
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.azusachino.hako.core.model.TrackerId
 import com.azusachino.hako.home.HomeScreen
@@ -49,6 +55,8 @@ class ShellUiTest {
   /** The stack `show()` builds, so a test can push a screen the way a tab's content does. */
   private lateinit var navStack: NavStack<out NavStack.Record>
 
+  private lateinit var view: View
+
   /** One state for every fake screen; the markers, not the states, are what this test reads. */
   private object FakeState : CircuitUiState
 
@@ -74,7 +82,13 @@ class ShellUiTest {
           object : Ui<CircuitUiState> {
             @Composable
             override fun Content(state: CircuitUiState, modifier: Modifier) {
-              Text(marker(screen), modifier)
+              view = LocalView.current
+              // Search is the screen that pads for the keyboard.
+              if (screen == SearchScreen) {
+                Box(modifier.fillMaxSize().imePadding().testTag("search.content"))
+              } else {
+                Text(marker(screen), modifier)
+              }
             }
           }
         }
@@ -158,6 +172,33 @@ class ShellUiTest {
   }
 
   /**
+   * A pushed screen that pads for the keyboard ends where the keyboard starts: the tab bar's height
+   * is already behind the keyboard and must not be counted a second time.
+   */
+  @Test
+  fun aScreenPaddedForTheKeyboardEndsAtTheKeyboardsTop() {
+    show()
+    compose.runOnIdle { navStack.push(SearchScreen) }
+    compose.waitForIdle()
+
+    compose.runOnIdle {
+      view.dispatchApplyWindowInsets(
+        android.view.WindowInsets.Builder()
+          .setInsets(
+            android.view.WindowInsets.Type.ime(),
+            android.graphics.Insets.of(0, 0, 0, KEYBOARD),
+          )
+          .build(),
+      )
+    }
+    compose.waitForIdle()
+
+    val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+    val content = compose.onNodeWithTag("search.content").fetchSemanticsNode().boundsInRoot
+    assertEquals(root.bottom - KEYBOARD, content.bottom, 1f)
+  }
+
+  /**
    * AC-37 (2026-12-20): the pill's tap opens the per-tracker sheet, whose *Sync now* is what sends
    * the pull-and-drain event the tap itself used to send.
    */
@@ -204,5 +245,10 @@ class ShellUiTest {
       ),
       events,
     )
+  }
+
+  private companion object {
+    /** The dispatched keyboard height in pixels, taller than the tab bar. */
+    private const val KEYBOARD = 200
   }
 }

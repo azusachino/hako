@@ -1,7 +1,6 @@
 package com.azusachino.hako
 
 import android.content.Context
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -211,7 +210,6 @@ class E2eJourneyTest {
     compose.onNodeWithText("Book").performClick()
     compose.onNode(hasSetTextAction()).performTextReplacement(query)
     compose.onNode(hasSetTextAction()).performImeAction()
-    hideKeyboard()
   }
 
   /** Waits for the search to settle with every expected title visible and no progress bar. */
@@ -252,15 +250,6 @@ class E2eJourneyTest {
             .isNotEmpty()
         } &&
         compose.onAllNodesWithTag("search.progress").fetchSemanticsNodes().isEmpty()
-    }
-  }
-
-  /** Puts the soft keyboard away, so the answer rows sit in a full-height window. */
-  private fun hideKeyboard() {
-    compose.runOnIdle {
-      val imm =
-        compose.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-      imm.hideSoftInputFromWindow(compose.activity.window.decorView.windowToken, 0)
     }
   }
 

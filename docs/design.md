@@ -463,8 +463,9 @@ Load-more triggers within 360px of the end (`search_page.dart:88-92`), the
 footer alternating a 32dp loading spinner, a *load more* button and an end
 note (`search_page.dart:302-325`, spinner `search_widgets.dart:203-220`).
 
-**hako today.** The search field is the stock M3 `SearchBar` — a
-`SearchBarDefaults.InputField` in its collapsed state, the standard
+**hako today.** The search field is the stock M3
+`SearchBarDefaults.InputField` on a plain `Surface` pill (the state-based
+`SearchBar` blocks the soft keyboard), the standard
 `surfaceContainerHigh` pill with a leading search glyph and a trailing clear
 (`search/SearchUi.kt`) — sitting inside the status-bar insets, which the
 screen pads itself (`statusBarsPadding()`): the shell's bar steps aside while

@@ -26,8 +26,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSearchBarState
@@ -36,12 +36,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,7 +62,7 @@ import dev.zacsweers.metro.Inject
 
 /**
  * AC-59's screen, the root of AC-57's Explore tab: the shell's top bar titles the tab, so the
- * screen draws no bar of its own. Below it the stock M3 `SearchBar` at its standard height (the
+ * screen draws no bar of its own. Below it the stock M3 search field at its standard height (the
  * default `surfaceContainerHigh` pill — see [SearchField]), the kind chips, and — pre-search — the
  * recent queries and *Create local item*. A query's answers stream in per pinned plugin: each
  * result row carries its plugin, its total when the tracker sent one and, when the collection
@@ -114,18 +116,20 @@ class SearchUi : Ui<SearchScreen.State> {
 }
 
 /**
- * AC-59's pinned search bar: the stock M3 `SearchBar` — a `SearchBarDefaults.InputField` in its
- * collapsed state, the standard 56dp `surfaceContainerHigh` pill with no outline — that stays above
- * the results once submitted. It replaces the hand-built outlined pill whose focused border ran
- * under the status bar (the owner's phone review of 2026-12-20); the screen pads the status bar
- * above, so the bar sits inside the insets. A leading search glyph, and a trailing clear once there
- * is text to clear — the clear empties the query and the results and keeps the focus in the field.
- * The typed query lives in a [TextFieldState], the component's own store: every edit echoes to the
- * presenter as `ChangeQuery` (the debounced search-as-you-type reads it, and the IME search reads
- * it), and a query set outside the field — a recents tap — is written back into the field. The
- * keyboard rises over the screen (`Modifier.imePadding()`), the documented way to keep a text field
- * above the IME edge-to-edge. Sources:
- * <https://developer.android.com/develop/ui/compose/components/search-bar>,
+ * AC-59's pinned search bar: the stock M3 `SearchBarDefaults.InputField` on the standard 56dp
+ * `surfaceContainerHigh` pill with no outline, which stays above the results once submitted. The
+ * pill is a plain `Surface` and not the state-based `SearchBar`: that one is only the collapsed
+ * half of an expanding search and blocks the soft keyboard for its field (material3 1.5.0's
+ * `DisableSoftKeyboard`), so a tap here focused the field and no keyboard came. It replaces the
+ * hand-built outlined pill whose focused border ran under the status bar (the owner's phone review
+ * of 2026-12-20); the screen pads the status bar above, so the bar sits inside the insets. A
+ * leading search glyph, and a trailing clear once there is text to clear — the clear empties the
+ * query and the results and keeps the focus in the field. The typed query lives in a
+ * [TextFieldState], the component's own store: every edit echoes to the presenter as `ChangeQuery`
+ * (the debounced search-as-you-type reads it, and the IME search reads it), and a query set outside
+ * the field — a recents tap — is written back into the field. The keyboard rises over the screen
+ * (`Modifier.imePadding()`), the documented way to keep a text field above the IME edge-to-edge.
+ * Sources: <https://developer.android.com/develop/ui/compose/components/search-bar>,
  * <https://developer.android.com/reference/kotlin/androidx/compose/material3/SearchBarDefaults>.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -134,6 +138,16 @@ private fun SearchField(state: SearchScreen.State) {
   val barState = rememberSearchBarState()
   val fieldState = remember { TextFieldState(state.query) }
   val fieldFocus = remember { FocusRequester() }
+  val keyboard = LocalSoftwareKeyboardController.current
+  // Search opens ready to type: focus, and the keyboard with it, once; the saved flag keeps Back
+  // from a result or a rotation from raising the keyboard over the results again.
+  var autoFocused by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    if (!autoFocused) {
+      autoFocused = true
+      fieldFocus.requestFocus()
+    }
+  }
   // A query the field did not type — a recents tap fills it — is written into the field.
   LaunchedEffect(state.query) {
     if (fieldState.text.toString() != state.query) {
@@ -146,13 +160,18 @@ private fun SearchField(state: SearchScreen.State) {
     snapshotFlow { fieldState.text.toString() }
       .collect { state.eventSink(SearchScreen.Event.ChangeQuery(it)) }
   }
-  SearchBar(
-    state = barState,
-    inputField = {
+  Surface(
+    shape = SearchBarDefaults.inputFieldShape,
+    color = SearchBarDefaults.colors().containerColor,
+    content = {
       SearchBarDefaults.InputField(
         textFieldState = fieldState,
         searchBarState = barState,
-        onSearch = { state.eventSink(SearchScreen.Event.Search) },
+        onSearch = {
+          state.eventSink(SearchScreen.Event.Search)
+          // Compose leaves the keyboard up on the Search key; the results are under it.
+          keyboard?.hide()
+        },
         placeholder = { Text("Search titles or ISBNs") },
         leadingIcon = {
           Icon(painterResource(R.drawable.ic_nav_search), contentDescription = "Search")
