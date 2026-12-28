@@ -3,14 +3,19 @@ package com.azusachino.hako.search
 import android.view.View
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.azusachino.hako.core.model.Kind
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -27,10 +33,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The owner's phone review of 74ce72c from the screen's side: the stock `SearchBar` sits inside the
- * status-bar insets (the hand-made outlined pill drew its focused border across the clock), a query
- * in flight shows the progress bar rather than a bare *Create local item*, and typing reaches the
- * presenter as `ChangeQuery` with a trailing clear. The screen is driven from a state the tests
+ * The owner's phone review of 74ce72c from the screen's side: the stock search field sits inside
+ * the status-bar insets (the hand-made outlined pill drew its focused border across the clock), a
+ * query in flight shows the progress bar rather than a bare *Create local item*, and typing reaches
+ * the presenter as `ChangeQuery` with a trailing clear. The screen is driven from a state the tests
  * build, the way the presenter hands it one. Source:
  * <https://developer.android.com/develop/ui/compose/testing>.
  */
@@ -155,6 +161,56 @@ class SearchUiTest {
     assertEquals(SearchScreen.Event.ChangeQuery(""), events.last())
     compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
     compose.onNodeWithTag("search.field").assertIsFocused()
+  }
+
+  /**
+   * AC-59: Search opens ready to type — the field takes focus once and asks the platform for the
+   * keyboard. `performTextInput` bypasses the keyboard, so this watches the session request itself:
+   * the stock state-based `SearchBar` swallows it before it leaves the field.
+   */
+  @Test
+  fun openingSearchFocusesTheFieldAndAsksForTheKeyboard() {
+    var keyboardRequests = 0
+    compose.setContent {
+      CountKeyboardRequests({ keyboardRequests++ }) { SearchUi().Content(state(), Modifier) }
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag("search.field").assertIsFocused()
+    assertTrue("the field never asked for the keyboard", keyboardRequests > 0)
+  }
+
+  /** AC-59: coming back to Search (Back, a rotation) steals no focus; a tap still asks. */
+  @Test
+  fun aRestoredSearchLeavesTheKeyboardClosedUntilTheFieldIsTapped() {
+    var keyboardRequests = 0
+    val restoration = StateRestorationTester(compose)
+    restoration.setContent {
+      CountKeyboardRequests({ keyboardRequests++ }) { SearchUi().Content(state(), Modifier) }
+    }
+    compose.waitForIdle()
+    restoration.emulateSavedInstanceStateRestore()
+    compose.waitForIdle()
+    compose.onNodeWithTag("search.field").assertIsNotFocused()
+    keyboardRequests = 0
+
+    compose.onNodeWithTag("search.field").performClick()
+    compose.waitForIdle()
+
+    compose.onNodeWithTag("search.field").assertIsFocused()
+    assertTrue("a tap never asked for the keyboard", keyboardRequests > 0)
+  }
+
+  @OptIn(ExperimentalComposeUiApi::class)
+  @Composable
+  private fun CountKeyboardRequests(onRequest: () -> Unit, content: @Composable () -> Unit) {
+    InterceptPlatformTextInput(
+      interceptor = { _, _ ->
+        onRequest()
+        awaitCancellation()
+      },
+      content = content,
+    )
   }
 
   private fun state(

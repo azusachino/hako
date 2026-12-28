@@ -77,7 +77,7 @@ Elevation is `0dp` throughout; hierarchy comes from M3 tonal surfaces rather tha
 
 ### US-3: Global Search to 1-step `Add & Track` or `Mark Finished`
 
-- **Trigger**: Tap Explore's top-bar Search glyph. Search is pushed above the Explore root with its own status-bar inset.
+- **Trigger**: Tap Explore's top-bar Search glyph. Search is pushed above the Explore root with its own status-bar inset, the field focused and the keyboard open.
 - **Flow**:
   1. Pre-search shows recent queries (per-row `Remove` and `Clear`) plus a `Create local item` row for an offline 0-link title.
   2. Typing searches as you type after a 400 ms quiet window over the enabled, pinned plugins supporting the selected kind; the IME Search action searches at once. Queries shorter than the minimum (2 characters, or 1 CJK character) ask nothing and show no *No results*.
@@ -86,7 +86,7 @@ Elevation is `0dp` throughout; hierarchy comes from M3 tonal surfaces rather tha
   5. The **Add & Track** sheet shows the pick's cover, title and tracker, and suggests counterparts on every other enabled, signed-in plugin for the kind: each row lists candidates best match first with the match pre-selected, a tap on a candidate or on the selected match's `Confirm` picks it, `Change` swaps the row for an inline search, and `Skip` drops that plugin from the save. Its footer `Add to Collection` or `Mark Finished` saves in one step.
   6. Confirming saves the item with app-owned `coverUrl`, `titles`, `updatedAt` and links, reads each confirmed remote entry best-effort to queue an initial `OwedWrite` only where remote differs, enqueues a drain, and appends one `LOCAL` row. Re-adding an already tracked work updates in place; nothing links without confirmation.
 - **Sync rules**: Rules 1, 2, 5, 9, 13.
-- **Layout & surface cues**: `56dp` `surfaceContainerHigh` stock `SearchBar` with leading search glyph and trailing clear; kind `FilterChip`s; result rows with a 56dp cover, the title, the localized name beneath when it differs, and a `<tracker> · <total> · In Collection` line; `28dp` modal `Add & Track` sheet with the pick's cover/titles and counterpart rows; search results share their cover key with the detail poster (AC-86).
+- **Layout & surface cues**: `56dp` `surfaceContainerHigh` stock search field with leading search glyph and trailing clear; kind `FilterChip`s; result rows with a 56dp cover, the title, the localized name beneath when it differs, and a `<tracker> · <total> · In Collection` line; `28dp` modal `Add & Track` sheet with the pick's cover/titles and counterpart rows; search results share their cover key with the detail poster (AC-86).
 - **Proving ACs**: AC-26, AC-36, AC-58, AC-59, AC-60, AC-61, AC-67, AC-72, AC-86.
 
 ### US-4: Inspecting an item and managing bindings (`Detail` → `TrackingSheet`)
